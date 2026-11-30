@@ -34,7 +34,8 @@ pyzk==0.9
 future==1.0.0
 # Web Push (PWA desktop notifications) — wheels vendored under apps/api/wheels
 pywebpush==2.0.3
-py-vapid==1.9.6
+# 1.9.6+ requires cryptography>=46; ERP pins cryptography==44.0.2
+py-vapid==1.9.2
 http_ece==1.2.1
 six==1.17.0
 requests==2.34.2
