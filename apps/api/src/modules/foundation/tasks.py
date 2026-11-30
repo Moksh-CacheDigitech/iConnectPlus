@@ -51,6 +51,11 @@ def send_notification_task(
                 send_expo_push,
             )
             from modules.foundation.service.fcm_client import is_fcm_configured, send_fcm_push
+            from modules.foundation.service.web_push_client import (
+                is_web_push_configured,
+                is_web_push_subscription,
+                send_web_push,
+            )
 
             # Employee app registers Expo tokens (iOS + Android EAS builds).
             if push_token and is_expo_push_token(push_token):
@@ -87,6 +92,67 @@ def send_notification_task(
                     delivery.provider_response = json.dumps(
                         {
                             "provider": "expo",
+                            "platform": platform,
+                            "error": str(exc),
+                        }
+                    )
+                    delivery.status = "failed"
+                    delivery.delivered_at = None
+                    event.status = "failed"
+                    db.commit()
+                    return {
+                        "status": "failed",
+                        "event_id": event_id,
+                        "channel": "push",
+                        "error": str(exc),
+                    }
+            elif push_token and is_web_push_subscription(push_token):
+                if not is_web_push_configured():
+                    delivery.provider_response = json.dumps(
+                        {
+                            "provider": "web_push",
+                            "platform": platform,
+                            "error": "VAPID keys not configured",
+                        }
+                    )
+                    delivery.status = "failed"
+                    delivery.delivered_at = None
+                    event.status = "failed"
+                    db.commit()
+                    return {
+                        "status": "failed",
+                        "event_id": event_id,
+                        "channel": "push",
+                        "error": "vapid_not_configured",
+                    }
+                try:
+                    web_resp = send_web_push(
+                        subscription_json=push_token,
+                        title=title,
+                        body=body,
+                        data=data,
+                    )
+                    delivery.provider_response = json.dumps(
+                        {
+                            "provider": "web_push",
+                            "platform": platform,
+                            "response": web_resp,
+                        }
+                    )
+                    if not web_resp.get("ok", True):
+                        delivery.status = "failed"
+                        delivery.delivered_at = None
+                        event.status = "failed"
+                        db.commit()
+                        return {
+                            "status": "failed",
+                            "event_id": event_id,
+                            "channel": "push",
+                        }
+                except Exception as exc:
+                    delivery.provider_response = json.dumps(
+                        {
+                            "provider": "web_push",
                             "platform": platform,
                             "error": str(exc),
                         }
@@ -152,7 +218,7 @@ def send_notification_task(
                         "platform": platform,
                         "token_suffix": (push_token or "")[-8:],
                         "message": (
-                            "Push queued (no Expo token and FCM_SERVER_KEY not configured)"
+                            "Push queued (no Expo/Web Push token and FCM_SERVER_KEY not configured)"
                         ),
                     }
                 )

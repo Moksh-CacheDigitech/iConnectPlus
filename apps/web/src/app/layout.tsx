@@ -19,13 +19,26 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "iConnect Plus",
   description: "Multi-Industry, Multi-Company ERP Platform",
+  applicationName: "iConnect Plus",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "iConnect Plus",
+  },
+  formatDetection: {
+    telephone: false,
+  },
   icons: {
     icon: [
       { url: "/favicon.png", type: "image/png", sizes: "32x32" },
-      { url: "/brand/iconnect-plus-logo.png", type: "image/png", sizes: "512x512" },
+      { url: "/icons/icon-192.png", type: "image/png", sizes: "192x192" },
+      { url: "/icons/icon-512.png", type: "image/png", sizes: "512x512" },
     ],
-    apple: [{ url: "/brand/iconnect-plus-logo.png", sizes: "180x180" }],
+    apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
     shortcut: ["/favicon.png"],
+  },
+  other: {
+    "mobile-web-app-capable": "yes",
   },
 };
 

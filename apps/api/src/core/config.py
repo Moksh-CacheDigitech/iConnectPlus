@@ -256,6 +256,23 @@ class Settings(BaseSettings):
     app_timezone: str = Field(default="Asia/Kolkata", alias="APP_TIMEZONE")
     # Push notifications (legacy FCM). Leave empty to keep stub deliveries.
     fcm_server_key: str | None = Field(default=None, alias="FCM_SERVER_KEY")
+    # Web Push (PWA) — VAPID. Dev defaults work for LAN; regenerate for production.
+    # Generate: python scripts/generate_vapid_keys.py
+    vapid_public_key: str = Field(
+        default=(
+            "BEfQDcHGGiHQVstj_nA4hXNk8GHwDN7oj-U-OJuI8YglXuQ9VNP1KBh4jPtrsR2sJUXmImPczmAg3_j_aU3z_Xg"
+        ),
+        alias="VAPID_PUBLIC_KEY",
+    )
+    vapid_private_key: str = Field(
+        default="f6OxMayfU7jHDStAValJr7qVubXFeCeP4kFNXEoucHY",
+        alias="VAPID_PRIVATE_KEY",
+    )
+    vapid_subject: str = Field(
+        default="mailto:ops@iconnectplus.in",
+        alias="VAPID_SUBJECT",
+    )
+    web_push_ttl_seconds: int = Field(default=86_400, alias="WEB_PUSH_TTL_SECONDS")
 
     # Notification Engine email channel delivers through SMTP_* below.
     # sync = deliver in-request (local/dev); async = Celery only

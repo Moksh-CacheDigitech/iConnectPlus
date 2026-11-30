@@ -89,6 +89,12 @@ services:
       CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-https://([a-z0-9-]+\.)?iconnectplus\.in|https?://(localhost|127\.0\.0\.1)(:\d+)?}
       FRONTEND_URL: ${FRONTEND_URL:-https://iconnectplus.in}
       ORG_EMAIL_DOMAIN: ${ORG_EMAIL_DOMAIN:-cachedigitech.com}
+      # Web Push VAPID — regenerate for public prod (apps/api/scripts/generate_vapid_keys.py)
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-BEfQDcHGGiHQVstj_nA4hXNk8GHwDN7oj-U-OJuI8YglXuQ9VNP1KBh4jPtrsR2sJUXmImPczmAg3_j_aU3z_Xg}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-f6OxMayfU7jHDStAValJr7qVubXFeCeP4kFNXEoucHY}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:ops@iconnectplus.in}
+      WEB_PUSH_TTL_SECONDS: ${WEB_PUSH_TTL_SECONDS:-86400}
+      FCM_SERVER_KEY: ${FCM_SERVER_KEY:-}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
       JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-10080}
@@ -151,6 +157,11 @@ services:
       OPENSEARCH_URL: ${OPENSEARCH_URL:-}
       RUN_MIGRATIONS: "false"
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-BEfQDcHGGiHQVstj_nA4hXNk8GHwDN7oj-U-OJuI8YglXuQ9VNP1KBh4jPtrsR2sJUXmImPczmAg3_j_aU3z_Xg}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-f6OxMayfU7jHDStAValJr7qVubXFeCeP4kFNXEoucHY}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:ops@iconnectplus.in}
+      WEB_PUSH_TTL_SECONDS: ${WEB_PUSH_TTL_SECONDS:-86400}
+      FCM_SERVER_KEY: ${FCM_SERVER_KEY:-}
       SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
       REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
       SSL_CERT_DIR: /etc/ssl/certs

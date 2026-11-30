@@ -2,7 +2,7 @@
 
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, String, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -20,6 +20,7 @@ class NtfDeviceToken(Base, AuditMixin, SoftDeleteMixin, TenantMixin):
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False, index=True)
-    token: Mapped[str] = mapped_column(String(512), nullable=False)
+    # Web Push subscriptions are JSON (endpoint + keys) and often exceed 512 chars.
+    token: Mapped[str] = mapped_column(Text, nullable=False)
     platform: Mapped[str] = mapped_column(String(30), nullable=False, default="web")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

@@ -199,6 +199,7 @@ class HrmsIntegrationSyncResponse(BaseModel):
     fetched: int
     employees_created: int
     employees_updated: int
+    employees_unchanged: int = 0
     employees_skipped: int
     employee_count: int
     created: int
@@ -431,8 +432,14 @@ class EmailComposeRequest(BaseModel):
 
 
 class DeviceTokenRegisterRequest(BaseModel):
-    token: str
+    # Web Push subscription JSON can be ~1–2 KB.
+    token: str = Field(min_length=8, max_length=8192)
     platform: str = "web"
+
+
+class WebPushVapidPublicKeyResponse(BaseModel):
+    public_key: str
+    configured: bool
 
 
 class NotificationInboxItemResponse(BaseModel):

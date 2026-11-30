@@ -213,3 +213,33 @@ API_UPLOAD_RATE_WINDOW_SECONDS=60
 ```
 
 When flipping to public HTTPS later, change only `FRONTEND_URL`, `NEXT_PUBLIC_API_URL`, and `CORS_ORIGINS` to the `https://iconnectplus.in` / `https://api.iconnectplus.in` values (Mode B above). Mobile ESS stays on `https://ess-api.iconnectplus.in` via tunnel.
+
+---
+
+## PWA + Web Push (Windows & Mac)
+
+ERP web is installable as a Progressive Web App. After sign-in, Chrome/Edge (Windows/macOS) and Safari (macOS, Add to Dock) can receive background notifications via Web Push.
+
+| Variable | Notes |
+|----------|--------|
+| `VAPID_PUBLIC_KEY` | Browser subscribe key (compose has a LAN default) |
+| `VAPID_PRIVATE_KEY` | Must match public; set on **api** and **celery-worker** |
+| `VAPID_SUBJECT` | `mailto:ops@…` (or `https://…`) contact for push services |
+| `WEB_PUSH_TTL_SECONDS` | Optional; default `86400` |
+
+Regenerate for public production (do not reuse the repo LAN defaults forever):
+
+```bash
+cd apps/api
+python scripts/generate_vapid_keys.py
+```
+
+Paste the printed values into Coolify env for **api** and **celery-worker**, then redeploy.
+
+**Client requirements**
+
+- HTTPS (or localhost). Self-signed LAN certs: trust the CA on each Windows/Mac browser profile or PushManager.subscribe will fail.
+- Windows: Chrome or Edge → install prompt / “Install iConnect Plus”.
+- macOS Chrome/Edge: same install prompt.
+- macOS Safari: Share → **Add to Dock**, then allow notifications when prompted.
+- Migration `0699_ntf_device_token_web_push` widens `foundation.ntf_device_token.token` for subscription JSON (runs on API boot when `RUN_MIGRATIONS=true`).
