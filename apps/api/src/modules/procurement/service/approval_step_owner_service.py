@@ -79,9 +79,13 @@ class ProcApprovalStepOwnerService:
                 if key in APPROVAL_STEP_KEYS
             ]
         if is_module_admin:
-            # Admins decide the PO stages. Hold and freight follow the saved owners
-            # when someone is assigned; otherwise the module admin can still decide.
-            named = {"hold_decision", "freight_finance"}
+            # Admins decide the PO stages. Hold and freight follow the saved
+            # owners when someone is assigned; otherwise the module admin can
+            # still decide.
+            named = {
+                "hold_decision",
+                "freight_finance",
+            }
             steps = [key for key in APPROVAL_STEP_KEYS if key not in named]
             for key in named:
                 owners = self._repo.list_user_ids_for_step(ctx, key)
@@ -90,7 +94,10 @@ class ProcApprovalStepOwnerService:
         po_decision_steps = {
             step_key for step_key in STAGE_TO_STEP_KEY.values() if step_key in APPROVAL_STEP_KEYS
         }
-        inbox_steps = po_decision_steps | {"hold_decision", "freight_finance"}
+        inbox_steps = po_decision_steps | {
+            "hold_decision",
+            "freight_finance",
+        }
         can_decide = is_module_admin or any(step in inbox_steps for step in steps)
         return {
             "is_module_admin": is_module_admin,

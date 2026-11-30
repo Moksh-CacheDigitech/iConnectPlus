@@ -47,6 +47,152 @@ export type GrnStockByProductRow = {
   lines: ProcurementInventoryRow[];
 };
 
+/** Stock ledger row for Inventory list (Excel-aligned commercial columns). */
+export type InventoryStockLedgerRow = {
+  rowKey: string;
+  productKey: string;
+  productName: string;
+  itemDescription: string;
+  vendorName: string;
+  invoiceNumber: string;
+  invoiceDate: string | null;
+  partNo: string;
+  stockQty: number;
+  unitPrice: number;
+  amount: number;
+  ageingDays: number | null;
+  customerName: string;
+  salesSpoc: string;
+  paymentTerms: string;
+  paymentDueDate: string | null;
+  warrantyExpired: boolean;
+  lines: ProcurementInventoryRow[];
+};
+
+export function inventoryLineAmount(qty: number, unitPrice: number): number {
+  return Math.round(qty * unitPrice * 100) / 100;
+}
+
+function pickMostCommon(values: string[]): string {
+  const counts = new Map<string, number>();
+  for (const value of values) {
+    const key = value.trim();
+    if (!key) continue;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  let best = "";
+  let bestCount = 0;
+  for (const [value, count] of counts) {
+    if (count > bestCount) {
+      best = value;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+/** One row per product + vendor invoice (falls back to product + vendor + GRN). */
+export function groupInventoryStockLedgerRows(
+  rows: ProcurementInventoryRow[],
+  vendorLabels: Record<string, string> = {},
+): InventoryStockLedgerRow[] {
+  const map = new Map<string, ProcurementInventoryRow[]>();
+  for (const row of rows) {
+    const productKey = inventoryProductKey(row.product_name);
+    if (!productKey) continue;
+    const invoice = (row.vendor_invoice_number || "").trim().toLowerCase() || "-";
+    const vendor =
+      (row.vendor_id || "").trim().toLowerCase() ||
+      (row.vendor_name || "").trim().toLowerCase() ||
+      "-";
+    const grn = (row.grn_number || "").trim().toLowerCase() || "-";
+    const key =
+      invoice !== "-"
+        ? `${productKey}\0${vendor}\0inv:${invoice}`
+        : `${productKey}\0${vendor}\0grn:${grn}`;
+    const list = map.get(key) ?? [];
+    list.push(row);
+    map.set(key, list);
+  }
+
+  return Array.from(map.entries())
+    .map(([rowKey, lines]) => {
+      const stockQty = lines.reduce((sum, row) => sum + nonBilledStockQuantity(row), 0);
+      const stockValue = lines.reduce(
+        (sum, row) => sum + unitCostOf(row) * nonBilledStockQuantity(row),
+        0,
+      );
+      const roundedQty = Math.round(stockQty * 1e6) / 1e6;
+      const unitPrice = roundedQty > 0 ? stockValue / roundedQty : 0;
+      const descriptions = lines
+        .map((row) => (row.description || row.product_name || "").trim())
+        .filter(Boolean);
+      const invoiceDates = lines
+        .map((row) => (row.vendor_invoice_date || "").trim().slice(0, 10))
+        .filter(Boolean)
+        .sort();
+      const dueDates = lines
+        .map((row) => (row.payment_due_date || "").trim().slice(0, 10))
+        .filter(Boolean)
+        .sort();
+      const ageingValues = lines
+        .map((row) => row.ageing_days)
+        .filter((n): n is number => typeof n === "number" && Number.isFinite(n));
+      const vendorFromApi = pickMostCommon(
+        lines.map((row) => (row.vendor_name || "").trim()).filter(Boolean),
+      );
+      const vendorId = lines.map((row) => row.vendor_id).find(Boolean) || null;
+      const vendorName =
+        vendorFromApi ||
+        (vendorId ? vendorLabels[vendorId] : "") ||
+        "-";
+      const warranty = resolveProductWarranty(lines);
+      return {
+        rowKey,
+        productKey: inventoryProductKey(lines[0]?.product_name),
+        productName: productLabel(lines[0]!),
+        itemDescription: pickMostCommon(descriptions) || productLabel(lines[0]!),
+        vendorName,
+        invoiceNumber:
+          pickMostCommon(
+            lines.map((row) => (row.vendor_invoice_number || "").trim()).filter(Boolean),
+          ) || "-",
+        invoiceDate: invoiceDates[0] || null,
+        partNo:
+          pickMostCommon(
+            lines.map((row) => (row.part_no || "").trim()).filter(Boolean),
+          ) || "-",
+        stockQty: roundedQty,
+        unitPrice,
+        amount: inventoryLineAmount(roundedQty, unitPrice),
+        ageingDays: ageingValues.length > 0 ? Math.max(...ageingValues) : null,
+        customerName:
+          pickMostCommon(
+            lines.map((row) => (row.customer_name || "").trim()).filter(Boolean),
+          ) || "-",
+        salesSpoc:
+          pickMostCommon(
+            lines.map((row) => (row.sales_spoc || "").trim()).filter(Boolean),
+          ) || "-",
+        paymentTerms:
+          pickMostCommon(
+            lines.map((row) => (row.payment_terms || "").trim()).filter(Boolean),
+          ) || "-",
+        paymentDueDate: dueDates[0] || null,
+        warrantyExpired: warranty.warrantyExpired,
+        lines,
+      };
+    })
+    .filter((row) => Math.abs(row.stockQty) > 1e-9)
+    .sort((a, b) => {
+      const byDate = (b.invoiceDate || "").localeCompare(a.invoiceDate || "");
+      if (byDate !== 0) return byDate;
+      return a.itemDescription.localeCompare(b.itemDescription, undefined, {
+        sensitivity: "base",
+      });
+    });
+}
+
 export function inventoryRowAddedBy(row: ProcurementInventoryRow): "po" | "manual" {
   return row.source === "import" ? "manual" : "po";
 }
@@ -130,7 +276,11 @@ export function isInventoryWarrantyExpired(value: string | null | undefined, tod
 export function formatInventoryDateAdded(value: string | null | undefined): string {
   const text = (value ?? "").trim();
   if (!text) return "-";
-  const date = new Date(text);
+  // Date-only (YYYY-MM-DD) — parse as local calendar day to avoid UTC shift.
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.slice(0, 10));
+  const date = dateOnly
+    ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+    : new Date(text);
   if (Number.isNaN(date.getTime())) return text.slice(0, 10);
   return new Intl.DateTimeFormat(undefined, {
     day: "2-digit",

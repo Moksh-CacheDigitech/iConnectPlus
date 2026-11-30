@@ -477,7 +477,6 @@ export function ScmQueuePage() {
                 </tr>
               ) : null}
               {filtered.map((row) => {
-                const isNew = newOvfIds.has(row.ovf_id);
                 const ovfStatus = row.ovf_status;
                 return (
                   <tr
@@ -491,10 +490,7 @@ export function ScmQueuePage() {
                         router.push(`/procurement/scm/ovf/${row.ovf_id}`);
                       }
                     }}
-                    className={cn(
-                      "cursor-pointer border-b border-border/70 transition-colors duration-150 hover:bg-muted/30",
-                      isNew && "bg-sky-50/80",
-                    )}
+                    className="cursor-pointer border-b border-border/70 transition-colors duration-150 hover:bg-muted/30"
                   >
                     <td className="px-3 py-2 font-medium tabular-nums">
                       <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -509,14 +505,6 @@ export function ScmQueuePage() {
                             </span>
                           );
                         })()}
-                        {isNew ? (
-                          <span
-                            className="text-xs font-semibold tracking-tight text-sky-700"
-                            title="Recently shared to SCM"
-                          >
-                            [New]
-                          </span>
-                        ) : null}
                       </span>
                     </td>
                     <td className="px-3 py-2">{row.customer_name || "-"}</td>

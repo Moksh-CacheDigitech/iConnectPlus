@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Boxes, IndianRupee, Package, Plus, RefreshCw, Truck, Upload } from "lucide-react";
+import {
+  Boxes,
+  IndianRupee,
+  Package,
+  Plus,
+  RefreshCw,
+  Truck,
+  Upload,
+} from "lucide-react";
 
 import { FinanceKpiCard } from "@/components/finance/finance-kpi-card";
 import { ProcurementInventoryCharts } from "@/components/procurement/procurement-inventory-charts";
@@ -33,8 +41,8 @@ import {
 import {
   buildProcurementInventoryStockSummary,
   formatInventoryDateAdded,
-  formatInventoryWarrantyLabel,
   groupGrnStockByProduct,
+  groupInventoryStockLedgerRows,
   isInventoryLedgerRow,
 } from "@/utils/procurement-inventory-report";
 import { InventoryProductDetailDialog } from "@/components/procurement/inventory-product-detail-dialog";
@@ -104,34 +112,51 @@ export function ProcurementInventoryListPage() {
     const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (tokens.length === 0) return rows;
     return rows.filter((row) => {
-      const product = row.product_name ?? "";
-      const description = row.description ?? "";
-      return tokens.every(
-        (token) => textTokenMatch(product, token) || textTokenMatch(description, token),
+      const haystacks = [
+        row.product_name ?? "",
+        row.description ?? "",
+        row.vendor_name ?? "",
+        row.vendor_invoice_number ?? "",
+        row.payment_terms ?? "",
+        row.part_no ?? "",
+        row.customer_name ?? "",
+        row.sales_spoc ?? "",
+        vendors[row.vendor_id || ""]?.label ?? "",
+      ];
+      return tokens.every((token) =>
+        haystacks.some((value) => textTokenMatch(value, token)),
       );
     });
-  }, [rows, query]);
+  }, [rows, query, vendors]);
 
   const reportSource = query.trim() ? filtered : rows;
   const grnStockRows = useMemo(
     () => reportSource.filter(isInventoryLedgerRow),
     [reportSource],
   );
+  const vendorLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    for (const [id, vendor] of Object.entries(vendors)) {
+      labels[id] = vendor.label;
+    }
+    return labels;
+  }, [vendors]);
   const grnStockByProduct = useMemo(
     () => groupGrnStockByProduct(grnStockRows),
     [grnStockRows],
+  );
+  const stockLedgerRows = useMemo(
+    () => groupInventoryStockLedgerRows(grnStockRows, vendorLabels),
+    [grnStockRows, vendorLabels],
   );
   const detailProduct = useMemo(
     () => grnStockByProduct.find((row) => row.productKey === detailProductKey) ?? null,
     [grnStockByProduct, detailProductKey],
   );
-  const stockSummary = useMemo(() => {
-    const labels: Record<string, string> = {};
-    for (const [id, vendor] of Object.entries(vendors)) {
-      labels[id] = vendor.label;
-    }
-    return buildProcurementInventoryStockSummary(grnStockRows, { vendorLabels: labels });
-  }, [grnStockRows, vendors]);
+  const stockSummary = useMemo(
+    () => buildProcurementInventoryStockSummary(grnStockRows, { vendorLabels }),
+    [grnStockRows, vendorLabels],
+  );
 
   async function onConfirmImport(draft: InventoryImportDraftRow[]) {
     setImportBusy(true);
@@ -141,7 +166,18 @@ export function ProcurementInventoryListPage() {
         draft.map((row) => ({
           product_name: row.product,
           serial_number: row.serial,
+          description: row.description ?? row.product,
           order_id: row.orderId === INVENTORY_WITHOUT_PO ? null : row.orderId,
+          vendor_name: row.vendor_name ?? null,
+          vendor_invoice_number: row.vendor_invoice_number ?? null,
+          vendor_invoice_date: row.vendor_invoice_date ?? null,
+          part_no: row.part_no ?? null,
+          unit_cost: row.unit_cost ?? null,
+          customer_name: row.customer_name ?? null,
+          sales_spoc: row.sales_spoc ?? null,
+          payment_terms: row.payment_terms ?? null,
+          payment_due_date: row.payment_due_date ?? null,
+          received_on: row.received_on ?? row.vendor_invoice_date ?? null,
         })),
       );
       setImportOpen(false);
@@ -160,6 +196,16 @@ export function ProcurementInventoryListPage() {
       serial_number: string;
       order_id: string | null;
       warranty_valid_till: string | null;
+      vendor_name?: string | null;
+      vendor_invoice_number?: string | null;
+      vendor_invoice_date?: string | null;
+      part_no?: string | null;
+      unit_cost?: number | null;
+      customer_name?: string | null;
+      sales_spoc?: string | null;
+      payment_terms?: string | null;
+      payment_due_date?: string | null;
+      received_on?: string | null;
     }>,
   ) {
     setAddBusy(true);
@@ -252,8 +298,8 @@ export function ProcurementInventoryListPage() {
         <ListSearch
           value={query}
           onChange={setQuery}
-          placeholder="Search by product…"
-          aria-label="Search inventory by product"
+          placeholder="Search product, vendor, invoice…"
+          aria-label="Search inventory"
         />
       </div>
 
@@ -294,7 +340,7 @@ export function ProcurementInventoryListPage() {
 
           <div className={procurementUi.sectionCard}>
             <p className={procurementUi.sectionTitle}>Stock by product</p>
-            {grnStockRows.length === 0 ? (
+            {stockLedgerRows.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 No stock on hand. Add stock manually, import Excel, or receive on a GRN without
                 billing the full vendor-invoice quantity.
@@ -305,37 +351,49 @@ export function ProcurementInventoryListPage() {
                   <table
                     className={cn(
                       procurementUi.table,
-                      "w-full min-w-[860px] table-fixed border-separate border-spacing-0",
+                      "w-full min-w-[1480px] table-fixed border-separate border-spacing-0",
                     )}
                   >
                     <colgroup>
-                      <col className="w-[26%]" />
-                      <col className="w-[8%]" />
+                      <col className="w-[14%]" />
                       <col className="w-[10%]" />
-                      <col className="w-[16%]" />
-                      <col className="w-[14%]" />
-                      <col className="w-[12%]" />
-                      <col className="w-[14%]" />
+                      <col className="w-[7%]" />
+                      <col className="w-[7%]" />
+                      <col className="w-[7%]" />
+                      <col className="w-[5%]" />
+                      <col className="w-[7%]" />
+                      <col className="w-[8%]" />
+                      <col className="w-[5%]" />
+                      <col className="w-[10%]" />
+                      <col className="w-[8%]" />
+                      <col className="w-[7%]" />
+                      <col className="w-[7%]" />
                     </colgroup>
                     <thead className={procurementUi.thead}>
                       <tr>
-                        <th className={cn(procurementUi.th, "px-3")}>Product</th>
+                        <th className={cn(procurementUi.th, "px-3")}>Item Description</th>
+                        <th className={cn(procurementUi.th, "px-3")}>Vendor Name</th>
+                        <th className={cn(procurementUi.th, "px-3")}>Invoice No.</th>
+                        <th className={cn(procurementUi.th, "px-3")}>Invoice Date</th>
+                        <th className={cn(procurementUi.th, "px-3")}>Part No.</th>
                         <th className={cn(procurementUi.th, "px-3 text-right")}>Qty</th>
-                        <th className={cn(procurementUi.th, "px-3 text-right")}>Price</th>
-                        <th className={cn(procurementUi.th, "px-3")}>Serial</th>
-                        <th className={cn(procurementUi.th, "px-3")}>GRN</th>
-                        <th className={cn(procurementUi.th, "px-3")}>Date added</th>
-                        <th className={cn(procurementUi.th, "px-3")}>Warranty until</th>
+                        <th className={cn(procurementUi.th, "px-3 text-right")}>Unit Price</th>
+                        <th className={cn(procurementUi.th, "px-3 text-right")}>Amount</th>
+                        <th className={cn(procurementUi.th, "px-3 text-right")}>Aging</th>
+                        <th className={cn(procurementUi.th, "px-3")}>Customer Name</th>
+                        <th className={cn(procurementUi.th, "px-3")}>Sales SPOC</th>
+                        <th className={cn(procurementUi.th, "px-3")}>Payment Terms</th>
+                        <th className={cn(procurementUi.th, "px-3")}>Payment Due Date</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {grnStockByProduct.map((line) => (
+                      {stockLedgerRows.map((line) => (
                         <tr
-                          key={line.productKey}
+                          key={line.rowKey}
                           className={cn(
                             procurementUi.tr,
                             line.warrantyExpired &&
-                            "bg-destructive/5 hover:bg-destructive/10",
+                              "bg-destructive/5 hover:bg-destructive/10",
                           )}
                         >
                           <td className={cn(procurementUi.td, "px-3")}>
@@ -352,13 +410,39 @@ export function ProcurementInventoryListPage() {
                                 setDetailProductKey(line.productKey);
                               }}
                             >
-                              {line.productName}
+                              <span className="line-clamp-2">{line.itemDescription}</span>
                             </button>
-                            {line.warrantyExpired ? (
-                              <span className="mt-1 inline-flex rounded border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-destructive">
-                                Out of warranty
-                              </span>
-                            ) : null}
+                          </td>
+                          <td className={cn(procurementUi.td, "px-3")} title={line.vendorName}>
+                            <span className="line-clamp-2">{line.vendorName}</span>
+                          </td>
+                          <td
+                            className={cn(
+                              procurementUi.td,
+                              "px-3 font-mono text-xs tabular-nums",
+                            )}
+                            title={line.invoiceNumber}
+                          >
+                            <span className="line-clamp-2 break-all">
+                              {line.invoiceNumber}
+                            </span>
+                          </td>
+                          <td
+                            className={cn(
+                              procurementUi.td,
+                              "px-3 whitespace-nowrap text-xs text-muted-foreground",
+                            )}
+                          >
+                            {formatInventoryDateAdded(line.invoiceDate)}
+                          </td>
+                          <td
+                            className={cn(
+                              procurementUi.td,
+                              "px-3 font-mono text-xs text-muted-foreground",
+                            )}
+                            title={line.partNo}
+                          >
+                            <span className="line-clamp-2 break-all">{line.partNo}</span>
                           </td>
                           <td
                             className={cn(
@@ -375,30 +459,49 @@ export function ProcurementInventoryListPage() {
                               "px-3 text-right font-mono tabular-nums",
                             )}
                           >
-                            {formatInr(line.avgUnitCost)}
+                            {formatInr(line.unitPrice)}
+                          </td>
+                          <td
+                            className={cn(
+                              procurementUi.tdNumeric,
+                              "px-3 text-right font-mono tabular-nums font-medium",
+                            )}
+                          >
+                            {formatInr(line.amount)}
+                          </td>
+                          <td
+                            className={cn(
+                              procurementUi.tdNumeric,
+                              "px-3 text-right font-mono tabular-nums",
+                              (line.ageingDays ?? 0) >= 90
+                                ? "text-destructive"
+                                : "text-muted-foreground",
+                            )}
+                          >
+                            {line.ageingDays == null
+                              ? "-"
+                              : line.ageingDays.toLocaleString("en-IN")}
+                          </td>
+                          <td
+                            className={cn(procurementUi.td, "px-3")}
+                            title={line.customerName}
+                          >
+                            <span className="line-clamp-2">{line.customerName}</span>
+                          </td>
+                          <td
+                            className={cn(procurementUi.td, "px-3")}
+                            title={line.salesSpoc}
+                          >
+                            <span className="line-clamp-2">{line.salesSpoc}</span>
                           </td>
                           <td
                             className={cn(
                               procurementUi.td,
-                              "px-3 font-mono text-xs text-muted-foreground",
+                              "px-3 text-xs text-muted-foreground",
                             )}
-                            title={line.serialSummary}
+                            title={line.paymentTerms}
                           >
-                            <span className="line-clamp-2 break-all">{line.serialSummary}</span>
-                          </td>
-                          <td
-                            className={cn(
-                              procurementUi.td,
-                              "px-3 font-mono text-xs tabular-nums text-muted-foreground",
-                            )}
-                            title={line.grnSummary}
-                          >
-                            <span className="line-clamp-2 break-all">{line.grnSummary}</span>
-                            {line.hasReversal ? (
-                              <span className="mt-1 inline-flex rounded border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-destructive">
-                                Reversed
-                              </span>
-                            ) : null}
+                            <span className="line-clamp-2">{line.paymentTerms}</span>
                           </td>
                           <td
                             className={cn(
@@ -406,18 +509,7 @@ export function ProcurementInventoryListPage() {
                               "px-3 whitespace-nowrap text-xs text-muted-foreground",
                             )}
                           >
-                            {formatInventoryDateAdded(line.dateAdded)}
-                          </td>
-                          <td
-                            className={cn(
-                              procurementUi.td,
-                              "px-3 whitespace-nowrap text-xs font-medium",
-                              line.warrantyExpired
-                                ? "text-destructive"
-                                : "text-muted-foreground",
-                            )}
-                          >
-                            {formatInventoryWarrantyLabel(line.warrantyValidTill)}
+                            {formatInventoryDateAdded(line.paymentDueDate)}
                           </td>
                         </tr>
                       ))}
@@ -457,7 +549,8 @@ export function ProcurementInventoryListPage() {
           if (!importBusy) setImportOpen(false);
         }}
         onConfirm={(draft) => void onConfirmImport(draft)}
-    />
+      />
+
     </div>
   );
 }

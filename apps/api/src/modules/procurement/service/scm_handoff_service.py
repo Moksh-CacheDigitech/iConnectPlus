@@ -1296,7 +1296,10 @@ class ScmHandoffService:
         return {
             "entity_code": code,
             "company_po_number": peek_next_company_po_number(
-                self._db, company_id=cid, entity_code=code
+                self._db,
+                company_id=cid,
+                entity_code=code,
+                tenant_id=ctx.tenant_id,
             ),
         }
 
@@ -1335,7 +1338,7 @@ class ScmHandoffService:
         approver = (approved_by_name or "").strip() or None
         order_ref = (order_ref_cache or "").strip() or None
         company_po_number = peek_next_company_po_number(
-            self._db, company_id=cid, entity_code=code
+            self._db, company_id=cid, entity_code=code, tenant_id=ctx.tenant_id
         )
         order = self._order_service.create(
             ctx,
@@ -1659,7 +1662,10 @@ class ScmHandoffService:
 
             if not order.company_po_number or entity_changed:
                 order.company_po_number = peek_next_company_po_number(
-                    self._db, company_id=company_id, entity_code=code
+                    self._db,
+                    company_id=company_id,
+                    entity_code=code,
+                    tenant_id=ctx.tenant_id,
                 )
                 self._db.flush()
 
@@ -1719,7 +1725,10 @@ class ScmHandoffService:
         # Assign company PO number on draft create (same as inventory-initiated POs).
         # Finalize keeps the existing number when already set.
         company_po_number = peek_next_company_po_number(
-            self._db, company_id=company_id, entity_code=code
+            self._db,
+            company_id=company_id,
+            entity_code=code,
+            tenant_id=ctx.tenant_id,
         )
 
         order = self._order_service.create(
@@ -2521,6 +2530,7 @@ class ScmHandoffService:
                 self._db,
                 company_id=order.company_id,
                 entity_code=order.entity_code,
+                tenant_id=ctx.tenant_id,
             )
         # In-place status flip - avoid a second locked reload of the same draft.
         order.status = OrderStatus.SENT.value
@@ -4135,27 +4145,45 @@ class ScmHandoffService:
     def clear_procurement_inventory_stock(
         self, ctx: TenantContext, company_id: UUID | None = None
     ) -> int:
-        """Soft-delete explicit stock units (GRN not-billed ledger). Does not change GRN receipts."""
-        if not self._inventory_stock_table_exists():
-            return 0
+        """Soft-delete stock units and Excel/manual import lines. Does not change GRN receipts."""
         cid = self._scope.resolve_company_id(ctx, company_id)
         now = utcnow()
-        units = (
-            self._db.query(ProcInventoryStockUnit)
-            .filter(
-                ProcInventoryStockUnit.tenant_id == ctx.tenant_id,
-                ProcInventoryStockUnit.company_id == cid,
-                ProcInventoryStockUnit.is_deleted.is_(False),
+        removed = 0
+        if self._inventory_stock_table_exists():
+            units = (
+                self._db.query(ProcInventoryStockUnit)
+                .filter(
+                    ProcInventoryStockUnit.tenant_id == ctx.tenant_id,
+                    ProcInventoryStockUnit.company_id == cid,
+                    ProcInventoryStockUnit.is_deleted.is_(False),
+                )
+                .all()
             )
-            .all()
-        )
-        for unit in units:
-            unit.is_deleted = True
-            unit.deleted_at = now
-            unit.deleted_by = ctx.user_id
-            unit.updated_by = ctx.user_id
-            unit.updated_at = now
-        return len(units)
+            for unit in units:
+                unit.is_deleted = True
+                unit.deleted_at = now
+                unit.deleted_by = ctx.user_id
+                unit.updated_by = ctx.user_id
+                unit.updated_at = now
+            removed += len(units)
+        if self._inventory_import_table_exists():
+            imports = (
+                self._db.query(ProcInventoryImportLine)
+                .filter(
+                    ProcInventoryImportLine.tenant_id == ctx.tenant_id,
+                    ProcInventoryImportLine.company_id == cid,
+                    ProcInventoryImportLine.is_deleted.is_(False),
+                )
+                .all()
+            )
+            for row in imports:
+                row.is_deleted = True
+                row.deleted_at = now
+                row.deleted_by = ctx.user_id
+                row.updated_by = ctx.user_id
+                row.updated_at = now
+            removed += len(imports)
+        return removed
 
     def update_inventory_stock_serial(
         self,
@@ -4279,6 +4307,11 @@ class ScmHandoffService:
                 ProcOrderHeader.vendor_id,
                 ProcOrderHeader.company_po_number,
                 ProcOrderHeader.document_number,
+                ProcOrderHeader.payment_terms,
+                ProcOrderHeader.approved_by_name,
+                ProcOrderHeader.source_module,
+                ProcOrderHeader.source_document_type,
+                ProcOrderHeader.source_document_id,
                 ProcOrderHeader.tenant_id,
                 ProcOrderHeader.company_id,
                 ProcOrderHeader.branch_id,
@@ -4304,8 +4337,10 @@ class ScmHandoffService:
                 ProcOrderLine.id,
                 ProcOrderLine.product_name,
                 ProcOrderLine.product_code,
+                ProcOrderLine.description,
                 ProcOrderLine.line_number,
                 ProcOrderLine.unit_cost,
+                ProcOrderLine.tax_rate,
                 ProcOrderLine.tenant_id,
                 ProcOrderLine.company_id,
                 ProcOrderLine.branch_id,
@@ -4314,6 +4349,158 @@ class ScmHandoffService:
         )
         rows = list(self._db.scalars(stmt).all())
         return {row.id: row for row in rows}
+
+    def _inventory_receipt_batches(
+        self,
+        ctx: TenantContext,
+        batch_ids: list[UUID],
+    ) -> dict[UUID, ProcOrderReceiptBatch]:
+        if not batch_ids or not self._receipt_batch_tables_exist():
+            return {}
+        rows = (
+            self._db.query(ProcOrderReceiptBatch)
+            .options(
+                load_only(
+                    ProcOrderReceiptBatch.id,
+                    ProcOrderReceiptBatch.vendor_invoice_number,
+                    ProcOrderReceiptBatch.vendor_invoice_date,
+                    ProcOrderReceiptBatch.receipt_at,
+                    ProcOrderReceiptBatch.grn_number,
+                )
+            )
+            .filter(
+                ProcOrderReceiptBatch.tenant_id == ctx.tenant_id,
+                ProcOrderReceiptBatch.is_deleted.is_(False),
+                ProcOrderReceiptBatch.id.in_(batch_ids),
+            )
+            .all()
+        )
+        return {row.id: row for row in rows}
+
+    def _inventory_ovf_meta_for_orders(
+        self,
+        ctx: TenantContext,
+        orders: dict[UUID, ProcOrderHeader],
+    ) -> dict:
+        ovf_ids = [
+            order.source_document_id
+            for order in orders.values()
+            if self._is_ovf_sourced(order) and order.source_document_id is not None
+        ]
+        if not ovf_ids:
+            return {}
+        return self._crm.get_ovf_display_meta(ctx, list(set(ovf_ids)))
+
+    @staticmethod
+    def _inventory_ageing_days(
+        *,
+        invoice_date: date | None,
+        receipt_at: datetime | None,
+    ) -> int | None:
+        anchor = invoice_date
+        if anchor is None and receipt_at is not None:
+            anchor = receipt_at.date() if hasattr(receipt_at, "date") else None
+        if anchor is None:
+            return None
+        return max(0, (date.today() - anchor).days)
+
+    @staticmethod
+    def _payment_terms_net_days(payment_terms: str | None, fallback_days: int | None = None) -> int | None:
+        text = (payment_terms or "").strip()
+        if text:
+            import re
+
+            match = re.search(r"(\d{1,4})", text)
+            if match:
+                days = int(match.group(1))
+                if 0 < days <= 3650:
+                    return days
+        if fallback_days is not None and fallback_days > 0:
+            return int(fallback_days)
+        return None
+
+    def _inventory_row_commercial_fields(
+        self,
+        ctx: TenantContext,
+        *,
+        order: ProcOrderHeader | None,
+        line: ProcOrderLine | None,
+        batch: ProcOrderReceiptBatch | None,
+        receipt_at: datetime | None,
+        fallback_description: str | None = None,
+        vendor_name_cache: dict[UUID, str | None] | None = None,
+        ovf_meta: dict | None = None,
+    ) -> dict:
+        vendor_id = order.vendor_id if order else None
+        vendor_name = None
+        if vendor_id is not None:
+            if vendor_name_cache is not None and vendor_id in vendor_name_cache:
+                vendor_name = vendor_name_cache[vendor_id]
+            else:
+                vendor_name = self._vendor_display_name(ctx, vendor_id)
+                if vendor_name_cache is not None:
+                    vendor_name_cache[vendor_id] = vendor_name
+        invoice_number = (
+            (getattr(batch, "vendor_invoice_number", None) or "").strip() or None
+            if batch is not None
+            else None
+        )
+        invoice_date = getattr(batch, "vendor_invoice_date", None) if batch is not None else None
+        line_desc = (getattr(line, "description", None) or "").strip() if line else ""
+        product_code = (getattr(line, "product_code", None) or "").strip() if line else ""
+        product_name = (getattr(line, "product_name", None) or "").strip() if line else ""
+        description = (
+            line_desc
+            or product_name
+            or (fallback_description or None)
+        )
+        meta = None
+        if (
+            order is not None
+            and ovf_meta is not None
+            and self._is_ovf_sourced(order)
+            and order.source_document_id is not None
+        ):
+            meta = ovf_meta.get(order.source_document_id) or {}
+        customer_name = None
+        sales_spoc = None
+        vendor_payment_days = None
+        if meta:
+            customer_name = (
+                (meta.get("customer_name") or meta.get("account_name") or "")
+            )
+            customer_name = str(customer_name).strip() or None
+            sales_spoc = (str(meta.get("owner_name") or "").strip() or None)
+            raw_days = meta.get("vendor_payment_days")
+            try:
+                vendor_payment_days = int(raw_days) if raw_days is not None else None
+            except (TypeError, ValueError):
+                vendor_payment_days = None
+        if not sales_spoc and order is not None:
+            sales_spoc = (getattr(order, "approved_by_name", None) or "").strip() or None
+        payment_terms = (
+            (order.payment_terms or "").strip() or None if order is not None else None
+        )
+        net_days = self._payment_terms_net_days(payment_terms, vendor_payment_days)
+        payment_due_date = None
+        if invoice_date is not None and net_days is not None:
+            payment_due_date = invoice_date + timedelta(days=net_days)
+        return {
+            "vendor_name": vendor_name,
+            "payment_terms": payment_terms,
+            "payment_due_date": payment_due_date,
+            "vendor_invoice_number": invoice_number,
+            "vendor_invoice_date": invoice_date,
+            "tax_rate": float(getattr(line, "tax_rate", 0) or 0) if line else 0.0,
+            "description": description,
+            "part_no": product_code or None,
+            "customer_name": customer_name,
+            "sales_spoc": sales_spoc,
+            "ageing_days": self._inventory_ageing_days(
+                invoice_date=invoice_date,
+                receipt_at=receipt_at,
+            ),
+        }
 
     def repair_wave_grn_batches_into_stock(
         self, ctx: TenantContext, company_id: UUID | None = None
@@ -4454,9 +4641,16 @@ class ScmHandoffService:
                 ctx,
                 list({row.order_line_id for row in stock_rows}),
             )
+            batch_by_id = self._inventory_receipt_batches(
+                ctx,
+                list({row.receipt_batch_id for row in stock_rows if row.receipt_batch_id}),
+            )
+            ovf_meta = self._inventory_ovf_meta_for_orders(ctx, order_cache)
+            vendor_name_cache: dict[UUID, str | None] = {}
             for stock in stock_rows:
                 order = order_cache.get(stock.order_header_id)
                 ol = line_by_id.get(stock.order_line_id)
+                batch = batch_by_id.get(stock.receipt_batch_id) if stock.receipt_batch_id else None
                 po_number = (
                     (
                         (order.company_po_number or order.document_number or "").strip()
@@ -4467,8 +4661,17 @@ class ScmHandoffService:
                 )
                 unit_cost = float(getattr(ol, "unit_cost", 0) or 0) if ol else 0.0
                 line_number = int(ol.line_number) if ol else 0
-                product_code = (getattr(ol, "product_code", None) or "").strip() if ol else ""
                 stock_qty = float(getattr(stock, "quantity", None) or 1)
+                commercial = self._inventory_row_commercial_fields(
+                    ctx,
+                    order=order,
+                    line=ol,
+                    batch=batch,
+                    receipt_at=stock.receipt_at,
+                    fallback_description=stock.product_name,
+                    vendor_name_cache=vendor_name_cache,
+                    ovf_meta=ovf_meta,
+                )
                 result.append(
                     {
                         "order_id": order.id if order else stock.order_header_id,
@@ -4486,13 +4689,13 @@ class ScmHandoffService:
                         "received_quantity": stock_qty,
                         "billing_quantity": 0,
                         "unit_cost": unit_cost,
-                        "description": product_code or None,
                         "stock_unit_id": stock.id,
                         "import_line_id": None,
                         "warranty_valid_till": getattr(stock, "warranty_valid_till", None),
                         "owner_employee_id": stock.owner_employee_id,
                         "source_ovf_id": stock.source_ovf_id,
                         "open_for_sale": bool(stock.open_for_sale),
+                        **commercial,
                     }
                 )
         else:
@@ -4546,6 +4749,8 @@ class ScmHandoffService:
                 ctx,
                 list({bl.order_line_id for bl in all_batch_lines}),
             )
+            ovf_meta = self._inventory_ovf_meta_for_orders(ctx, order_cache)
+            vendor_name_cache: dict[UUID, str | None] = {}
 
             for batch in batches:
                 if (getattr(batch, "reversal_status", None) or "posted") == "reversed":
@@ -4564,9 +4769,17 @@ class ScmHandoffService:
                     ol = line_by_id.get(bl.order_line_id)
                     if ol is None:
                         continue
-                    bill_qty = float(getattr(bl, "billing_quantity", 0) or 0)
                     unit_cost = float(getattr(ol, "unit_cost", 0) or 0)
-                    product_code = (getattr(ol, "product_code", None) or "").strip()
+                    commercial = self._inventory_row_commercial_fields(
+                        ctx,
+                        order=order,
+                        line=ol,
+                        batch=batch,
+                        receipt_at=batch.receipt_at,
+                        fallback_description=ol.product_name,
+                        vendor_name_cache=vendor_name_cache,
+                        ovf_meta=ovf_meta,
+                    )
                     stock_lots = self._inventory_stock_lots_from_batch_line(bl)
                     for unit_index, serial, lot_qty in stock_lots:
                         result.append(
@@ -4586,10 +4799,10 @@ class ScmHandoffService:
                                 "received_quantity": lot_qty,
                                 "billing_quantity": 0,
                                 "unit_cost": unit_cost,
-                                "description": product_code or None,
                                 "stock_unit_id": None,
                                 "import_line_id": None,
                                 "warranty_valid_till": None,
+                                **commercial,
                             }
                         )
 
@@ -4610,9 +4823,16 @@ class ScmHandoffService:
                 order_cache.update(self._inventory_order_headers(ctx, cid, list(set(missing_order_ids))))
             line_ids = list({row.order_line_id for row in adjustments})
             adj_lines = self._inventory_order_lines(ctx, line_ids)
+            adj_batches = self._inventory_receipt_batches(
+                ctx,
+                list({row.receipt_batch_id for row in adjustments if row.receipt_batch_id}),
+            )
+            ovf_meta = self._inventory_ovf_meta_for_orders(ctx, order_cache)
+            vendor_name_cache: dict[UUID, str | None] = {}
             for adj in adjustments:
                 order = order_cache.get(adj.order_header_id)
                 ol = adj_lines.get(adj.order_line_id)
+                batch = adj_batches.get(adj.receipt_batch_id) if adj.receipt_batch_id else None
                 po_number = (
                     (
                         (order.company_po_number or order.document_number or "").strip()
@@ -4623,7 +4843,16 @@ class ScmHandoffService:
                 )
                 unit_cost = float(getattr(ol, "unit_cost", 0) or 0) if ol else 0.0
                 line_number = int(ol.line_number) if ol else 0
-                product_code = (getattr(ol, "product_code", None) or "").strip() if ol else ""
+                commercial = self._inventory_row_commercial_fields(
+                    ctx,
+                    order=order,
+                    line=ol,
+                    batch=batch,
+                    receipt_at=adj.created_at,
+                    fallback_description=adj.product_name,
+                    vendor_name_cache=vendor_name_cache,
+                    ovf_meta=ovf_meta,
+                )
                 result.append(
                     {
                         "order_id": order.id if order else adj.order_header_id,
@@ -4641,10 +4870,10 @@ class ScmHandoffService:
                         "received_quantity": float(adj.quantity or 0),
                         "billing_quantity": 0,
                         "unit_cost": unit_cost,
-                        "description": product_code or None,
                         "stock_unit_id": adj.stock_unit_id,
                         "import_line_id": None,
                         "warranty_valid_till": None,
+                        **commercial,
                     }
                 )
 
@@ -4656,8 +4885,10 @@ class ScmHandoffService:
             if cid is not None:
                 import_q = import_q.filter(ProcInventoryImportLine.company_id == cid)
             imports = import_q.order_by(ProcInventoryImportLine.created_at.desc()).all()
+            vendor_name_cache: dict[UUID, str | None] = {}
             for row in imports:
                 vendor_id = None
+                linked_order = None
                 po_label = (row.company_po_number or "").strip() or "Without PO"
                 if row.order_header_id:
                     linked_order = order_cache.get(row.order_header_id)
@@ -4675,17 +4906,65 @@ class ScmHandoffService:
                         po_label = (
                             linked_order.company_po_number or linked_order.document_number or po_label
                         ).strip()
+                receipt_at = (
+                    datetime.combine(row.received_on, datetime.min.time(), tzinfo=timezone.utc)
+                    if row.received_on
+                    else row.created_at
+                )
+                # Lazy ovf meta for imports linked to a PO (usually empty).
+                import_ovf_meta = (
+                    self._inventory_ovf_meta_for_orders(
+                        ctx,
+                        {linked_order.id: linked_order} if linked_order is not None else {},
+                    )
+                )
+                commercial = self._inventory_row_commercial_fields(
+                    ctx,
+                    order=linked_order,
+                    line=None,
+                    batch=None,
+                    receipt_at=receipt_at,
+                    fallback_description=(getattr(row, "description", None) or row.product_name),
+                    vendor_name_cache=vendor_name_cache,
+                    ovf_meta=import_ovf_meta,
+                )
+                stored_invoice_date = getattr(row, "vendor_invoice_date", None)
+                stored_payment_due = getattr(row, "payment_due_date", None)
+                stored_vendor = (getattr(row, "vendor_name", None) or "").strip() or None
+                stored_invoice_no = (
+                    getattr(row, "vendor_invoice_number", None) or ""
+                ).strip() or None
+                stored_part = (getattr(row, "part_no", None) or "").strip() or None
+                stored_customer = (getattr(row, "customer_name", None) or "").strip() or None
+                stored_spoc = (getattr(row, "sales_spoc", None) or "").strip() or None
+                stored_terms = (getattr(row, "payment_terms", None) or "").strip() or None
+                if stored_vendor:
+                    commercial["vendor_name"] = stored_vendor
+                if stored_invoice_no:
+                    commercial["vendor_invoice_number"] = stored_invoice_no
+                if stored_invoice_date is not None:
+                    commercial["vendor_invoice_date"] = stored_invoice_date
+                    commercial["ageing_days"] = self._inventory_ageing_days(
+                        invoice_date=stored_invoice_date,
+                        receipt_at=receipt_at,
+                    )
+                if stored_part:
+                    commercial["part_no"] = stored_part
+                if stored_customer:
+                    commercial["customer_name"] = stored_customer
+                if stored_spoc:
+                    commercial["sales_spoc"] = stored_spoc
+                if stored_terms:
+                    commercial["payment_terms"] = stored_terms
+                if stored_payment_due is not None:
+                    commercial["payment_due_date"] = stored_payment_due
                 result.append(
                     {
                         "order_id": row.order_header_id,
                         "order_line_id": None,
                         "receipt_batch_id": None,
                         "grn_number": "Imported",
-                        "receipt_at": (
-                            datetime.combine(row.received_on, datetime.min.time(), tzinfo=timezone.utc)
-                            if row.received_on
-                            else row.created_at
-                        ),
+                        "receipt_at": receipt_at,
                         "company_po_number": po_label,
                         "vendor_id": vendor_id,
                         "product_name": row.product_name,
@@ -4696,13 +4975,13 @@ class ScmHandoffService:
                         "received_quantity": 1,
                         "billing_quantity": 0,
                         "unit_cost": float(row.unit_cost or 0),
-                        "description": (getattr(row, "description", None) or None),
                         "stock_unit_id": None,
                         "import_line_id": row.id,
                         "warranty_valid_till": getattr(row, "warranty_valid_till", None),
                         "owner_employee_id": row.owner_employee_id,
                         "source_ovf_id": row.source_ovf_id,
                         "open_for_sale": bool(row.open_for_sale),
+                        **commercial,
                     }
                 )
 
@@ -4749,12 +5028,22 @@ class ScmHandoffService:
                 continue
             from datetime import date as date_cls
 
-            received_raw = raw.get("received_on")
-            received_on = None
-            if isinstance(received_raw, date_cls):
-                received_on = received_raw
-            elif received_raw and str(received_raw).strip():
-                received_on = date_cls.fromisoformat(str(received_raw).strip()[:10])
+            def _parse_optional_date(value) -> date_cls | None:
+                if isinstance(value, date_cls):
+                    return value
+                if value and str(value).strip():
+                    return date_cls.fromisoformat(str(value).strip()[:10])
+                return None
+
+            def _optional_text(value, *, limit: int) -> str | None:
+                text = str(value or "").strip()
+                return text[:limit] if text else None
+
+            received_on = _parse_optional_date(raw.get("received_on"))
+            vendor_invoice_date = _parse_optional_date(raw.get("vendor_invoice_date"))
+            payment_due_date = _parse_optional_date(raw.get("payment_due_date"))
+            if received_on is None and vendor_invoice_date is not None:
+                received_on = vendor_invoice_date
             unit_cost_raw = raw.get("unit_cost")
             unit_cost = float(unit_cost_raw) if unit_cost_raw not in (None, "") else None
             if unit_cost is not None and unit_cost < 0:
@@ -4778,6 +5067,16 @@ class ScmHandoffService:
                 company_po_number=po_number,
                 unit_cost=unit_cost,
                 received_on=received_on,
+                vendor_name=_optional_text(raw.get("vendor_name"), limit=255),
+                vendor_invoice_number=_optional_text(
+                    raw.get("vendor_invoice_number"), limit=120
+                ),
+                vendor_invoice_date=vendor_invoice_date,
+                part_no=_optional_text(raw.get("part_no"), limit=120),
+                customer_name=_optional_text(raw.get("customer_name"), limit=255),
+                sales_spoc=_optional_text(raw.get("sales_spoc"), limit=255),
+                payment_terms=_optional_text(raw.get("payment_terms"), limit=120),
+                payment_due_date=payment_due_date,
                 owner_employee_id=owner_employee_id,
                 owner_assigned_at=utcnow() if owner_employee_id else None,
                 open_for_sale=owner_employee_id is None,

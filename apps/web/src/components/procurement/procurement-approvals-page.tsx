@@ -111,7 +111,9 @@ function approvalPrimaryLabel(row: PoApprovalRequest): string {
 }
 
 function approvalIsWithoutOvf(row: PoApprovalRequest): boolean {
-  if (row.kind === "create_po_in_stock" || row.kind === "hold_ovf") return false;
+  if (row.kind === "create_po_in_stock" || row.kind === "hold_ovf") {
+    return false;
+  }
   return !(row.ovfNo || "").trim() && !(row.ovfId || "").trim();
 }
 
@@ -525,7 +527,9 @@ export function ProcurementApprovalsPage() {
                         </p>
                       ) : null}
                       {row.kind === "hold_ovf" && row.holdRemark ? (
-                        <p className="text-[11px] text-muted-foreground">Remark: {row.holdRemark}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Remark: {row.holdRemark}
+                        </p>
                       ) : null}
                       {row.kind === "freight_finance" && row.chargeSummary ? (
                         <p className="text-[11px] text-muted-foreground">{row.chargeSummary}</p>
