@@ -97,12 +97,25 @@ def conflict_from_integrity(exc: IntegrityError) -> ConflictException:
     return ConflictException("This change conflicts with existing data.")
 
 
+def _cors_headers_for_request(request: Request) -> dict[str, str]:
+    """Keep browser CORS errors from masking 4xx AppExceptions on cross-origin ERP UI."""
+    origin = request.headers.get("origin")
+    if not origin:
+        return {}
+    return {
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Credentials": "true",
+        "Vary": "Origin",
+    }
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppException)
-    async def app_exception_handler(_: Request, exc: AppException) -> JSONResponse:
+    async def app_exception_handler(request: Request, exc: AppException) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status_code,
             content=ErrorResponse(message=exc.message).model_dump(),
+            headers=_cors_headers_for_request(request),
         )
 
     @app.exception_handler(StaleDataError)

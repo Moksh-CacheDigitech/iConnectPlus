@@ -76,9 +76,9 @@ services:
       AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
       OPENSEARCH_URL: ${OPENSEARCH_URL:-}
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
-      CORS_ORIGINS: ${CORS_ORIGINS:-[]}
-      CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-}
-      FRONTEND_URL: ${FRONTEND_URL:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["https://iconnectplus.in","https://www.iconnectplus.in","https://ess.iconnectplus.in","http://localhost:3000","http://127.0.0.1:3000"]}
+      CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-https://([a-z0-9-]+\.)?iconnectplus\.in|https?://(localhost|127\.0\.0\.1)(:\d+)?}
+      FRONTEND_URL: ${FRONTEND_URL:-https://iconnectplus.in}
       ORG_EMAIL_DOMAIN: ${ORG_EMAIL_DOMAIN:-cachedigitech.com}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}

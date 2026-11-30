@@ -63,8 +63,24 @@ def create_app() -> FastAPI:
     application.add_middleware(RateLimitMiddleware)
     application.add_middleware(HrToHrmsAliasMiddleware)
 
+    # Merge FRONTEND_URL into allowlist so ERP UI (e.g. /employee-app) is never
+    # blocked when Coolify leaves CORS_ORIGINS empty (`[]`).
+    allow_origins = list(settings.cors_origins or [])
+    frontend = (settings.frontend_url or "").strip().rstrip("/")
+    if frontend and frontend not in allow_origins:
+        allow_origins.append(frontend)
+    for extra in (
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "https://iconnectplus.in",
+        "https://www.iconnectplus.in",
+        "https://ess.iconnectplus.in",
+    ):
+        if extra not in allow_origins:
+            allow_origins.append(extra)
+
     cors_kwargs: dict = {
-        "allow_origins": settings.cors_origins,
+        "allow_origins": allow_origins,
         "allow_credentials": True,
         "allow_methods": ["*"],
         "allow_headers": ["*"],
@@ -73,6 +89,12 @@ def create_app() -> FastAPI:
         cors_kwargs["allow_origin_regex"] = settings.cors_origin_regex
     elif settings.is_development:
         cors_kwargs["allow_origin_regex"] = r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
+    else:
+        # Production fallback: any iconnectplus host + local Next rewrites.
+        cors_kwargs["allow_origin_regex"] = (
+            r"https://([a-z0-9-]+\.)?iconnectplus\.in"
+            r"|https?://(localhost|127\.0\.0\.1)(:\d+)?"
+        )
 
     application.add_middleware(CORSMiddleware, **cors_kwargs)
 
