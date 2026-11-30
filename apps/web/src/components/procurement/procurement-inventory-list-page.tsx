@@ -402,7 +402,7 @@ export function ProcurementInventoryListPage() {
                           className={cn(
                             procurementUi.tr,
                             line.warrantyExpired &&
-                            "bg-destructive/5 hover:bg-destructive/10",
+                              "bg-destructive/5 hover:bg-destructive/10",
                           )}
                         >
                           <td className={cn(procurementUi.td, "px-3")}>
