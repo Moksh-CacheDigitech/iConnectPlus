@@ -301,6 +301,65 @@ class HrmsIntegrationSettingsService:
         total = int(data.get("total") or len(rows))
         return [r for r in rows if isinstance(r, dict)], total, response.status_code
 
+    def _upsert_hr_employee_profile_from_remote(
+        self,
+        *,
+        emp: MasterEmployee,
+        data: dict[str, Any],
+        actor_user_id: UUID | None,
+    ) -> None:
+        """Write ESS login fields (DOB/gender) onto hr.hr_employee_profile.
+
+        Default ESS password is employee_code + DOB; without this row, mobile login fails
+        even when the HRMS directory and sec_user exist.
+        """
+        from uuid import uuid4
+
+        from modules.foundation.repository.base import utcnow
+        from modules.hr.models import HrEmployeeProfile
+
+        dob = _parse_date(data.get("date_of_birth"))
+        gender_raw = str(data.get("gender") or "").strip().lower() or None
+        gender = gender_raw if gender_raw in {"male", "female", "other", "unspecified"} else None
+        if dob is None and gender is None:
+            return
+
+        profile = self._db.scalar(
+            select(HrEmployeeProfile)
+            .where(HrEmployeeProfile.employee_id == emp.id)
+            .order_by(HrEmployeeProfile.is_deleted.asc(), HrEmployeeProfile.created_at.asc())
+            .limit(1)
+        )
+        if profile is None:
+            profile = HrEmployeeProfile(
+                id=uuid4(),
+                employee_id=emp.id,
+                tenant_id=emp.tenant_id,
+                company_id=emp.company_id,
+                branch_id=emp.branch_id,
+                status="active",
+                face_auth_enabled=False,
+                created_by=actor_user_id,
+                updated_by=actor_user_id,
+            )
+            self._db.add(profile)
+
+        profile.is_deleted = False
+        profile.deleted_at = None
+        profile.deleted_by = None
+        profile.status = "active"
+        profile.company_id = emp.company_id
+        profile.branch_id = emp.branch_id
+        if dob is not None:
+            profile.date_of_birth = dob
+        if gender is not None:
+            profile.gender = gender
+        profile.updated_at = utcnow()
+        if actor_user_id:
+            profile.updated_by = actor_user_id
+        profile.version = int(profile.version or 1) + 1
+        self._db.flush()
+
     def _cache_profiles_from_remote(
         self,
         *,
@@ -327,7 +386,28 @@ class HrmsIntegrationSettingsService:
                     MasterEmployee.is_deleted.is_(False),
                 )
             )
-            if emp is None or emp.user_id is None:
+            # Sync may have placed the person under another company earlier — still attach DOB.
+            if emp is None:
+                emp = self._db.scalar(
+                    select(MasterEmployee)
+                    .where(
+                        MasterEmployee.tenant_id == tenant_id,
+                        MasterEmployee.employee_code == code,
+                        MasterEmployee.is_deleted.is_(False),
+                    )
+                    .order_by(MasterEmployee.created_at.asc())
+                    .limit(1)
+                )
+            if emp is None:
+                continue
+
+            self._upsert_hr_employee_profile_from_remote(
+                emp=emp,
+                data=data,
+                actor_user_id=actor_user_id,
+            )
+
+            if emp.user_id is None:
                 continue
             remote_id = str(row.get("id") or "").strip() or None
             profiles.upsert_from_remote_row(
