@@ -951,6 +951,56 @@ export const erpModules: ErpModule[] = [
     ],
   },
   {
+    key: "employee_app",
+    title: "Employee App",
+    description:
+      "Administer the mobile ESS backend — attendance, leave, feed moderation, feature flags, and HRMS pull API keys.",
+    href: "/employee-app",
+    group: "operations",
+    icon: "hr",
+    resources: [
+      {
+        key: "dashboard",
+        title: "Dashboard",
+        description: "ESS mobile admin KPIs",
+        apiPath: "/ess/admin/dashboard",
+        listable: false,
+      },
+      {
+        key: "attendance",
+        title: "Attendance & Leave",
+        description: "Punches and leave approvals",
+        apiPath: "/ess/admin/attendance",
+      },
+      {
+        key: "feed",
+        title: "Feed moderation",
+        description: "Hide feed posts and stories",
+        apiPath: "/ess/admin/feed/posts",
+      },
+      {
+        key: "feature-flags",
+        title: "Feature flags",
+        description: "Mobile capability toggles",
+        apiPath: "/ess/admin/feature-flags",
+        listable: false,
+      },
+      {
+        key: "device-tokens",
+        title: "Device tokens",
+        description: "Registered push tokens",
+        apiPath: "/ess/admin/device-tokens",
+      },
+      {
+        key: "integration",
+        title: "Integration",
+        description: "HRMS pull API key",
+        apiPath: "/ess/admin/integration",
+        listable: false,
+      },
+    ],
+  },
+  {
     key: "payroll",
     title: "Payroll",
     description:

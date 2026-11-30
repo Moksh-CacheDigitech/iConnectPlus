@@ -318,6 +318,9 @@ class EssService:
     def create_leave_request(
         self, ctx: TenantContext, body: EssLeaveRequestCreate
     ) -> EssLeaveRequestResponse:
+        from modules.ess.feature_flags import require_flag
+
+        require_flag(self._db, tenant_id=ctx.tenant_id, flag_key="leave")
         emp = self.resolve_employee(ctx)
         row = self._leave_requests.create(
             ctx,
@@ -593,6 +596,9 @@ class EssService:
         ctx: TenantContext,
         body: EssPunchRequest | None = None,
     ) -> EssPunchResponse:
+        from modules.ess.feature_flags import require_flag
+
+        require_flag(self._db, tenant_id=ctx.tenant_id, flag_key="attendance")
         emp = self.resolve_employee(ctx)
         local_now = _business_now()
         today = local_now.date()

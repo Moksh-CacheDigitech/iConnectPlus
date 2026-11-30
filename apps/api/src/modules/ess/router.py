@@ -94,12 +94,16 @@ from modules.ess.schemas import (
     EssWfhCreate,
     EssWfhResponse,
 )
+from modules.ess.admin_router import ess_admin_router
+from modules.ess.integration_router import ess_integration_router
 from modules.ess.service import EssService
 from modules.foundation.domain.value_objects import TenantContext
 from modules.foundation.schemas import HrmsUserProfileResponse
 from shared.schemas import APIResponse
 
 ess_router = APIRouter(prefix="/ess", tags=["Employee Self-Service"])
+ess_router.include_router(ess_admin_router)
+ess_router.include_router(ess_integration_router)
 
 
 @ess_router.get("/me", response_model=APIResponse[EssMeResponse])

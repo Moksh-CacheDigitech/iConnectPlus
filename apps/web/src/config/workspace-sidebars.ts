@@ -16,6 +16,7 @@ import {
   BookText,
   Boxes,
   CalendarClock,
+  CalendarDays,
   CalendarRange,
   CircleCheck,
   ClipboardCheck,
@@ -31,6 +32,7 @@ import {
   FilePlus,
   FileText,
   Files,
+  Flag,
   Folder,
   Gauge,
   Gift,
@@ -41,6 +43,7 @@ import {
   History,
   Hourglass,
   IndianRupee,
+  KeyRound,
   LayoutDashboard,
   LayoutGrid,
   LayoutTemplate,
@@ -59,6 +62,7 @@ import {
   Receipt,
   ShoppingCart,
   Sigma,
+  Smartphone,
   SlidersHorizontal,
   Store,
   Tags,
@@ -93,6 +97,25 @@ export type WorkspaceSidebarConfig = {
 };
 
 export const WORKSPACE_SIDEBARS: readonly WorkspaceSidebarConfig[] = [
+  {
+    moduleKey: "employee_app",
+    root: "/employee-app",
+    title: "Employee App",
+    subtitle: "Mobile ESS admin",
+    icon: Smartphone,
+    items: [
+      { title: "Dashboard", href: "/employee-app", icon: LayoutDashboard },
+      {
+        title: "Attendance & Leave",
+        href: "/employee-app/attendance",
+        icon: CalendarDays,
+      },
+      { title: "Feed moderation", href: "/employee-app/feed", icon: MessageSquare },
+      { title: "Feature flags", href: "/employee-app/feature-flags", icon: Flag },
+      { title: "Device tokens", href: "/employee-app/device-tokens", icon: Smartphone },
+      { title: "Integration", href: "/employee-app/integration", icon: KeyRound },
+    ],
+  },
   {
     moduleKey: "finance",
     root: "/finance",

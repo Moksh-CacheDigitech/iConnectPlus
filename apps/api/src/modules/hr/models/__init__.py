@@ -39,6 +39,7 @@ from modules.hr.models.ess_feed import (
     HrEssFeedMedia,
     HrEssFeedPost,
 )
+from modules.hr.models.ess_mobile_feature_flag import HrEssMobileFeatureFlag
 from modules.hr.models.ess_story import (
     HrEssStory,
     HrEssStoryLike,
@@ -121,4 +122,5 @@ __all__ = [
     "HrJobLevel",
     "HrGrade",
     "HrRosterEntry",
+    "HrEssMobileFeatureFlag",
 ]
