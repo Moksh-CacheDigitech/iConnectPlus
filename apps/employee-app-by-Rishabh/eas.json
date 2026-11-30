@@ -28,10 +28,14 @@
     },
     "production": {
       "autoIncrement": true,
+      "android": {
+        "buildType": "app-bundle"
+      },
       "env": {
         "EXPO_PUBLIC_APP_NAME": "iConnect+",
         "EXPO_PUBLIC_API_URL": "https://ess-api.iconnectplus.in/api/v1",
         "EXPO_PUBLIC_API_URL_WEB": "https://ess-api.iconnectplus.in/api/v1",
+        "EXPO_PUBLIC_USE_MOCK": "false",
         "EXPO_PUBLIC_PRIVACY_POLICY_URL": "https://iconnectplus.in/legal/privacy",
         "EXPO_PUBLIC_TERMS_URL": "https://iconnectplus.in/legal/terms",
         "EXPO_PUBLIC_DATA_DELETION_URL": "https://iconnectplus.in/legal/data-deletion",
@@ -44,6 +48,11 @@
       "ios": {
         "ascAppId": "6838875125",
         "appleTeamId": "PCN9BRC872"
+      },
+      "android": {
+        "track": "internal",
+        "releaseStatus": "draft",
+        "changesNotSentForReview": true
       }
     }
   }

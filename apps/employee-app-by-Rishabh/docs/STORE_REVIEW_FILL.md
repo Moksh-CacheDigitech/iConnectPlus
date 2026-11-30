@@ -53,6 +53,8 @@ Encryption: HTTPS only → export compliance **No** (ITSAppUsesNonExemptEncrypti
 - Header / search: `docs/store-assets/ios/`
 - App icon 1024: `docs/store-assets/ios-real/app-icon-1024.png`
 - Play feature graphic 1024×500: `docs/store-assets/play/feature-graphic-1024x500.png`
+- Play phone screenshots 1080×1920: `docs/store-assets/play/phone-1080x1920/`
+- Play submit runbook: [PLAY_STORE_SUBMIT.md](./PLAY_STORE_SUBMIT.md)
 
 ## ASC submit (after TestFlight QA)
 

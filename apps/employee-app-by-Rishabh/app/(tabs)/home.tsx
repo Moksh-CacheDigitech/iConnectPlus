@@ -17,7 +17,6 @@ import {
 } from "@/components/icons";
 import { Card, ErrorBox, Screen } from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
-import { usePushRegistration } from "@/hooks/use-push-registration";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type { EssAttendance } from "@/types/api";
@@ -35,14 +34,12 @@ const DAILY_GOAL_H = 8;
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { me, status } = useAuth();
+  const { me } = useAuth();
   const [today, setToday] = useState<EssAttendance | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [timer, setTimer] = useState("00:00:00");
   const [unread, setUnread] = useState(0);
   const [now, setNow] = useState(() => new Date());
-
-  usePushRegistration(status === "signedIn");
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 1000);

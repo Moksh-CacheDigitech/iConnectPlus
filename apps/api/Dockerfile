@@ -49,7 +49,9 @@ ENV API_PORT=8000
 ENV OBJECT_STORAGE_BACKEND=s3
 ENV ASSET_STORAGE_BACKEND=s3
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+# start-period must cover Alembic on boot; Coolify rolling updates keep the
+# previous container until this check passes (or remove the new one on failure).
+HEALTHCHECK --interval=10s --timeout=5s --start-period=300s --retries=30 \
     CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/v1/health' % os.environ.get('API_PORT','8000'), timeout=4)" || exit 1
 
 EXPOSE 8000

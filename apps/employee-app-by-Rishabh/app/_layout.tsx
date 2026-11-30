@@ -4,6 +4,7 @@ import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 import { WebDeviceFrame } from "@/components/WebDeviceFrame";
 import { AuthProvider, useAuth } from "@/context/auth-context";
+import { usePushRegistration } from "@/hooks/use-push-registration";
 import { warmEssApi } from "@/lib/api-warmup";
 import { colors } from "@/theme/colors";
 
@@ -13,6 +14,8 @@ SplashScreen.preventAutoHideAsync();
 
 function RootNavigator() {
   const { status } = useAuth();
+  // Register once after login (Home is hidden from the tab bar).
+  usePushRegistration(status === "signedIn");
 
   useEffect(() => {
     // Start ESS API wake as soon as the shell mounts (before login).

@@ -75,8 +75,9 @@ export function usePushRegistration(enabled: boolean) {
         platform: Platform.OS === "ios" ? "ios" : "android",
       });
       setRegistered(true);
-    } catch {
-      // Missing projectId / native module - ignore in Phase 1
+    } catch (err) {
+      // Android production needs FCM V1 + google-services.json (see docs/ANDROID_PUSH_FCM.md).
+      console.warn("[push] registration failed", err);
       if (env.useMock) setRegistered(true);
     }
   }, [enabled]);

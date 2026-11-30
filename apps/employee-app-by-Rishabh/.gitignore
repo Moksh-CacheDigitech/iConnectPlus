@@ -34,6 +34,11 @@ yarn-error.*
 .env
 .env*.local
 
+# Firebase / FCM secrets (client google-services.json is OK to commit; private key is not)
+*-firebase-adminsdk-*.json
+fcm-service-account*.json
+firebase-service-account*.json
+
 # typescript
 *.tsbuildinfo
 

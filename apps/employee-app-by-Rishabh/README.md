@@ -47,10 +47,19 @@ password), approvals, notifications, announcements, documents, compliance,
 support, meeting rooms, assets (scan/report), training, performance,
 separation, timesheet, roster, onboarding, face verify, biometric lock, offline.
 
-## EAS (when you want an APK)
+## EAS / Google Play
+
+Full Play Console checklist: [docs/PLAY_STORE_SUBMIT.md](./docs/PLAY_STORE_SUBMIT.md)
 
 ```bash
 npx eas-cli@latest login
-npx eas-cli@latest init
+
+# Internal QA APK
 npx eas-cli@latest build --profile preview --platform android
+
+# Play Store upload (AAB)
+npx eas-cli@latest build --profile production --platform android
+
+# After Play API service-account credentials are linked in EAS:
+npx eas-cli@latest submit --profile production --platform android --latest
 ```

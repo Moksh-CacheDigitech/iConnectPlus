@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "85039895013",
+    "project_id": "iconnectplus-employee",
+    "storage_bucket": "iconnectplus-employee.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:85039895013:android:4c2df78f4c8155c238df0c",
+        "android_client_info": {
+          "package_name": "com.iconnectplusin.employeeportal"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDT6O_CSJMljji99N2cFX3XugJwxtner04"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

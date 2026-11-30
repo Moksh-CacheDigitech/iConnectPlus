@@ -153,17 +153,66 @@ AWS_SECRET_ACCESS_KEY=...
 4. **iConnectPlus code** → `/login` (user id + password into live ERP).
 5. Gate token is stored in `sessionStorage` and checked on `/demo` and `/login`.
 
+## Safe auto-deploy (keep previous live until new is healthy)
+
+You want: **main push builds a new release → old container keeps serving → new one only takes traffic after `/api/v1/health` is green → if the new one fails, Coolify drops it and the previous stay live.**
+
+### Application / Dockerfile resource (recommended for the API)
+
+Coolify **rolling updates** work for Nixpacks / Dockerfile / Docker Image apps (not for Docker Compose stacks).
+
+In Coolify → your API application:
+
+1. **Healthcheck** (required for “keep old until new is ready”)
+   - Enable Healthcheck
+   - Type: **HTTP** (or CMD if no curl/wget in image — our API image uses Python urllib)
+   - Path: `/api/v1/health`
+   - Port: `8000`
+   - Interval: `10`
+   - Timeout: `5`
+   - Retries: `30`
+   - Start period: `300` (covers Alembic on boot)
+2. **Rolling updates**
+   - Leave rolling updates **on** (default for Dockerfile apps)
+   - Do **not** use “Consistent name (no rolling updates)”
+   - Do **not** set a Custom Container Name
+   - Do **not** publish a host port for the API (proxy/Traefik only)
+3. **Stop grace period** (Advanced): `30`–`60` seconds so the old process can finish in-flight requests
+
+Behaviour:
+
+1. New container starts beside the old one  
+2. Coolify waits until the new healthcheck passes  
+3. Old container is stopped only after that  
+4. If the new container never becomes healthy (migrate crash, boot loop), Coolify removes it and **keeps the previous container**
+
+The Dockerfile also defines `HEALTHCHECK` on `/api/v1/health` with a 300s start period so Docker/Coolify can use the image check if the UI Healthcheck page stays “Not configured”. Prefer configuring the **UI Healthcheck** so rolling replacement is explicit.
+
+### Docker Compose resource
+
+Coolify **does not** run application-level rolling updates for Compose. Compose recreates services with its own reconcile (usually stop/start → brief downtime). Mitigations:
+
+- Keep `healthcheck` on `api` in `docker-compose.coolify.yml` (already present)
+- Prefer splitting the **API** into a separate Coolify **Dockerfile** application with rolling updates + healthcheck as above
+- Ensure migrations stay **backward-compatible** (old + new may overlap briefly when using rolling updates)
+
+### Migrations note
+
+During a rolling update the new container may run `alembic upgrade head` while the old container still serves traffic. Migrations must not break the previous app version. If a migrate fails, the new container stays unhealthy and the old one remains live (DB may be partially migrated — fix forward, do not force-kill the healthy old container).
+
 ## If deploy hangs on Waiting for api
 
 1. Open **api** container logs in Coolify
-2. Look for `Running Alembic migrations` then either `Migrations complete` or an ERROR
+2. Look for `Running Alembic migrations` / `Ensuring alembic_version` then either `Migrations complete` or an ERROR
 3. If connection times out:
    - SaaS: add Coolify EC2 security group to RDS inbound **5432**
    - Path B: confirm `DATABASE_URL` uses `<test-db-ip>:5432` and firewall allows `test-app` → `test-db:5432`
+4. If you see `StringDataRightTruncation` on `alembic_version`, redeploy a build that includes `scripts/widen_alembic_version.py` (or widen the column once in SQL)
 
 ## After first deploy
 
 1. API logs show `Starting uvicorn`
-2. `https://api.iconnectplus.in/api/v1/health` returns OK
+2. `https://api.iconnectplus.in/api/v1/health` (and `https://ess-api.iconnectplus.in/api/v1/health` if that tunnel points here) returns OK
 3. Landing loads; Sign in accepts both codes
 4. Demo code → demo shell; iConnectPlus code → ERP sign-in page
+5. Confirm Coolify **Healthcheck** is green (not “Not configured”) before trusting auto-deploy on `main`
