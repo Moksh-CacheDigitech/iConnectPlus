@@ -65,6 +65,10 @@ def _is_upload_request(request: Request) -> bool:
     if "multipart/form-data" in content_type:
         return True
     path = (request.url.path or "").lower()
+    # JSON bulk imports (e.g. inventory/import batched saves) are writes, not file
+    # uploads — the stricter upload bucket (default 30/min) falsely 429s large sheets.
+    if "application/json" in content_type and "/import" in path:
+        return False
     return any(marker in path for marker in _UPLOAD_PATH_MARKERS)
 
 

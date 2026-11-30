@@ -4,7 +4,7 @@ import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Download } from "lucide-react";
 
 import {
   missingRequiredMessage,
@@ -34,8 +34,12 @@ import { cn } from "@/lib/utils";
 const READ_ONLY_CONTROL_CLASS =
   "disabled:pointer-events-none disabled:cursor-default disabled:opacity-100 disabled:text-foreground";
 import { ApiClientError } from "@/services/api-client";
+import { triggerBlobDownload } from "@/lib/safe-attachment";
+import { fileToBase64 } from "@/services/sales-crm-service";
 import {
   createCustomer,
+  downloadSiteStageAttachment,
+  uploadSiteStageAttachment,
   type Option,
 } from "@/services/projects-portal-service";
 
@@ -110,56 +114,137 @@ function isLinkedDateField(name: string): boolean {
 /**
  * File picker that avoids `sr-only` + label/`htmlFor`, which scrolls the page
  * to the clipped input and leaves a blank viewport.
+ * Uploads stage evidence when `projectId` is set so Download works across visits.
  */
 function StageFilePicker({
   current,
   accept,
   disabled,
+  fieldName,
+  projectId,
   onPick,
 }: {
   current: string;
   accept?: string;
   disabled?: boolean;
+  fieldName: string;
+  projectId?: string;
   onPick: (fileName: string) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const localFileRef = useRef<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const canDownload = Boolean(current.trim());
+
+  async function handlePick(file: File | undefined) {
+    setLocalError(null);
+    if (!file) {
+      localFileRef.current = null;
+      onPick("");
+      return;
+    }
+    localFileRef.current = file;
+    onPick(file.name);
+    if (!projectId) return;
+    setBusy(true);
+    try {
+      const content_base64 = await fileToBase64(file);
+      const saved = await uploadSiteStageAttachment(projectId, {
+        field: fieldName,
+        file_name: file.name,
+        content_base64,
+        content_type: file.type || undefined,
+      });
+      onPick(saved.file_name);
+    } catch (err) {
+      setLocalError(
+        err instanceof ApiClientError ? err.message : "Failed to upload attachment",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDownload() {
+    setLocalError(null);
+    const local = localFileRef.current;
+    if (local && local.name === current) {
+      triggerBlobDownload(local, local.name);
+      return;
+    }
+    if (!projectId || !current.trim()) return;
+    setBusy(true);
+    try {
+      await downloadSiteStageAttachment(projectId, fieldName, current);
+    } catch (err) {
+      setLocalError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Failed to download attachment",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
-    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-      {!disabled ? (
-        <>
-          <input
-            ref={inputRef}
-            type="file"
-            className="hidden"
-            tabIndex={-1}
-            accept={accept}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              onPick(file?.name ?? "");
-              // Allow re-selecting the same file name later.
-              e.target.value = "";
-            }}
-          />
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+        {!disabled ? (
+          <>
+            <input
+              ref={inputRef}
+              type="file"
+              className="hidden"
+              tabIndex={-1}
+              accept={accept}
+              onChange={(e) => {
+                void handlePick(e.target.files?.[0]);
+                // Allow re-selecting the same file name later.
+                e.target.value = "";
+              }}
+            />
+            <Button
+              type="button"
+              size="sm"
+              className="h-10 w-fit shrink-0 cursor-pointer px-4"
+              disabled={busy}
+              onClick={() => inputRef.current?.click()}
+            >
+              {busy ? "Working…" : "Choose file"}
+            </Button>
+          </>
+        ) : null}
+        {canDownload ? (
           <Button
             type="button"
             size="sm"
-            className="h-10 w-fit shrink-0 cursor-pointer px-4"
-            onClick={() => inputRef.current?.click()}
+            variant="outline"
+            className="h-10 w-fit shrink-0 cursor-pointer gap-1.5 px-4"
+            disabled={busy}
+            onClick={() => void handleDownload()}
           >
-            Choose file
+            <Download className="size-3.5" aria-hidden />
+            Download
           </Button>
-        </>
+        ) : null}
+        <p
+          className={cn(
+            "min-w-0 truncate text-sm",
+            current ? "font-medium text-foreground" : "text-muted-foreground",
+          )}
+          title={current || undefined}
+        >
+          {current || "No file chosen"}
+        </p>
+      </div>
+      {localError ? (
+        <p className="text-xs text-destructive" role="alert">
+          {localError}
+        </p>
       ) : null}
-      <p
-        className={cn(
-          "min-w-0 truncate text-sm",
-          current ? "font-medium text-foreground" : "text-muted-foreground",
-        )}
-        title={current || undefined}
-      >
-        {current || "No file chosen"}
-      </p>
     </div>
   );
 }
@@ -265,6 +350,7 @@ export function ProjectsRecordForm({
   readOnlyBanner,
   headerActions,
   afterSections,
+  attachmentProjectId,
 }: {
   title: string;
   description?: string;
@@ -286,6 +372,8 @@ export function ProjectsRecordForm({
   headerActions?: ReactNode;
   /** Extra content rendered below the form sections, above the save bar. */
   afterSections?: ReactNode;
+  /** Enables upload/download for stage evidence file fields. */
+  attachmentProjectId?: string;
 }) {
   const router = useRouter();
   const [values, setValues] = useState<FormValues>(emptyValues);
@@ -522,6 +610,8 @@ export function ProjectsRecordForm({
           current={current}
           accept={field.placeholder || undefined}
           disabled={formReadOnly}
+          fieldName={field.name}
+          projectId={attachmentProjectId}
           onPick={(fileName) => set(field.name, fileName)}
         />
       );

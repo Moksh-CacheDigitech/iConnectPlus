@@ -199,6 +199,7 @@ export function SiteMaterialHandoverFormPage({ projectId }: { projectId: string 
       emptyValues={EMPTY}
       load={load}
       onSave={onSave}
+      attachmentProjectId={projectId}
       headerActions={
         stageFormMeta.readOnly ? (
           <SiteStageExportButton projectId={projectId} stage="material_handover" />

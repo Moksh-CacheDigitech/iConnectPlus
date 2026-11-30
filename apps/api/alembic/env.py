@@ -106,6 +106,9 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         _ensure_wide_version_column(connection)
+        # Clear any implicit transaction left by the version-column probes so
+        # transaction_per_migration commits actually persist (SQLAlchemy 2).
+        connection.commit()
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
@@ -113,9 +116,10 @@ def run_migrations_online() -> None:
             # earlier schema work on PostgreSQL.
             transaction_per_migration=True,
         )
-
-        with context.begin_transaction():
-            context.run_migrations()
+        # Do not wrap in an outer begin_transaction(): with
+        # transaction_per_migration=True that outer txn rolls back the
+        # per-revision commits on connection close.
+        context.run_migrations()
 
 
 if context.is_offline_mode():

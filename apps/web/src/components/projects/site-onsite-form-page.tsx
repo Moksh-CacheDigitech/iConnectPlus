@@ -314,6 +314,7 @@ export function SiteOnsiteFormPage({ projectId }: { projectId: string }) {
       emptyValues={EMPTY}
       load={load}
       onSave={onSave}
+      attachmentProjectId={projectId}
     />
   );
 }

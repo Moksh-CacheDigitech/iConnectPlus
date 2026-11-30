@@ -60,9 +60,15 @@ class ModuleMemberService:
             if employee is None or employee.id in seen_employee_ids:
                 continue
             seen_employee_ids.add(employee.id)
-            name = f"{employee.first_name} {employee.last_name}".strip() or user.display_name
+            name = (
+                f"{employee.first_name or ''} {employee.last_name or ''}".strip()
+                or (user.display_name or "").strip()
+                or (user.email or "").strip()
+            )
             code = employee.employee_code.strip() if employee.employee_code else ""
-            label = f"{name} ({code})" if code else name
+            if not name:
+                name = code or str(employee.id)
+            label = f"{name} ({code})" if code and name != code else name
             options.append(
                 {
                     "id": employee.id,

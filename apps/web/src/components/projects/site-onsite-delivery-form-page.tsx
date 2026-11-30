@@ -270,6 +270,7 @@ export function SiteOnsiteDeliveryFormPage({ projectId }: { projectId: string })
       emptyValues={EMPTY}
       load={load}
       onSave={onSave}
+      attachmentProjectId={projectId}
       headerActions={
         stageFormMeta.readOnly ? (
           <SiteStageExportButton projectId={projectId} stage="onsite_delivery" />

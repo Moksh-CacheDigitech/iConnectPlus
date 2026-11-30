@@ -714,6 +714,7 @@ export function SiteInstallFormPage({ projectId }: { projectId: string }) {
       emptyValues={EMPTY}
       load={load}
       onSave={onSave}
+      attachmentProjectId={projectId}
       headerActions={
         stageFormMeta.readOnly ? (
           <SiteStageExportButton projectId={projectId} stage="installation" />

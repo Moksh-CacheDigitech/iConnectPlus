@@ -5007,8 +5007,24 @@ class ScmHandoffService:
             raise ConflictException(
                 "Inventory import is not available. Run database migration 0466."
             )
+        from datetime import date as date_cls
+
         cid = company_id or ctx.company_id
         created = 0
+        order_po_cache: dict[UUID, str | None] = {}
+
+        def _parse_optional_date(value) -> date_cls | None:
+            if isinstance(value, date_cls):
+                return value
+            if value and str(value).strip():
+                return date_cls.fromisoformat(str(value).strip()[:10])
+            return None
+
+        def _optional_text(value, *, limit: int) -> str | None:
+            text = str(value or "").strip()
+            return text[:limit] if text else None
+
+        pending: list[ProcInventoryImportLine] = []
         for raw in lines:
             product = str(raw.get("product_name") or "").strip()
             serial = str(raw.get("serial_number") or "").strip()
@@ -5016,8 +5032,6 @@ class ScmHandoffService:
             warranty_raw = raw.get("warranty_valid_till")
             warranty_valid_till = None
             if warranty_raw:
-                from datetime import date as date_cls
-
                 if isinstance(warranty_raw, date_cls):
                     warranty_valid_till = warranty_raw
                 else:
@@ -5026,18 +5040,6 @@ class ScmHandoffService:
                         warranty_valid_till = date_cls.fromisoformat(text)
             if not product or not serial:
                 continue
-            from datetime import date as date_cls
-
-            def _parse_optional_date(value) -> date_cls | None:
-                if isinstance(value, date_cls):
-                    return value
-                if value and str(value).strip():
-                    return date_cls.fromisoformat(str(value).strip()[:10])
-                return None
-
-            def _optional_text(value, *, limit: int) -> str | None:
-                text = str(value or "").strip()
-                return text[:limit] if text else None
 
             received_on = _parse_optional_date(raw.get("received_on"))
             vendor_invoice_date = _parse_optional_date(raw.get("vendor_invoice_date"))
@@ -5052,42 +5054,50 @@ class ScmHandoffService:
             order_id = raw.get("order_id")
             po_number: str | None = None
             if order_id is not None:
-                order = self._order_service.get_order(ctx, order_id)
-                if order.company_id != cid:
-                    raise ConflictException("Purchase order does not belong to this company")
-                po_number = (order.company_po_number or order.document_number or "").strip() or None
+                cached = order_po_cache.get(order_id)
+                if order_id not in order_po_cache:
+                    order = self._order_service.get_order(ctx, order_id)
+                    if order.company_id != cid:
+                        raise ConflictException("Purchase order does not belong to this company")
+                    cached = (
+                        order.company_po_number or order.document_number or ""
+                    ).strip() or None
+                    order_po_cache[order_id] = cached
+                po_number = cached
             else:
                 order_id = None
-            row = ProcInventoryImportLine(
-                product_name=product,
-                description=description[:255] if description else None,
-                serial_number=serial,
-                warranty_valid_till=warranty_valid_till,
-                order_header_id=order_id,
-                company_po_number=po_number,
-                unit_cost=unit_cost,
-                received_on=received_on,
-                vendor_name=_optional_text(raw.get("vendor_name"), limit=255),
-                vendor_invoice_number=_optional_text(
-                    raw.get("vendor_invoice_number"), limit=120
-                ),
-                vendor_invoice_date=vendor_invoice_date,
-                part_no=_optional_text(raw.get("part_no"), limit=120),
-                customer_name=_optional_text(raw.get("customer_name"), limit=255),
-                sales_spoc=_optional_text(raw.get("sales_spoc"), limit=255),
-                payment_terms=_optional_text(raw.get("payment_terms"), limit=120),
-                payment_due_date=payment_due_date,
-                owner_employee_id=owner_employee_id,
-                owner_assigned_at=utcnow() if owner_employee_id else None,
-                open_for_sale=owner_employee_id is None,
-                tenant_id=ctx.tenant_id,
-                company_id=cid,
-                branch_id=ctx.branch_id,
-                created_by=ctx.user_id,
-                updated_by=ctx.user_id,
+            pending.append(
+                ProcInventoryImportLine(
+                    product_name=product,
+                    description=description[:255] if description else None,
+                    serial_number=serial,
+                    warranty_valid_till=warranty_valid_till,
+                    order_header_id=order_id,
+                    company_po_number=po_number,
+                    unit_cost=unit_cost,
+                    received_on=received_on,
+                    vendor_name=_optional_text(raw.get("vendor_name"), limit=255),
+                    vendor_invoice_number=_optional_text(
+                        raw.get("vendor_invoice_number"), limit=120
+                    ),
+                    vendor_invoice_date=vendor_invoice_date,
+                    part_no=_optional_text(raw.get("part_no"), limit=120),
+                    customer_name=_optional_text(raw.get("customer_name"), limit=255),
+                    sales_spoc=_optional_text(raw.get("sales_spoc"), limit=255),
+                    payment_terms=_optional_text(raw.get("payment_terms"), limit=120),
+                    payment_due_date=payment_due_date,
+                    owner_employee_id=owner_employee_id,
+                    owner_assigned_at=utcnow() if owner_employee_id else None,
+                    open_for_sale=owner_employee_id is None,
+                    tenant_id=ctx.tenant_id,
+                    company_id=cid,
+                    branch_id=ctx.branch_id,
+                    created_by=ctx.user_id,
+                    updated_by=ctx.user_id,
+                )
             )
-            self._db.add(row)
             created += 1
         if created == 0:
             raise ConflictException("No valid product / serial rows to import")
+        self._db.add_all(pending)
         return created

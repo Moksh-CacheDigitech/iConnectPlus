@@ -1443,6 +1443,21 @@ class CompletionCertificateSignoffRequest(BaseModel):
     attachment_name: str | None = Field(default=None, max_length=255)
 
 
+class SiteStageAttachmentUpload(BaseModel):
+    """Upload evidence file for a site workflow step (survey, SCM, …)."""
+
+    field: str = Field(min_length=1, max_length=80)
+    file_name: str = Field(min_length=1, max_length=255)
+    content_base64: str = Field(min_length=1)
+    content_type: str | None = Field(default=None, max_length=255)
+
+
+class SiteStageAttachmentResponse(BaseModel):
+    field: str
+    file_name: str
+    stored: bool = True
+
+
 class SiteInstallationFollowUpRequest(BaseModel):
     stage: str = Field(min_length=1, max_length=40)
     note: str | None = Field(default=None, max_length=1000)

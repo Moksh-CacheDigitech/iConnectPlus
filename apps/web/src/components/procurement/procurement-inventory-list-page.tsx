@@ -61,6 +61,7 @@ export function ProcurementInventoryListPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const [importProgress, setImportProgress] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addBusy, setAddBusy] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
@@ -161,6 +162,7 @@ export function ProcurementInventoryListPage() {
   async function onConfirmImport(draft: InventoryImportDraftRow[]) {
     setImportBusy(true);
     setImportError(null);
+    setImportProgress(`Saving 0 / ${draft.length.toLocaleString()}…`);
     try {
       await importProcurementInventory(
         draft.map((row) => ({
@@ -179,13 +181,20 @@ export function ProcurementInventoryListPage() {
           payment_due_date: row.payment_due_date ?? null,
           received_on: row.received_on ?? row.vendor_invoice_date ?? null,
         })),
+        {
+          onProgress: (done, total) => {
+            setImportProgress(`Saving ${done.toLocaleString()} / ${total.toLocaleString()}…`);
+          },
+        },
       );
       setImportOpen(false);
+      setImportProgress(null);
       await load(true);
     } catch (err) {
       setImportError(formatApiError(err, "Failed to save imported inventory"));
     } finally {
       setImportBusy(false);
+      setImportProgress(null);
     }
   }
 
@@ -333,7 +342,7 @@ export function ProcurementInventoryListPage() {
               label="Stock value"
               value={formatInr(stockSummary.totalStockValue)}
               icon={IndianRupee}
-          />
+            />
           </div>
 
           <ProcurementInventoryCharts summary={stockSummary} />
@@ -393,7 +402,7 @@ export function ProcurementInventoryListPage() {
                           className={cn(
                             procurementUi.tr,
                             line.warrantyExpired &&
-                              "bg-destructive/5 hover:bg-destructive/10",
+                            "bg-destructive/5 hover:bg-destructive/10",
                           )}
                         >
                           <td className={cn(procurementUi.td, "px-3")}>
@@ -545,6 +554,7 @@ export function ProcurementInventoryListPage() {
         purchaseOrders={purchaseOrders}
         busy={importBusy}
         error={importError}
+        progressLabel={importProgress}
         onClose={() => {
           if (!importBusy) setImportOpen(false);
         }}

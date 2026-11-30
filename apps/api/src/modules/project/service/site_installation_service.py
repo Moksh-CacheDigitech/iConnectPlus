@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
+import re
 from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -12,7 +17,13 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
-from core.exceptions import ConflictException, ForbiddenException, NotFoundException
+from core.config import settings
+from core.exceptions import (
+    ConflictException,
+    ForbiddenException,
+    NotFoundException,
+    ValidationException,
+)
 from modules.foundation.domain.value_objects import TenantContext
 from modules.platform.compat.audit_facade import PlatformAuditFacade
 from modules.master_data.published import EmployeeRead
@@ -43,10 +54,14 @@ from modules.project.repository.project_notification_repository import (
 from modules.project.service.project_assignment_scope import ProjectAssignmentScope
 from modules.project.service.project_module_admin import ProjectModuleAdminService
 from modules.project.service.project_scope_validator import ProjectScopeValidator
+from shared.upload_safety import UnsafeUploadError, validate_upload
 
 # Temporary SCM step owner for testing (swap later).
 SCM_HEAD_EMAIL = "moksh@cachedigitech.com"
 SCM_HEAD_EMPLOYEE_ID = UUID("48e464b4-36b9-4bfe-945b-683cda39bed2")
+
+_STAGE_ATTACHMENT_FIELDS = frozenset(engine.STAGE_ATTACHMENT_FIELDS.values())
+_SAFE_FIELD_RE = re.compile(r"^[a-z0-9_]+$")
 
 
 class SiteInstallationService:
@@ -467,6 +482,10 @@ class SiteInstallationService:
         self._stamp_checkpoint_yes_at(row, fields)
         # Snapshot before mutate for No-answer detection
         stage_key = self._infer_saved_stage(row, fields)
+        # Repo update mutates the same ORM instance (identity map). Capture prior
+        # values first or assignee/progress "before" checks always see the new state
+        # and skip assignment / completion emails.
+        prior = self._snapshot_site_for_alerts(row)
         updated = self._repo.update(ctx, row_id, **fields)
         if updated is None:
             raise NotFoundException("Site installation not found")
@@ -475,20 +494,32 @@ class SiteInstallationService:
         self._run_isolated_alert(
             "stage_completion",
             lambda: self._notify_stage_completion(
-                ctx, project, row, updated, fields, stage_key
+                ctx, project, prior, updated, fields, stage_key
             ),
         )
         self._run_isolated_alert(
             "stage_saved",
             lambda: self._notify_admins_stage_saved(
-                ctx, project, row, updated, fields, stage_key
+                ctx, project, prior, updated, fields, stage_key
             ),
         )
         self._run_isolated_alert(
             "stage_assigned",
-            lambda: self._notify_assignees_on_assign(ctx, project, row, updated, fields),
+            lambda: self._notify_assignees_on_assign(
+                ctx, project, prior, updated, fields
+            ),
         )
         return updated
+
+    @staticmethod
+    def _snapshot_site_for_alerts(row: PrjSiteInstallation) -> SimpleNamespace:
+        """Copy alert-relevant columns before in-place ORM update."""
+        keys: set[str] = set(engine.STAGE_ASSIGNEE_FIELDS.values())
+        keys.update(engine.STAGE_PROGRESS_FIELDS.values())
+        keys.add("onsite_progress_status")
+        for checklist in engine.STAGE_CHECKLIST_NO_FIELDS.values():
+            keys.update(name for name, _ in checklist)
+        return SimpleNamespace(**{key: getattr(row, key, None) for key in keys})
 
     def _run_isolated_alert(self, label: str, fn: Callable[[], None]) -> None:
         """Run one notification fan-out inside its own savepoint; never roll back the save."""
@@ -742,7 +773,7 @@ class SiteInstallationService:
         self,
         ctx: TenantContext,
         project: PrjProject,
-        before: PrjSiteInstallation,
+        before: PrjSiteInstallation | SimpleNamespace,
         after: PrjSiteInstallation,
         fields: dict,
         stage_key: str | None,
@@ -898,7 +929,7 @@ class SiteInstallationService:
         self,
         ctx: TenantContext,
         project: PrjProject,
-        before: PrjSiteInstallation,
+        before: PrjSiteInstallation | SimpleNamespace,
         after: PrjSiteInstallation,
         fields: dict,
         stage_key: str | None,
@@ -1117,7 +1148,7 @@ class SiteInstallationService:
         self,
         ctx: TenantContext,
         project: PrjProject,
-        before: PrjSiteInstallation,
+        before: PrjSiteInstallation | SimpleNamespace,
         after: PrjSiteInstallation,
         fields: dict,
     ) -> None:
@@ -1161,7 +1192,14 @@ class SiteInstallationService:
         )
         if employee is None:
             return ""
-        return (employee.email or "").strip().lower()
+        email = (employee.email or "").strip()
+        if email.startswith("enc1:"):
+            from modules.platform.encryption import decrypt_field
+
+            email = (decrypt_field(email) or "").strip()
+        if "@" not in email:
+            return ""
+        return email.lower()
 
     def _notify_one_assignee_assigned(
         self,
@@ -1181,7 +1219,7 @@ class SiteInstallationService:
             if segment
             else f"/projects/projects/{site.project_id}"
         )
-        jobs_path = "/projects"
+        jobs_path = "/projects/my-jobs"
         message = (
             f"You have been assigned as {stage_label} owner for site {site_name}."
         )
@@ -1267,18 +1305,31 @@ class SiteInstallationService:
         site_name = str(payload.get("site_name") or payload.get("document_number") or "site")
         project_name = str(payload.get("project_name") or "")
         actor = str(payload.get("actor_name") or "Admin")
-        form_path = str(payload.get("form_path") or payload.get("jobs_path") or "/projects")
+        form_path = str(
+            payload.get("form_path") or payload.get("jobs_path") or "/projects/my-jobs"
+        )
         deep_link = f"{settings.frontend_url.rstrip('/')}{form_path}"
-        jobs_link = f"{settings.frontend_url.rstrip('/')}{payload.get('jobs_path') or '/projects'}"
+        jobs_link = (
+            f"{settings.frontend_url.rstrip('/')}"
+            f"{payload.get('jobs_path') or '/projects/my-jobs'}"
+        )
 
         body_html = "\n".join(
             [
-                f"<p>You have been assigned as <strong>{stage_label}</strong> owner.</p>",
-                f"<p>Site: {site_name}<br/>Project: {project_name}<br/>Assigned by: {actor}</p>",
-                f'<p><a href="{deep_link}">Open stage form</a> · <a href="{jobs_link}">My Projects jobs</a></p>',
+                '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;'
+                'line-height:1.5;color:#1a1a1a;max-width:640px;">',
+                "<p>Hello,</p>",
+                f"<p>You have been assigned as <strong>{stage_label}</strong> owner "
+                "on <strong>iConnect Plus</strong>.</p>",
+                f"<p>Site: {site_name}<br/>Project: {project_name}<br/>"
+                f"Assigned by: {actor}</p>",
+                f'<p><a href="{deep_link}">Open stage form</a> · '
+                f'<a href="{jobs_link}">Open My Jobs</a></p>',
+                "<p>Thanks,<br/><strong>iConnect Plus</strong></p>",
+                "</div>",
             ]
         )
-        subject = f"[Projects] Assigned: {stage_label} ({site_name})"
+        subject = f"[iConnect Plus] Assigned: {stage_label} ({site_name})"
 
         try:
             from modules.foundation.service.notification_service import (
@@ -1323,20 +1374,27 @@ class SiteInstallationService:
         actor = str(payload.get("actor_name") or "Assignee")
         saved_at = str(payload.get("saved_at") or "")
         remarks = payload.get("remarks")
-        form_path = str(payload.get("form_path") or "/projects")
+        form_path = str(payload.get("form_path") or "/projects/my-jobs")
         deep_link = f"{settings.frontend_url.rstrip('/')}{form_path}"
+        jobs_link = f"{settings.frontend_url.rstrip('/')}/projects/my-jobs"
 
         lines = [
+            '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;'
+            'line-height:1.5;color:#1a1a1a;max-width:640px;">',
             f"<p><strong>{stage_label}</strong> milestone has been marked "
-            f"<strong>{progress}</strong>.</p>",
+            f"<strong>{progress}</strong> on <strong>iConnect Plus</strong>.</p>",
             f"<p>Site: {site_name}<br/>Project: {project_name}<br/>"
             f"Completed by: {actor}<br/>At: {saved_at}</p>",
         ]
         if remarks:
             lines.append(f"<p>Remarks: {remarks}</p>")
-        lines.append(f'<p><a href="{deep_link}">Open stage</a></p>')
+        lines.append(
+            f'<p><a href="{deep_link}">Open stage</a> · '
+            f'<a href="{jobs_link}">Open My Jobs</a></p>'
+        )
+        lines.append("<p>Thanks,<br/><strong>iConnect Plus</strong></p></div>")
         body_html = "\n".join(lines)
-        subject = f"[Projects] {stage_label} {progress} ({site_name})"
+        subject = f"[iConnect Plus] {stage_label} {progress} ({site_name})"
 
         try:
             from modules.foundation.service.notification_service import (
@@ -1384,12 +1442,17 @@ class SiteInstallationService:
         remarks = payload.get("remarks")
         yes_answers = payload.get("yes_answers") or []
         no_answers = payload.get("no_answers") or []
-        form_path = str(payload.get("form_path") or "/projects")
+        form_path = str(payload.get("form_path") or "/projects/my-jobs")
         deep_link = f"{settings.frontend_url.rstrip('/')}{form_path}"
+        jobs_link = f"{settings.frontend_url.rstrip('/')}/projects/my-jobs"
 
         lines = [
-            f"<p><strong>{stage_label}</strong> has been marked <strong>{progress}</strong>.</p>",
-            f"<p>Site: {site_name}<br/>Project: {project_name}<br/>Saved by: {actor}<br/>Saved at: {saved_at}</p>",
+            '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;'
+            'line-height:1.5;color:#1a1a1a;max-width:640px;">',
+            f"<p><strong>{stage_label}</strong> has been marked "
+            f"<strong>{progress}</strong> on <strong>iConnect Plus</strong>.</p>",
+            f"<p>Site: {site_name}<br/>Project: {project_name}<br/>"
+            f"Saved by: {actor}<br/>Saved at: {saved_at}</p>",
         ]
         if remarks:
             lines.append(f"<p>Remarks: {remarks}</p>")
@@ -1399,9 +1462,13 @@ class SiteInstallationService:
         if no_answers:
             joined = ", ".join(str(x) for x in no_answers)
             lines.append(f"<p>Marked No: {joined}</p>")
-        lines.append(f'<p><a href="{deep_link}">Open stage</a></p>')
+        lines.append(
+            f'<p><a href="{deep_link}">Open stage</a> · '
+            f'<a href="{jobs_link}">Open My Jobs</a></p>'
+        )
+        lines.append("<p>Thanks,<br/><strong>iConnect Plus</strong></p></div>")
         body_html = "\n".join(lines)
-        subject = f"[Projects] {stage_label} - {progress} ({site_name})"
+        subject = f"[iConnect Plus] {stage_label} - {progress} ({site_name})"
 
         try:
             from modules.foundation.service.notification_service import (
@@ -1662,6 +1729,107 @@ class SiteInstallationService:
             new_value={"signatory_name": name},
         )
         return self.completion_certificate(ctx, project_id)
+
+    # ------------------------------------------------------------------
+    # Stage evidence attachments (file bytes + name on site row)
+    # ------------------------------------------------------------------
+    def _stage_attachment_dir(self, project_id: UUID, field: str) -> Path:
+        if field not in _STAGE_ATTACHMENT_FIELDS or not _SAFE_FIELD_RE.match(field):
+            raise ValidationException("Unknown stage attachment field")
+        root = (
+            settings.resolved_project_tracker_upload_root
+            / "site-stage-attachments"
+            / str(project_id)
+            / field
+        )
+        root.mkdir(parents=True, exist_ok=True)
+        return root
+
+    def _stage_attachment_path(self, project_id: UUID, field: str) -> Path | None:
+        directory = self._stage_attachment_dir(project_id, field)
+        meta = directory / ".meta"
+        if not meta.is_file():
+            return None
+        stored_name = meta.read_text(encoding="utf-8").strip()
+        if not stored_name:
+            return None
+        path = directory / stored_name
+        return path if path.is_file() else None
+
+    def upload_stage_attachment(
+        self,
+        ctx: TenantContext,
+        project_id: UUID,
+        *,
+        field: str,
+        file_name: str,
+        content_base64: str,
+        content_type: str | None = None,
+    ) -> dict:
+        """Persist evidence bytes for a workflow step and update the name column."""
+        row = self.get_by_project(ctx, project_id)
+        field = (field or "").strip()
+        if field not in _STAGE_ATTACHMENT_FIELDS:
+            raise ValidationException("Unknown stage attachment field")
+        try:
+            raw = base64.b64decode(content_base64, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise ValidationException("Invalid attachment file data") from exc
+        try:
+            safe_name, media = validate_upload(
+                file_name=file_name,
+                content_type=content_type,
+                raw=raw,
+                max_bytes=25 * 1024 * 1024,
+            )
+        except UnsafeUploadError as exc:
+            raise ValidationException(str(exc)) from exc
+
+        directory = self._stage_attachment_dir(project_id, field)
+        # Replace any prior evidence for this step.
+        for existing in directory.iterdir():
+            if existing.is_file():
+                existing.unlink(missing_ok=True)
+        dest = directory / safe_name
+        dest.write_bytes(raw)
+        (directory / ".meta").write_text(safe_name, encoding="utf-8")
+
+        self._repo.update(ctx, row.id, **{field: safe_name})
+        self._audit.log_entity_change(
+            tenant_id=ctx.tenant_id,
+            entity_name="prj_site_installation",
+            entity_id=row.id,
+            operation="upload_stage_attachment",
+            performed_by=ctx.user_id,
+            new_value={"field": field, "file_name": safe_name},
+        )
+        return {
+            "field": field,
+            "file_name": safe_name,
+            "stored": True,
+            "content_type": media or content_type,
+        }
+
+    def get_stage_attachment_file(
+        self, ctx: TenantContext, project_id: UUID, field: str
+    ) -> tuple[str, Path, str | None]:
+        """Return (file_name, path, content_type) for download."""
+        row = self.get_by_project(ctx, project_id)
+        field = (field or "").strip()
+        if field not in _STAGE_ATTACHMENT_FIELDS:
+            raise ValidationException("Unknown stage attachment field")
+        path = self._stage_attachment_path(project_id, field)
+        display_name = getattr(row, field, None)
+        if path is None:
+            raise NotFoundException(
+                "Attachment file is not available for download. Re-upload the file."
+            )
+        name = (
+            path.name
+            if not (isinstance(display_name, str) and display_name.strip())
+            else display_name.strip()
+        )
+        return name, path, None
 
     def _resolve_scm_head_employee_id(self, ctx: TenantContext) -> UUID | None:
         """Temporary SCM owner for testing - prefer known employee id, else email."""

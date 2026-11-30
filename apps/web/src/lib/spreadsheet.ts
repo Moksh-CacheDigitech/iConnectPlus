@@ -11,13 +11,13 @@ export type SpreadsheetCellValue =
   | null
   | undefined
   | {
-      value: string | number | boolean | null;
-      type?: typeof String | typeof Number | typeof Boolean | typeof Date | "Formula";
-      backgroundColor?: string;
-      textColor?: string;
-      fontWeight?: "bold";
-      align?: "left" | "center" | "right";
-    };
+    value: string | number | boolean | null;
+    type?: typeof String | typeof Number | typeof Boolean | typeof Date | "Formula";
+    backgroundColor?: string;
+    textColor?: string;
+    fontWeight?: "bold";
+    align?: "left" | "center" | "right";
+  };
 
 export function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
@@ -172,9 +172,10 @@ function parseCsvText(text: string): Record<string, unknown>[] {
 function cellToString(value: unknown): string {
   if (value == null) return "";
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    const y = value.getUTCFullYear();
-    const m = String(value.getUTCMonth() + 1).padStart(2, "0");
-    const d = String(value.getUTCDate()).padStart(2, "0");
+    // Use local calendar date so IST Excel dates are not shifted by UTC.
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, "0");
+    const d = String(value.getDate()).padStart(2, "0");
     return `${y}-${m}-${d}`;
   }
   if (typeof value === "boolean" || typeof value === "number") return String(value);

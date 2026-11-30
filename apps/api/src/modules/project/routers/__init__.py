@@ -4,6 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from modules.foundation.domain.value_objects import TenantContext
@@ -73,6 +74,8 @@ from modules.project.schemas import (
     SiteInstallationFollowUpRequest,
     SiteInstallationFollowUpResponse,
     SiteInstallationNoAnswerNotifyRequest,
+    SiteStageAttachmentResponse,
+    SiteStageAttachmentUpload,
     SiteStageFollowUpItem,
     SiteInstallationResponse,
     SiteInstallationUpdate,
@@ -1176,6 +1179,51 @@ def update_site_installation_by_project(
         data=SiteInstallationService(db).update_by_project(
             ctx, project_id, **extract_update_fields(body)
         ),
+    )
+
+
+@site_installations_router.put(
+    "/by-project/{project_id}/attachments",
+    response_model=APIResponse[SiteStageAttachmentResponse],
+)
+def upload_site_stage_attachment(
+    project_id: UUID,
+    body: SiteStageAttachmentUpload,
+    ctx: Annotated[TenantContext, Depends(require_permission("project.project:update"))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    data = SiteInstallationService(db).upload_stage_attachment(
+        ctx,
+        project_id,
+        field=body.field,
+        file_name=body.file_name,
+        content_base64=body.content_base64,
+        content_type=body.content_type,
+    )
+    return APIResponse(
+        message="Attachment uploaded",
+        data=SiteStageAttachmentResponse(
+            field=data["field"],
+            file_name=data["file_name"],
+            stored=True,
+        ),
+    )
+
+
+@site_installations_router.get("/by-project/{project_id}/attachments/{field}")
+def download_site_stage_attachment(
+    project_id: UUID,
+    field: str,
+    ctx: Annotated[TenantContext, Depends(require_permission("project.project:read"))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    file_name, path, content_type = SiteInstallationService(db).get_stage_attachment_file(
+        ctx, project_id, field
+    )
+    return FileResponse(
+        path,
+        media_type=content_type or "application/octet-stream",
+        filename=file_name,
     )
 
 

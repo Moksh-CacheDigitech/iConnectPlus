@@ -780,6 +780,63 @@ export async function updateSiteInstallationByProject(
   );
 }
 
+export type SiteStageAttachmentField =
+  | "survey_attachment_name"
+  | "scm_attachment_name"
+  | "onsite_attachment_name"
+  | "onsite_delivery_attachment_name"
+  | "material_handover_attachment_name"
+  | "installation_attachment_name"
+  | "acceptance_attachment_name";
+
+export async function uploadSiteStageAttachment(
+  projectId: string,
+  body: {
+    field: SiteStageAttachmentField | string;
+    file_name: string;
+    content_base64: string;
+    content_type?: string;
+  },
+): Promise<{ field: string; file_name: string; stored: boolean }> {
+  return unwrap(
+    await apiClient<{ field: string; file_name: string; stored: boolean }>(
+      `${SITE_INSTALLATIONS_API}/by-project/${projectId}/attachments`,
+      { method: "PUT", body },
+    ),
+  );
+}
+
+/** Download a previously uploaded stage evidence file. */
+export async function downloadSiteStageAttachment(
+  projectId: string,
+  field: SiteStageAttachmentField | string,
+  fileName?: string,
+): Promise<void> {
+  const response = await fetch(
+    `${env.apiUrl}${SITE_INSTALLATIONS_API}/by-project/${projectId}/attachments/${encodeURIComponent(field)}`,
+    { headers: { Authorization: `Bearer ${getAccessToken()}` } },
+  );
+  if (!response.ok) {
+    let detail = "Unable to download attachment";
+    try {
+      const payload = (await response.json()) as { message?: string; detail?: string };
+      detail = payload.message || payload.detail || detail;
+    } catch {
+      /* ignore */
+    }
+    throw new ApiClientError(detail, response.status);
+  }
+  const blob = await response.blob();
+  const { triggerBlobDownload } = await import("@/lib/safe-attachment");
+  const headerName = response.headers
+    .get("content-disposition")
+    ?.match(/filename\*?=(?:UTF-8''|")?([^\";]+)/i)?.[1];
+  const name = decodeURIComponent(
+    (headerName || fileName || "attachment").replace(/["']/g, "").trim(),
+  );
+  triggerBlobDownload(blob, name);
+}
+
 /** Customer work completion certificate for a site delivery. */
 export type CompletionCertificate = {
   project_id: string;

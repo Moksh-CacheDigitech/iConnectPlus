@@ -43,3 +43,21 @@ def test_plain_create_is_not_upload() -> None:
     assert not _is_upload_request(
         _request("/api/v1/crm/leads", content_type="application/json")
     )
+
+
+def test_json_inventory_import_is_not_upload() -> None:
+    assert not _is_upload_request(
+        _request(
+            "/api/v1/procurement/scm/inventory/import",
+            content_type="application/json",
+        )
+    )
+
+
+def test_multipart_import_path_is_upload() -> None:
+    assert _is_upload_request(
+        _request(
+            "/api/v1/procurement/scm/inventory/import",
+            content_type="multipart/form-data; boundary=x",
+        )
+    )
