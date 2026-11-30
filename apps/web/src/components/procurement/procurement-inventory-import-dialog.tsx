@@ -17,6 +17,17 @@ export type InventoryImportDraftRow = {
   product: string;
   serial: string;
   orderId: string;
+  description?: string | null;
+  vendor_name?: string | null;
+  vendor_invoice_number?: string | null;
+  vendor_invoice_date?: string | null;
+  part_no?: string | null;
+  unit_cost?: number | null;
+  customer_name?: string | null;
+  sales_spoc?: string | null;
+  payment_terms?: string | null;
+  payment_due_date?: string | null;
+  received_on?: string | null;
 };
 
 type ProcurementInventoryImportDialogProps = {
@@ -82,6 +93,17 @@ export function ProcurementInventoryImportDialog({
         product: row.product,
         serial: row.serial,
         orderId: INVENTORY_WITHOUT_PO,
+        description: row.description ?? row.product,
+        vendor_name: row.vendor_name ?? null,
+        vendor_invoice_number: row.vendor_invoice_number ?? null,
+        vendor_invoice_date: row.vendor_invoice_date ?? null,
+        part_no: row.part_no ?? null,
+        unit_cost: row.unit_cost ?? null,
+        customer_name: row.customer_name ?? null,
+        sales_spoc: row.sales_spoc ?? null,
+        payment_terms: row.payment_terms ?? null,
+        payment_due_date: row.payment_due_date ?? null,
+        received_on: row.received_on ?? row.vendor_invoice_date ?? null,
       })),
     );
   }
@@ -121,7 +143,8 @@ export function ProcurementInventoryImportDialog({
               Import inventory from Excel
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              Column A: product · Column B: serial. Link each row to a PO or Without PO.
+              ERP Inventory Excel (Item Description, Qty, Vendor, Invoice…) or Product + Serial.
+              Qty expands into unit rows with auto serials when serial is missing.
             </p>
           </div>
           <Button

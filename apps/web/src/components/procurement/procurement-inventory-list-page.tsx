@@ -2,7 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Boxes, IndianRupee, Package, Plus, RefreshCw, Truck, Upload } from "lucide-react";
+import {
+  Boxes,
+  IndianRupee,
+  Package,
+  Plus,
+  RefreshCw,
+  Truck,
+  Upload,
+} from "lucide-react";
 
 import { FinanceKpiCard } from "@/components/finance/finance-kpi-card";
 import { ProcurementInventoryCharts } from "@/components/procurement/procurement-inventory-charts";
@@ -158,7 +166,18 @@ export function ProcurementInventoryListPage() {
         draft.map((row) => ({
           product_name: row.product,
           serial_number: row.serial,
+          description: row.description ?? row.product,
           order_id: row.orderId === INVENTORY_WITHOUT_PO ? null : row.orderId,
+          vendor_name: row.vendor_name ?? null,
+          vendor_invoice_number: row.vendor_invoice_number ?? null,
+          vendor_invoice_date: row.vendor_invoice_date ?? null,
+          part_no: row.part_no ?? null,
+          unit_cost: row.unit_cost ?? null,
+          customer_name: row.customer_name ?? null,
+          sales_spoc: row.sales_spoc ?? null,
+          payment_terms: row.payment_terms ?? null,
+          payment_due_date: row.payment_due_date ?? null,
+          received_on: row.received_on ?? row.vendor_invoice_date ?? null,
         })),
       );
       setImportOpen(false);
@@ -530,7 +549,8 @@ export function ProcurementInventoryListPage() {
           if (!importBusy) setImportOpen(false);
         }}
         onConfirm={(draft) => void onConfirmImport(draft)}
-    />
+      />
+
     </div>
   );
 }

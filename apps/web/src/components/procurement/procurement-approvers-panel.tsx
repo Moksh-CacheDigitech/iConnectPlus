@@ -130,7 +130,8 @@ export function ProcurementApproversPanel() {
           <div>
             <p className="text-sm font-semibold text-foreground">Approvers</p>
             <p className="text-[11px] text-muted-foreground">
-              Accept PO, Management, Invoice, Hold, and Freight & finance — selected users own each step
+              Accept PO, Management, Invoice, Hold, Freight, Internal stock admin, and IT collection —
+              selected users own each step
             </p>
           </div>
         </div>

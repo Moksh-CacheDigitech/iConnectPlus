@@ -4145,27 +4145,45 @@ class ScmHandoffService:
     def clear_procurement_inventory_stock(
         self, ctx: TenantContext, company_id: UUID | None = None
     ) -> int:
-        """Soft-delete explicit stock units (GRN not-billed ledger). Does not change GRN receipts."""
-        if not self._inventory_stock_table_exists():
-            return 0
+        """Soft-delete stock units and Excel/manual import lines. Does not change GRN receipts."""
         cid = self._scope.resolve_company_id(ctx, company_id)
         now = utcnow()
-        units = (
-            self._db.query(ProcInventoryStockUnit)
-            .filter(
-                ProcInventoryStockUnit.tenant_id == ctx.tenant_id,
-                ProcInventoryStockUnit.company_id == cid,
-                ProcInventoryStockUnit.is_deleted.is_(False),
+        removed = 0
+        if self._inventory_stock_table_exists():
+            units = (
+                self._db.query(ProcInventoryStockUnit)
+                .filter(
+                    ProcInventoryStockUnit.tenant_id == ctx.tenant_id,
+                    ProcInventoryStockUnit.company_id == cid,
+                    ProcInventoryStockUnit.is_deleted.is_(False),
+                )
+                .all()
             )
-            .all()
-        )
-        for unit in units:
-            unit.is_deleted = True
-            unit.deleted_at = now
-            unit.deleted_by = ctx.user_id
-            unit.updated_by = ctx.user_id
-            unit.updated_at = now
-        return len(units)
+            for unit in units:
+                unit.is_deleted = True
+                unit.deleted_at = now
+                unit.deleted_by = ctx.user_id
+                unit.updated_by = ctx.user_id
+                unit.updated_at = now
+            removed += len(units)
+        if self._inventory_import_table_exists():
+            imports = (
+                self._db.query(ProcInventoryImportLine)
+                .filter(
+                    ProcInventoryImportLine.tenant_id == ctx.tenant_id,
+                    ProcInventoryImportLine.company_id == cid,
+                    ProcInventoryImportLine.is_deleted.is_(False),
+                )
+                .all()
+            )
+            for row in imports:
+                row.is_deleted = True
+                row.deleted_at = now
+                row.deleted_by = ctx.user_id
+                row.updated_by = ctx.user_id
+                row.updated_at = now
+            removed += len(imports)
+        return removed
 
     def update_inventory_stock_serial(
         self,
