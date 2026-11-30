@@ -11,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TouchableWithoutFeedback,
   View,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
@@ -199,15 +198,17 @@ export default function LoginScreen() {
         <ScrollView
           style={styles.flex}
           contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps="always"
           keyboardDismissMode={
             Platform.OS === "ios" ? "interactive" : "on-drag"
           }
           showsVerticalScrollIndicator={false}
           bounces
+          // Do NOT wrap inputs in TouchableWithoutFeedback — on Android /
+          // Chrome PWA that steals focus and the keyboard never opens.
         >
-          <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-            <View style={styles.dismissArea}>
+          <View style={styles.dismissArea}>
+            <Pressable onPress={Keyboard.dismiss} accessible={false}>
               <View style={styles.hero}>
                 <BrandMark size={72} style={styles.logo} />
                 <Text style={styles.product}>iConnect+</Text>
@@ -216,79 +217,84 @@ export default function LoginScreen() {
                   Sign in with your work email to continue.
                 </Text>
               </View>
+            </Pressable>
 
-              <View style={styles.formCard}>
-                <View style={styles.form}>
-                  <TextField
-                    label="Company code"
-                    value={ESS_COMPANY_CODE}
-                    editable={false}
-                    selectTextOnFocus={false}
-                  />
-                  <TextField
-                    label="Work email"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="email-address"
-                    textContentType="username"
-                    autoComplete="email"
-                    value={email}
-                    onChangeText={setEmail}
-                    placeholder="name@company.com"
-                    returnKeyType="next"
-                  />
-                  <TextField
-                    label="Password"
-                    secureTextEntry
-                    textContentType="password"
-                    autoComplete="password"
-                    value={password}
-                    onChangeText={setPassword}
-                    placeholder="Enter your password"
-                    returnKeyType="go"
-                    onSubmitEditing={() => void onSignIn()}
-                  />
-                  <Text style={styles.hint}>
-                    First-time password is your employee code + date of birth
-                    (DDMMYYYY). You will be asked to change it after sign-in.
-                  </Text>
+            <View style={styles.formCard} collapsable={false}>
+              <View style={styles.form} collapsable={false}>
+                <TextField
+                  label="Company code"
+                  value={ESS_COMPANY_CODE}
+                  editable={false}
+                  selectTextOnFocus={false}
+                />
+                <TextField
+                  label="Work email"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  textContentType="username"
+                  autoComplete="email"
+                  importantForAutofill="yes"
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder="name@company.com"
+                  returnKeyType="next"
+                  blurOnSubmit={false}
+                />
+                <TextField
+                  label="Password"
+                  secureTextEntry
+                  textContentType="password"
+                  autoComplete="password"
+                  importantForAutofill="yes"
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="Enter your password"
+                  returnKeyType="go"
+                  onSubmitEditing={() => void onSignIn()}
+                />
+                <Text style={styles.hint}>
+                  First-time password is your employee code + date of birth
+                  (DDMMYYYY). You will be asked to change it after sign-in.
+                </Text>
 
-                  <View style={styles.row}>
-                    <Pressable
-                      onPress={() => {
-                        Keyboard.dismiss();
-                        setRememberMe((v) => !v);
-                      }}
-                      style={styles.remember}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: rememberMe }}
-                    >
-                      <View
-                        style={[
-                          styles.checkbox,
-                          rememberMe && styles.checkboxOn,
-                        ]}
-                      >
-                        {rememberMe ? (
-                          <Text style={styles.checkMark}>✓</Text>
-                        ) : null}
-                      </View>
-                      <Text style={styles.rememberLabel}>Remember me</Text>
-                    </Pressable>
-                  </View>
-
-                  {error ? <ErrorBox>{error}</ErrorBox> : null}
-                  <Button
-                    title="Sign In"
-                    loading={loading}
+                <View style={styles.row}>
+                  <Pressable
                     onPress={() => {
                       Keyboard.dismiss();
-                      void onSignIn();
+                      setRememberMe((v) => !v);
                     }}
-                  />
+                    style={styles.remember}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: rememberMe }}
+                  >
+                    <View
+                      style={[
+                        styles.checkbox,
+                        rememberMe && styles.checkboxOn,
+                      ]}
+                    >
+                      {rememberMe ? (
+                        <Text style={styles.checkMark}>✓</Text>
+                      ) : null}
+                    </View>
+                    <Text style={styles.rememberLabel}>Remember me</Text>
+                  </Pressable>
                 </View>
-              </View>
 
+                {error ? <ErrorBox>{error}</ErrorBox> : null}
+                <Button
+                  title="Sign In"
+                  loading={loading}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    void onSignIn();
+                  }}
+                />
+              </View>
+            </View>
+
+            <Pressable onPress={Keyboard.dismiss} accessible={false}>
               <View style={styles.footer}>
                 <Text style={styles.footerText}>
                   Need an account?{" "}
@@ -328,8 +334,8 @@ export default function LoginScreen() {
                   <Text style={styles.legalLink}>Support</Text>
                 </Pressable>
               </View>
-            </View>
-          </TouchableWithoutFeedback>
+            </Pressable>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </Screen>

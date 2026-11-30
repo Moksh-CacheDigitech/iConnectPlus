@@ -40,13 +40,15 @@ export function TextField({
   const hidden = Boolean(secureTextEntry) && !visible;
 
   return (
-    <View style={styles.wrap}>
+    <View style={styles.wrap} collapsable={false}>
       {label ? <Text style={styles.label}>{label}</Text> : null}
-      <View style={styles.inputShell}>
+      <View style={styles.inputShell} pointerEvents="box-none" collapsable={false}>
         <TextInput
           accessibilityLabel={accessibilityLabel ?? label}
           placeholderTextColor="rgba(67,70,85,0.7)"
           secureTextEntry={hidden}
+          // Keep inputs focusable on Android Chrome PWA / WebView.
+          showSoftInputOnFocus
           onFocus={(e) => {
             setFocused(true);
             onFocus?.(e);
@@ -59,6 +61,7 @@ export function TextField({
             tokens.input,
             focused ? tokens.inputFocused : null,
             toggle ? styles.inputWithToggle : null,
+            Platform.OS === "web" ? styles.inputWeb : null,
             style,
           ]}
           {...rest}
@@ -102,14 +105,19 @@ const styles = StyleSheet.create({
   inputWithToggle: {
     paddingRight: 48,
   },
+  inputWeb: {
+    // RN-web: keep native-like caret/keyboard behavior on Android Chrome PWA.
+    outlineStyle: "none",
+  } as object,
   toggle: {
     position: "absolute",
-    right: 10,
+    right: 4,
     top: 0,
     bottom: 0,
     width: 40,
     alignItems: "center",
     justifyContent: "center",
+    zIndex: 2,
     ...Platform.select({
       web: { cursor: "pointer" } as object,
       default: {},
