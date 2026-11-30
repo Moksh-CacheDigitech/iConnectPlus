@@ -4,9 +4,11 @@ import { useFocusEffect, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import Svg, { Circle, G } from "react-native-svg";
 import { AppHeader } from "@/components/AppHeader";
+import { buildMonthGridMondayFirst } from "@/components/MonthRangeCalendar";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import {
   IconAlert,
+  IconBack,
   IconCheck,
   IconChevronRight,
   IconClock,
@@ -17,6 +19,10 @@ import {
 } from "@/components/icons";
 import { AlertBox, Button, Card, EmptyState, ErrorBox, Screen } from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
+import {
+  getAttendanceSnapshot,
+  setAttendanceSnapshot,
+} from "@/lib/ess-snapshot-cache";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type {
@@ -27,8 +33,10 @@ import type {
 import { colors } from "@/theme/colors";
 import { RADIUS_FULL } from "@/theme/tokens";
 import {
+  formatDisplayDateDDMMYYYY,
   formatHmsSince,
   formatHours,
+  formatHoursLabel,
   formatTime,
   greetingForNow,
   hoursBetween,
@@ -41,10 +49,40 @@ const RING_STROKE = 10;
 const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
+function monthBounds(cursor: Date) {
+  const year = cursor.getFullYear();
+  const month = cursor.getMonth();
+  const from = `${year}-${String(month + 1).padStart(2, "0")}-01`;
+  const lastDay = new Date(year, month + 1, 0).getDate();
+  const to = `${year}-${String(month + 1).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+  return { from, to, monthKey: from.slice(0, 7) };
+}
+
+function punchEvents(row: EssAttendance) {
+  const events: { kind: "in" | "out"; at: string }[] = [];
+  if (row.check_in_at) events.push({ kind: "in", at: row.check_in_at });
+  if (row.check_out_at) events.push({ kind: "out", at: row.check_out_at });
+  return events;
+}
+
+function dayDotColor(row: EssAttendance | undefined) {
+  if (!row) return undefined;
+  const state = (row.attendance_status ?? "").toLowerCase();
+  if (state === "late" || (row.late_minutes ?? 0) > 0) return colors.error;
+  if (state === "absent") return colors.outlineVariant;
+  if (row.check_in_at) return colors.success;
+  return undefined;
+}
+
 export default function AttendanceScreen() {
   const router = useRouter();
   const { me } = useAuth();
-  const [rows, setRows] = useState<EssAttendance[]>([]);
+  const [monthCursor, setMonthCursor] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [monthRows, setMonthRows] = useState<EssAttendance[]>([]);
+  const [todayRow, setTodayRow] = useState<EssAttendance | null>(null);
   const [summary, setSummary] = useState<EssAttendanceSummary | null>(null);
   const [policy, setPolicy] = useState<EssPunchPolicy | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -54,33 +92,101 @@ export default function AttendanceScreen() {
   const [showSuccess, setShowSuccess] = useState(false);
   const [punchSheet, setPunchSheet] = useState<"in" | "out" | null>(null);
   const [selfie, setSelfie] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
-    const monthKey = todayLocalDate().slice(0, 7);
-    const [att, sum, pol] = await Promise.all([
-      essService.attendance(),
-      essService.attendanceSummary(monthKey),
-      essService.punchPolicy(),
-    ]);
-    setRows(att.data ?? []);
-    setSummary(sum.data);
-    setPolicy(pol.data);
-  }, []);
+  const todayStr = todayLocalDate();
+  const { from: monthFrom, to: monthTo, monthKey } = useMemo(
+    () => monthBounds(monthCursor),
+    [monthCursor],
+  );
+
+  const refresh = useCallback(
+    async (cursor = monthCursor) => {
+      const bounds = monthBounds(cursor);
+      const needsSeparateToday =
+        todayStr < bounds.from || todayStr > bounds.to;
+
+      const [att, sum, pol, todayAtt] = await Promise.all([
+        essService.attendance(bounds.from, bounds.to),
+        essService.attendanceSummary(bounds.monthKey),
+        essService.punchPolicy(),
+        needsSeparateToday
+          ? essService.attendance(todayStr, todayStr)
+          : Promise.resolve(null),
+      ]);
+
+      const monthAttendance = (att.data ?? []).filter(
+        (row) =>
+          row.attendance_date >= bounds.from &&
+          row.attendance_date <= bounds.to,
+      );
+      setMonthRows(monthAttendance);
+      setSummary(sum.data);
+      setPolicy(pol.data);
+
+      const fromMonth = monthAttendance.find(
+        (row) => row.attendance_date === todayStr,
+      );
+      const fromTodayFetch = todayAtt?.data?.find(
+        (row) => row.attendance_date === todayStr,
+      );
+      setTodayRow(fromMonth ?? fromTodayFetch ?? null);
+
+      const employeeId = me?.employee_id;
+      if (employeeId && !needsSeparateToday) {
+        void setAttendanceSnapshot(employeeId, {
+          attendance: monthAttendance,
+          summary: sum.data ?? null,
+        });
+      }
+    },
+    [me?.employee_id, monthCursor, todayStr],
+  );
 
   useFocusEffect(
     useCallback(() => {
-      refresh().catch((err) =>
-        setError(
-          err instanceof ApiClientError
-            ? err.message
-            : "Failed to load attendance",
-        ),
-      );
-    }, [refresh]),
+      let cancelled = false;
+      (async () => {
+        const employeeId = me?.employee_id;
+        if (employeeId) {
+          const cached = await getAttendanceSnapshot(employeeId);
+          if (!cancelled && cached) {
+            const bounds = monthBounds(monthCursor);
+            const filtered = cached.attendance.filter(
+              (row) =>
+                row.attendance_date >= bounds.from &&
+                row.attendance_date <= bounds.to,
+            );
+            if (filtered.length) setMonthRows(filtered);
+            setSummary(cached.summary);
+            const cachedToday = cached.attendance.find(
+              (row) => row.attendance_date === todayStr,
+            );
+            if (cachedToday) setTodayRow(cachedToday);
+          }
+        }
+        try {
+          if (!cancelled) {
+            await refresh(monthCursor);
+            if (!cancelled) setError(null);
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setError(
+              err instanceof ApiClientError
+                ? err.message
+                : "Failed to load attendance",
+            );
+          }
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }, [me?.employee_id, monthCursor, refresh, todayStr]),
   );
 
-  const todayStr = todayLocalDate();
-  const today = rows.find((r) => r.attendance_date === todayStr);
+  const today = todayRow;
   const done = Boolean(today?.check_out_at);
   const punchedIn = Boolean(today?.check_in_at);
   const isOut = punchedIn && !done;
@@ -157,8 +263,6 @@ export default function AttendanceScreen() {
     (me?.email || "").toLowerCase().endsWith("@iconnectplus.in");
 
   function openPunchSheet(kind: "in" | "out") {
-    // App Review demo accounts may re-open a session after checkout
-    // (API allows re-punch for review.*@iconnectplus.in after deploy).
     if (
       (kind === "in" && punchedIn && !reviewRepunchAllowed) ||
       (kind === "out" && !isOut)
@@ -177,7 +281,33 @@ export default function AttendanceScreen() {
   const lateDays = summary?.late_days ?? 0;
   const overtimeH = (summary?.total_overtime_minutes ?? 0) / 60;
   const firstName = me?.display_name?.split(/\s+/)[0] ?? "there";
-  const calendar = useMemo(() => buildMonthGrid(todayStr), [todayStr]);
+  const calendar = useMemo(
+    () => buildMonthGridMondayFirst(monthCursor),
+    [monthCursor],
+  );
+  const isCurrentMonth = monthKey === todayStr.slice(0, 7);
+
+  const selectedRow = useMemo(
+    () =>
+      selectedDate
+        ? monthRows.find((row) => row.attendance_date === selectedDate) ?? null
+        : null,
+    [monthRows, selectedDate],
+  );
+  const selectedEvents = selectedRow ? punchEvents(selectedRow) : [];
+
+  const historyPreview = useMemo(() => {
+    return [...monthRows]
+      .filter((row) => row.check_in_at || row.check_out_at)
+      .sort((a, b) => b.attendance_date.localeCompare(a.attendance_date))
+      .slice(0, 5);
+  }, [monthRows]);
+
+  const byDate = useMemo(() => {
+    const map = new Map<string, EssAttendance>();
+    for (const row of monthRows) map.set(row.attendance_date, row);
+    return map;
+  }, [monthRows]);
 
   if (showSuccess && today?.check_in_at && !today.check_out_at) {
     return (
@@ -237,22 +367,13 @@ export default function AttendanceScreen() {
     <Screen
       scroll
       tabClearance
+      animateEntrance={false}
       banner={<OfflineBanner />}
       header={<AppHeader title="Attendance" name={me?.display_name} />}
       contentStyle={styles.content}
     >
-
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       {message && !showSuccess ? <AlertBox tone="success">{message}</AlertBox> : null}
-
-      <View style={styles.headerLinks}>
-        <Pressable onPress={() => router.push("/(tabs)/attendance/wfh")}>
-          <Text style={styles.headerLink}>WFH</Text>
-        </Pressable>
-        <Pressable onPress={() => router.push("/(tabs)/attendance/history")}>
-          <Text style={styles.headerLink}>History</Text>
-        </Pressable>
-      </View>
 
       <Card style={styles.hero}>
         <View style={styles.ring}>
@@ -265,10 +386,7 @@ export default function AttendanceScreen() {
               strokeWidth={RING_STROKE}
               fill="none"
             />
-            {/* SVG transform (not RN origin/rotation) — avoids web transform-origin warning */}
-            <G
-              transform={`rotate(-90 ${RING_SIZE / 2} ${RING_SIZE / 2})`}
-            >
+            <G transform={`rotate(-90 ${RING_SIZE / 2} ${RING_SIZE / 2})`}>
               <Circle
                 cx={RING_SIZE / 2}
                 cy={RING_SIZE / 2}
@@ -288,7 +406,9 @@ export default function AttendanceScreen() {
           </View>
         </View>
         <View style={styles.greetingBlock}>
-          <Text style={styles.greeting}>{greetingForNow()}, {firstName}</Text>
+          <Text style={styles.greeting}>
+            {greetingForNow()}, {firstName}
+          </Text>
           <View style={styles.locationRow}>
             <IconLocation size={14} color={colors.primary} />
             <Text style={styles.meta}>HQ Office</Text>
@@ -314,7 +434,9 @@ export default function AttendanceScreen() {
             style={{ flex: 1, paddingVertical: 12, paddingHorizontal: 8 }}
           />
         </View>
-        {policy?.geofence_required ? <Text style={styles.hint}>Location required for punch</Text> : null}
+        {policy?.geofence_required ? (
+          <Text style={styles.hint}>Location required for punch</Text>
+        ) : null}
       </Card>
 
       <Modal
@@ -363,16 +485,152 @@ export default function AttendanceScreen() {
         </View>
       </Modal>
 
+      <Modal
+        visible={selectedDate !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedDate(null)}
+      >
+        <View style={styles.punchBackdrop}>
+          <View style={styles.daySheet}>
+            <View style={styles.daySheetHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.punchTitle}>Day history</Text>
+                <Text style={styles.punchCopy}>
+                  {selectedDate
+                    ? formatDisplayDateDDMMYYYY(selectedDate)
+                    : ""}
+                </Text>
+              </View>
+              <Pressable
+                accessibilityLabel="Close day history"
+                onPress={() => setSelectedDate(null)}
+                style={styles.monthNav}
+              >
+                <Text style={styles.closeText}>Close</Text>
+              </Pressable>
+            </View>
+
+            {!selectedRow ? (
+              <EmptyState
+                title="No punches"
+                description="No attendance recorded for this date."
+                icon={<IconFingerprint size={20} color={colors.primary} />}
+              />
+            ) : (
+              <View style={styles.dayDetail}>
+                <View style={styles.dayStatusRow}>
+                  <Text style={styles.dayStatus}>
+                    {selectedRow.attendance_status || "Recorded"}
+                  </Text>
+                  <Text style={styles.dayHours}>
+                    {formatHoursLabel(selectedRow.total_hours)}
+                  </Text>
+                </View>
+                <Text style={styles.eventCount}>
+                  {selectedEvents.length} punch event
+                  {selectedEvents.length === 1 ? "" : "s"}
+                </Text>
+                {selectedEvents.map((event) => (
+                  <View key={`${event.kind}-${event.at}`} style={styles.eventRow}>
+                    <View style={styles.eventIcon}>
+                      {event.kind === "in" ? (
+                        <IconLogin size={18} color={colors.primary} />
+                      ) : (
+                        <IconLogout size={18} color={colors.primary} />
+                      )}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.eventTitle}>
+                        {event.kind === "in" ? "Check in" : "Check out"}
+                      </Text>
+                      <Text style={styles.eventMeta}>{formatTime(event.at)}</Text>
+                    </View>
+                  </View>
+                ))}
+                <Pressable
+                  onPress={() => {
+                    const date = selectedDate;
+                    setSelectedDate(null);
+                    router.push({
+                      pathname: "/(tabs)/attendance/correction",
+                      params: date ? { date } : undefined,
+                    });
+                  }}
+                >
+                  <Text style={styles.reportLink}>Request correction</Text>
+                </Pressable>
+              </View>
+            )}
+          </View>
+        </View>
+      </Modal>
+
       <View style={styles.statGrid}>
-        <Metric icon={<IconClock size={20} color={colors.primary} />} label="Overtime" value={overtimeH > 0 ? `${overtimeH.toFixed(1)}h` : "0h"} track={colors.primaryFixed} accent={colors.primaryContainer} pct={overtimeH * 20} hint={overtimeH > 0 ? `+${Math.round((overtimeH / DAILY_GOAL_H) * 100)}%` : undefined} />
-        <Metric icon={<IconAlert size={20} color={colors.error} />} label="Late Days" value={String(lateDays)} track={colors.surfaceHighest} accent={colors.primaryContainer} pct={lateDays === 0 ? 100 : 40} hint={lateDays === 0 ? "Perfect" : "This month"} />
+        <Metric
+          icon={<IconClock size={20} color={colors.primary} />}
+          label="Overtime"
+          value={overtimeH > 0 ? `${overtimeH.toFixed(1)}h` : "0h"}
+          track={colors.primaryFixed}
+          accent={colors.primaryContainer}
+          pct={overtimeH * 20}
+          hint={
+            overtimeH > 0
+              ? `+${Math.round((overtimeH / DAILY_GOAL_H) * 100)}%`
+              : undefined
+          }
+        />
+        <Metric
+          icon={<IconAlert size={20} color={colors.error} />}
+          label="Late Days"
+          value={String(lateDays)}
+          track={colors.surfaceHighest}
+          accent={colors.primaryContainer}
+          pct={lateDays === 0 ? 100 : 40}
+          hint={lateDays === 0 ? "Perfect" : "This month"}
+        />
       </View>
 
       <Card style={styles.calendarCard}>
         <View style={styles.calendarHeader}>
-          <Text style={styles.calendarTitle}>{calendar.label}</Text>
-          <Text style={styles.calendarHint}>This month</Text>
+          <Pressable
+            accessibilityLabel="Previous month"
+            onPress={() =>
+              setMonthCursor(
+                new Date(
+                  monthCursor.getFullYear(),
+                  monthCursor.getMonth() - 1,
+                  1,
+                ),
+              )
+            }
+            style={styles.monthNav}
+          >
+            <IconBack size={18} color={colors.onSurface} />
+          </Pressable>
+          <View style={styles.calendarTitleBlock}>
+            <Text style={styles.calendarTitle}>{calendar.label}</Text>
+            <Text style={styles.calendarHint}>
+              {isCurrentMonth ? "This month" : "Tap a date for punches"}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityLabel="Next month"
+            onPress={() =>
+              setMonthCursor(
+                new Date(
+                  monthCursor.getFullYear(),
+                  monthCursor.getMonth() + 1,
+                  1,
+                ),
+              )
+            }
+            style={styles.monthNav}
+          >
+            <IconChevronRight size={18} color={colors.onSurface} />
+          </Pressable>
         </View>
+
         <View style={styles.weekdays}>
           {["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((day) => (
             <Text key={day} style={styles.weekday}>
@@ -380,96 +638,148 @@ export default function AttendanceScreen() {
             </Text>
           ))}
         </View>
+
         <View style={styles.days}>
           {calendar.cells.map((cell, index) => {
-            const row = cell.iso
-              ? rows.find((entry) => entry.attendance_date === cell.iso)
-              : undefined;
+            if (!cell.inMonth || !cell.iso) {
+              return (
+                <View key={`pad-${index}`} style={styles.dayCell}>
+                  <Text style={[styles.dayText, styles.outMonth]}>{cell.day}</Text>
+                </View>
+              );
+            }
+            const row = byDate.get(cell.iso);
             const isToday = cell.iso === todayStr;
-            const state = (row?.attendance_status ?? "").toLowerCase();
-            const dotColor =
-              state === "late"
-                ? colors.error
-                : state === "work_from_home"
-                  ? colors.primary
-                  : state === "absent"
-                    ? colors.outlineVariant
-                    : row?.check_in_at
-                      ? colors.success
-                      : undefined;
+            const isSelected = cell.iso === selectedDate;
+            const dotColor = dayDotColor(row);
             return (
-              <View key={`${cell.iso ?? "x"}-${index}`} style={styles.dayCell}>
-                {cell.day ? (
-                  <View style={[styles.day, isToday ? styles.today : null]}>
-                    <Text
+              <Pressable
+                key={cell.iso}
+                style={styles.dayCell}
+                onPress={() => setSelectedDate(cell.iso)}
+                accessibilityLabel={`Attendance for ${cell.iso}`}
+              >
+                <View
+                  style={[
+                    styles.day,
+                    isToday ? styles.today : null,
+                    isSelected && !isToday ? styles.daySelected : null,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.dayText,
+                      isToday ? styles.todayText : null,
+                      isSelected && !isToday ? styles.daySelectedText : null,
+                    ]}
+                  >
+                    {cell.day}
+                  </Text>
+                  {isToday || dotColor ? (
+                    <View
                       style={[
-                        styles.dayText,
-                        isToday ? styles.todayText : null,
+                        styles.dayDot,
+                        {
+                          backgroundColor: isToday
+                            ? "#ffffff"
+                            : (dotColor ?? colors.success),
+                        },
                       ]}
-                    >
-                      {cell.day}
-                    </Text>
-                    {isToday || dotColor ? (
-                      <View
-                        style={[
-                          styles.dayDot,
-                          {
-                            backgroundColor: isToday ? "#ffffff" : dotColor,
-                          },
-                        ]}
-                      />
-                    ) : null}
-                  </View>
-                ) : null}
-              </View>
+                    />
+                  ) : null}
+                </View>
+              </Pressable>
             );
           })}
         </View>
+
         <View style={styles.legend}>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
+            <View
+              style={[styles.legendDot, { backgroundColor: colors.success }]}
+            />
             <Text style={styles.legendText}>Present</Text>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: colors.primary }]} />
-            <Text style={styles.legendText}>WFH</Text>
+            <View
+              style={[styles.legendDot, { backgroundColor: colors.error }]}
+            />
+            <Text style={styles.legendText}>Late</Text>
           </View>
         </View>
       </Card>
 
       <Card style={styles.recentCard}>
-        <Text style={styles.sectionHeading}>Recent Activity</Text>
-        {rows.length === 0 ? (
+        <Pressable
+          style={styles.historyHeader}
+          onPress={() => router.push("/(tabs)/attendance/history")}
+          accessibilityRole="button"
+          accessibilityLabel="Open full attendance history"
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={styles.sectionHeading}>History</Text>
+            <Text style={styles.historySub}>
+              Punch times for {calendar.label}
+            </Text>
+          </View>
+          <IconChevronRight size={18} color={colors.primary} />
+        </Pressable>
+
+        {historyPreview.length === 0 ? (
           <EmptyState
-            title="No attendance yet"
-            description="Your punches will show up here."
+            title="No punches this month"
+            description="Check in to start building your attendance history."
             icon={<IconFingerprint size={20} color={colors.primary} />}
           />
         ) : (
-          rows.slice(0, 4).map((row) => (
-            <View key={row.id} style={styles.activity}>
-              <View style={styles.activityIcon}><IconClock size={18} color={colors.onSurfaceVariant} /></View>
-              <View style={styles.activityCopy}>
-                <Text style={styles.activityTitle}>Clock In - Office</Text>
-                <Text style={styles.activityMeta}>{row.attendance_date}, {formatTime(row.check_in_at)}</Text>
-              </View>
-              <Text style={styles.activityVerified}>Verified</Text>
-            </View>
-          ))
+          historyPreview.map((row) => {
+            const events = punchEvents(row);
+            return (
+              <Pressable
+                key={row.id}
+                style={styles.activity}
+                onPress={() => setSelectedDate(row.attendance_date)}
+              >
+                <View style={styles.activityIcon}>
+                  <IconClock size={18} color={colors.onSurfaceVariant} />
+                </View>
+                <View style={styles.activityCopy}>
+                  <Text style={styles.activityTitle}>
+                    {formatDisplayDateDDMMYYYY(row.attendance_date)}
+                  </Text>
+                  <Text style={styles.activityMeta}>
+                    {events.length} event{events.length === 1 ? "" : "s"} ·{" "}
+                    {formatTime(row.check_in_at)}
+                    {row.check_out_at
+                      ? ` – ${formatTime(row.check_out_at)}`
+                      : ""}
+                  </Text>
+                </View>
+                <IconChevronRight size={16} color={colors.outlineVariant} />
+              </Pressable>
+            );
+          })
         )}
+
         <Pressable onPress={() => router.push("/(tabs)/attendance/history")}>
-          <Text style={styles.reportLink}>View Full Attendance Report</Text>
+          <Text style={styles.reportLink}>View full history</Text>
         </Pressable>
       </Card>
 
       <View style={styles.requests}>
         {[
-          { label: "Correction", href: "/(tabs)/attendance/correction" as const },
-          { label: "WFH", href: "/(tabs)/attendance/wfh" as const },
+          {
+            label: "Correction",
+            href: "/(tabs)/attendance/correction" as const,
+          },
           { label: "On Duty", href: "/(tabs)/attendance/on-duty" as const },
           { label: "Comp Off", href: "/(tabs)/attendance/compoff" as const },
         ].map((item) => (
-          <Pressable key={item.label} style={styles.requestPill} onPress={() => router.push(item.href)}>
+          <Pressable
+            key={item.label}
+            style={styles.requestPill}
+            onPress={() => router.push(item.href)}
+          >
             <Text style={styles.requestText}>{item.label}</Text>
           </Pressable>
         ))}
@@ -499,44 +809,39 @@ function Metric({
     <Card style={styles.metric}>
       <View style={styles.metricTop}>
         {icon}
-        {hint ? <Text style={[styles.metricHint, { color: hint === "Perfect" ? colors.success : colors.primary }]}>{hint}</Text> : null}
+        {hint ? (
+          <Text
+            style={[
+              styles.metricHint,
+              {
+                color:
+                  hint === "Perfect" ? colors.success : colors.primary,
+              },
+            ]}
+          >
+            {hint}
+          </Text>
+        ) : null}
       </View>
       <Text style={styles.metricLabel}>{label}</Text>
       <Text style={styles.metricValue}>{value}</Text>
       <View style={[styles.metricTrack, { backgroundColor: track }]}>
-        <View style={[styles.metricFill, { width: `${Math.min(100, pct)}%` as `${number}%`, backgroundColor: accent }]} />
+        <View
+          style={[
+            styles.metricFill,
+            {
+              width: `${Math.min(100, pct)}%` as `${number}%`,
+              backgroundColor: accent,
+            },
+          ]}
+        />
       </View>
     </Card>
   );
 }
 
-function buildMonthGrid(todayIso: string) {
-  const base = new Date(`${todayIso}T12:00:00`);
-  const year = base.getFullYear();
-  const month = base.getMonth();
-  const label = base.toLocaleString(undefined, {
-    month: "long",
-    year: "numeric",
-  });
-  const first = new Date(year, month, 1);
-  const startPadding = (first.getDay() + 6) % 7;
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const cells: { day: number | null; iso: string | null }[] = [];
-  for (let i = 0; i < startPadding; i += 1) cells.push({ day: null, iso: null });
-  for (let day = 1; day <= daysInMonth; day += 1) {
-    cells.push({
-      day,
-      iso: `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
-    });
-  }
-  while (cells.length % 7 !== 0) cells.push({ day: null, iso: null });
-  return { label, cells };
-}
-
 const styles = StyleSheet.create({
-  content: { paddingTop: 20, paddingBottom: 32, gap: 24 },
-  headerLinks: { flexDirection: "row", justifyContent: "flex-end", gap: 12 },
-  headerLink: { fontSize: 14, fontWeight: "600", color: colors.primary },
+  content: { paddingTop: 20, gap: 24 },
   hero: { alignItems: "center", gap: 18, paddingVertical: 26 },
   ring: {
     width: RING_SIZE,
@@ -546,14 +851,41 @@ const styles = StyleSheet.create({
   },
   ringSvg: { position: "absolute" },
   ringCopy: { alignItems: "center" },
-  ringValue: { fontSize: 32, fontWeight: "700", letterSpacing: -0.6, color: colors.onSurface, fontVariant: ["tabular-nums"] },
-  ringLabel: { fontSize: 10, fontWeight: "700", letterSpacing: 0.9, textTransform: "uppercase", color: colors.onSurfaceVariant },
+  ringValue: {
+    fontSize: 32,
+    fontWeight: "700",
+    letterSpacing: -0.6,
+    color: colors.onSurface,
+    fontVariant: ["tabular-nums"],
+  },
+  ringLabel: {
+    fontSize: 10,
+    fontWeight: "700",
+    letterSpacing: 0.9,
+    textTransform: "uppercase",
+    color: colors.onSurfaceVariant,
+  },
   greetingBlock: { alignItems: "center", gap: 8 },
-  greeting: { fontSize: 22, fontWeight: "700", letterSpacing: -0.4, color: colors.onSurface },
+  greeting: {
+    fontSize: 22,
+    fontWeight: "700",
+    letterSpacing: -0.4,
+    color: colors.onSurface,
+  },
   locationRow: { flexDirection: "row", alignItems: "center", gap: 4 },
   meta: { fontSize: 13, color: colors.onSurfaceVariant },
   hint: { fontSize: 12, color: colors.onSurfaceVariant },
-  verified: { borderRadius: RADIUS_FULL, backgroundColor: "#d1fae5", paddingHorizontal: 8, paddingVertical: 2, fontSize: 10, fontWeight: "700", textTransform: "uppercase", color: "#065f46", overflow: "hidden" },
+  verified: {
+    borderRadius: RADIUS_FULL,
+    backgroundColor: "#d1fae5",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    fontSize: 10,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    color: "#065f46",
+    overflow: "hidden",
+  },
   punchButtons: { width: "100%", flexDirection: "row", gap: 12 },
   punchBackdrop: {
     flex: 1,
@@ -568,59 +900,285 @@ const styles = StyleSheet.create({
     padding: 22,
     borderCurve: "continuous",
   },
-  punchTitle: { fontSize: 22, fontWeight: "700", letterSpacing: -0.4, color: colors.onSurface },
+  daySheet: {
+    gap: 16,
+    borderRadius: 24,
+    backgroundColor: colors.surfaceLowest,
+    padding: 22,
+    borderCurve: "continuous",
+    maxHeight: "70%",
+  },
+  daySheetHeader: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  punchTitle: {
+    fontSize: 22,
+    fontWeight: "700",
+    letterSpacing: -0.4,
+    color: colors.onSurface,
+  },
   punchCopy: { fontSize: 14, lineHeight: 21, color: colors.onSurfaceVariant },
   punchActions: { flexDirection: "row", gap: 12 },
+  closeText: { fontSize: 14, fontWeight: "600", color: colors.primary },
+  dayDetail: { gap: 12 },
+  dayStatusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  dayStatus: {
+    fontSize: 13,
+    fontWeight: "700",
+    textTransform: "capitalize",
+    color: colors.primary,
+  },
+  dayHours: { fontSize: 13, color: colors.onSurfaceVariant },
+  eventCount: { fontSize: 12, color: colors.onSurfaceVariant },
+  eventRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(200,206,220,0.45)",
+    paddingTop: 12,
+  },
+  eventIcon: {
+    width: 40,
+    height: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: RADIUS_FULL,
+    backgroundColor: colors.primaryMuted,
+  },
+  eventTitle: { fontSize: 14, fontWeight: "600", color: colors.onSurface },
+  eventMeta: { marginTop: 2, fontSize: 12, color: colors.onSurfaceVariant },
   statGrid: { flexDirection: "row", gap: 12 },
   metric: { flex: 1, gap: 4 },
-  metricTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  metricTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
   metricLabel: { marginTop: 4, fontSize: 14, color: colors.onSurfaceVariant },
-  metricValue: { fontSize: 24, fontWeight: "700", letterSpacing: -0.4, color: colors.onSurface, fontVariant: ["tabular-nums"] },
-  metricHint: { borderRadius: RADIUS_FULL, backgroundColor: "#d1fae5", paddingHorizontal: 8, paddingVertical: 2, fontSize: 10, fontWeight: "700", overflow: "hidden" },
-  metricTrack: { height: 6, overflow: "hidden", borderRadius: RADIUS_FULL, marginTop: 8 },
+  metricValue: {
+    fontSize: 24,
+    fontWeight: "700",
+    letterSpacing: -0.4,
+    color: colors.onSurface,
+    fontVariant: ["tabular-nums"],
+  },
+  metricHint: {
+    borderRadius: RADIUS_FULL,
+    backgroundColor: "#d1fae5",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    fontSize: 10,
+    fontWeight: "700",
+    overflow: "hidden",
+  },
+  metricTrack: {
+    height: 6,
+    overflow: "hidden",
+    borderRadius: RADIUS_FULL,
+    marginTop: 8,
+  },
   metricFill: { height: "100%", borderRadius: RADIUS_FULL },
   calendarCard: { padding: 20, gap: 8 },
-  calendarHeader: { flexDirection: "row", justifyContent: "space-between", marginBottom: 8 },
-  calendarTitle: { fontSize: 15, fontWeight: "700", letterSpacing: -0.2, color: colors.onSurface },
+  calendarHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 8,
+    gap: 8,
+  },
+  calendarTitleBlock: { flex: 1, alignItems: "center", gap: 2 },
+  calendarTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    letterSpacing: -0.2,
+    color: colors.onSurface,
+  },
   calendarHint: { fontSize: 12, color: colors.onSurfaceVariant },
+  monthNav: {
+    width: 36,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: RADIUS_FULL,
+    backgroundColor: colors.surfaceContainer,
+  },
   weekdays: { flexDirection: "row", marginBottom: 4 },
-  weekday: { width: "14.28%", textAlign: "center", fontSize: 10, fontWeight: "700", textTransform: "uppercase", color: colors.onSurfaceVariant },
+  weekday: {
+    width: "14.28%",
+    textAlign: "center",
+    fontSize: 10,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    color: colors.onSurfaceVariant,
+  },
   days: { flexDirection: "row", flexWrap: "wrap" },
-  dayCell: { width: "14.28%", height: 36, alignItems: "center", justifyContent: "center" },
-  day: { width: 36, height: 36, borderRadius: RADIUS_FULL, alignItems: "center", justifyContent: "center" },
+  dayCell: {
+    width: "14.28%",
+    height: 40,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  day: {
+    width: 36,
+    height: 36,
+    borderRadius: RADIUS_FULL,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   today: { backgroundColor: colors.primaryContainer },
+  daySelected: {
+    backgroundColor: colors.primaryMuted,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.primary,
+  },
   dayText: { fontSize: 14, color: colors.onSurface },
   todayText: { color: "#ffffff", fontWeight: "700" },
-  dayDot: { position: "absolute", bottom: 3, width: 4, height: 4, borderRadius: RADIUS_FULL },
+  daySelectedText: { color: colors.primary, fontWeight: "700" },
+  outMonth: { color: colors.outlineVariant, fontSize: 13 },
+  dayDot: {
+    position: "absolute",
+    bottom: 3,
+    width: 4,
+    height: 4,
+    borderRadius: RADIUS_FULL,
+  },
   legend: { marginTop: 8, flexDirection: "row", gap: 16 },
   legendItem: { flexDirection: "row", gap: 6, alignItems: "center" },
   legendDot: { width: 8, height: 8, borderRadius: RADIUS_FULL },
   legendText: { fontSize: 12, color: colors.onSurfaceVariant },
   recentCard: { gap: 12 },
-  sectionHeading: { fontSize: 17, fontWeight: "700", letterSpacing: -0.2, color: colors.onSurface },
-  activity: { flexDirection: "row", alignItems: "center", gap: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: "rgba(200,206,220,0.45)", paddingTop: 12 },
-  activityIcon: { width: 40, height: 40, alignItems: "center", justifyContent: "center", borderRadius: RADIUS_FULL, backgroundColor: colors.primaryMuted },
+  historyHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  sectionHeading: {
+    fontSize: 17,
+    fontWeight: "700",
+    letterSpacing: -0.2,
+    color: colors.onSurface,
+  },
+  historySub: { marginTop: 2, fontSize: 12, color: colors.onSurfaceVariant },
+  activity: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(200,206,220,0.45)",
+    paddingTop: 12,
+  },
+  activityIcon: {
+    width: 40,
+    height: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: RADIUS_FULL,
+    backgroundColor: colors.primaryMuted,
+  },
   activityCopy: { flex: 1 },
   activityTitle: { fontSize: 14, fontWeight: "600", color: colors.onSurface },
   activityMeta: { marginTop: 2, fontSize: 12, color: colors.onSurfaceVariant },
-  activityVerified: { fontSize: 12, fontWeight: "600", color: colors.success },
-  reportLink: { paddingTop: 4, textAlign: "center", fontSize: 14, fontWeight: "600", color: colors.primary },
+  reportLink: {
+    paddingTop: 4,
+    textAlign: "center",
+    fontSize: 14,
+    fontWeight: "600",
+    color: colors.primary,
+  },
   requests: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  requestPill: { width: "48%", borderRadius: 14, backgroundColor: colors.surfaceLowest, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(200,206,220,0.55)", paddingHorizontal: 12, paddingVertical: 14, borderCurve: "continuous" },
+  requestPill: {
+    width: "48%",
+    borderRadius: 14,
+    backgroundColor: colors.surfaceLowest,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(200,206,220,0.55)",
+    paddingHorizontal: 12,
+    paddingVertical: 14,
+    borderCurve: "continuous",
+  },
   requestText: { fontSize: 13, fontWeight: "600", color: colors.primary },
   successScreen: { justifyContent: "center" },
-  successContent: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 24, gap: 12 },
-  successCheck: { width: 128, height: 128, marginBottom: 12, alignItems: "center", justifyContent: "center", borderRadius: RADIUS_FULL, backgroundColor: colors.success },
-  successTitle: { fontSize: 28, fontWeight: "700", letterSpacing: -0.5, color: colors.onSurface, textAlign: "center" },
-  successCopy: { maxWidth: 280, textAlign: "center", fontSize: 16, lineHeight: 22, color: colors.onSurfaceVariant },
-  fact: { width: "100%", flexDirection: "row", alignItems: "center", gap: 16 },
-  factIcon: { width: 48, height: 48, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: colors.primaryMuted, borderCurve: "continuous" },
+  successContent: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingTop: 24,
+    gap: 12,
+  },
+  successCheck: {
+    width: 128,
+    height: 128,
+    marginBottom: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: RADIUS_FULL,
+    backgroundColor: colors.success,
+  },
+  successTitle: {
+    fontSize: 28,
+    fontWeight: "700",
+    letterSpacing: -0.5,
+    color: colors.onSurface,
+    textAlign: "center",
+  },
+  successCopy: {
+    maxWidth: 280,
+    textAlign: "center",
+    fontSize: 16,
+    lineHeight: 22,
+    color: colors.onSurfaceVariant,
+  },
+  fact: {
+    width: "100%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 16,
+  },
+  factIcon: {
+    width: 48,
+    height: 48,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 14,
+    backgroundColor: colors.primaryMuted,
+    borderCurve: "continuous",
+  },
   factLabel: { fontSize: 12, fontWeight: "600", color: colors.onSurfaceVariant },
-  factValue: { marginTop: 2, fontSize: 18, fontWeight: "600", color: colors.onSurface },
-  activeSession: { width: "100%", backgroundColor: colors.primaryMuted, borderColor: "rgba(11,87,208,0.12)" },
-  activeSessionRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  factValue: {
+    marginTop: 2,
+    fontSize: 18,
+    fontWeight: "600",
+    color: colors.onSurface,
+  },
+  activeSession: {
+    width: "100%",
+    backgroundColor: colors.primaryMuted,
+    borderColor: "rgba(11,87,208,0.12)",
+  },
+  activeSessionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
   activeDotCopy: { flexDirection: "row", alignItems: "center", gap: 8 },
-  activeDot: { width: 8, height: 8, borderRadius: RADIUS_FULL, backgroundColor: colors.success },
+  activeDot: {
+    width: 8,
+    height: 8,
+    borderRadius: RADIUS_FULL,
+    backgroundColor: colors.success,
+  },
   activeTitle: { fontSize: 14, fontWeight: "600", color: colors.onSurface },
-  activeTimer: { fontSize: 24, fontWeight: "700", color: colors.primary, fontVariant: ["tabular-nums"] },
+  activeTimer: {
+    fontSize: 24,
+    fontWeight: "700",
+    color: colors.primary,
+    fontVariant: ["tabular-nums"],
+  },
 });

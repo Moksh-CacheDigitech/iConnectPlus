@@ -276,7 +276,7 @@ Aligned with [ERP Architecture Lock Report v1.1](../05_ARCHITECTURE_LOCK/ERP_Arc
 enterprise-erp/   # iConnect Plus monorepo
 ├── apps/api/                    # FastAPI modular monolith (+ platform, alembic, workers)
 ├── apps/web/                    # Next.js admin (iconnectplus.in)
-├── apps/employee-app/           # Next.js ESS PWA (ess.iconnectplus.in)
+├── apps/employee-app-by-Rishabh/ # Expo ESS mobile (store builds)
 ├── apps/employee-app-by-Rishabh/ # Employee mobile (Expo / React Native)
 ├── docs/                        # Baseline pack + 00_CURRENT living docs
 ├── design-system/               # UI/UX Pro Max tokens
@@ -1075,7 +1075,7 @@ flowchart TB
 | Licensing | Offline signed license files (roadmap entitlement service) |
 | Updates | Online registry pull or offline signed bundle; pre-upgrade backup mandatory |
 | AI | Customer LLM keys, vendor gateway, or local GPU inference — config only, no code fork |
-| Existing artifacts | `apps/api/Dockerfile` (roles: `api` / `worker` / `beat` / `migrate`), `apps/web/Dockerfile`, `apps/employee-app/Dockerfile`, root `docker-compose.yml` (infra services) |
+| Existing artifacts | `apps/api/Dockerfile` (roles: `api` / `worker` / `beat` / `migrate`), `apps/web/Dockerfile`, root `docker-compose.yml` (infra services); ESS = `apps/employee-app-by-Rishabh` (Expo) |
 
 ### 14.4 On-prem backup & DR
 
@@ -1178,7 +1178,7 @@ flowchart TB
 | `erp-worker` | `apps/api` role=`worker` | Scale on queue depth |
 | `erp-beat` | `apps/api` role=`beat` | Single active replica |
 | `erp-migrate` | Job | Alembic before rollout |
-| `erp-employee` | `apps/employee-app` | Optional public path |
+| ESS mobile | `apps/employee-app-by-Rishabh` | Store builds (not Coolify) |
 
 Ingress, ConfigMaps, Secrets, NetworkPolicies, and PodDisruptionBudgets are mandatory for production.
 

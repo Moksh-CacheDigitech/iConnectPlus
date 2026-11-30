@@ -1,6 +1,8 @@
 # Coolify stack (docker-compose.coolify.yml) — app VM only
 # --------------------------------------------------------
-# In-compose: Redis, RabbitMQ, API, Celery, Web, Employee App (ESS)
+# In-compose: Redis, RabbitMQ, API, Celery, Web, ESS PWA (Expo web export)
+# Employee ESS native: apps/employee-app-by-Rishabh (iOS App Store / Android when approved).
+# Android bridge until Play approval: same app exported as PWA → employee-app:3001.
 # No Postgres / MinIO here — those run on separate Coolify resources/VMs (Path B)
 #   or on AWS RDS / S3 (SaaS).
 #
@@ -19,7 +21,7 @@
 # Coolify UI (Path B resource erp-test-app → test-app server):
 #   - Docker Compose Location: docker-compose.coolify.yml
 #   - Env vars: see docs/09_OPS/coolify-deploy.md
-#   - Domains → web:3000, api:8000, employee-app:3001
+#   - Domains → web:3000, api:8000, employee-app:3001 (ESS Android PWA)
 # Sibling compose files: docker-compose.test-db.yml, docker-compose.test-minio.yml
 
 services:
@@ -201,20 +203,16 @@ services:
       - default
       - coolify
 
+  # Same Expo UI as iOS/Android (react-native-web) — Android installable PWA
   employee-app:
     build:
-      context: ./apps/employee-app
+      context: ./apps/employee-app-by-Rishabh
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.iconnectplus.in/api/v1}
-        NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME_EMPLOYEE:-Employee App}
-        NEXT_PUBLIC_USE_MOCK: ${NEXT_PUBLIC_USE_MOCK:-false}
+        EXPO_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME_EMPLOYEE:-iConnect+}
     restart: unless-stopped
     environment:
-      PORT: ${EMPLOYEE_APP_PORT:-3001}
-      HOSTNAME: 0.0.0.0
       NODE_ENV: production
-      API_PROXY_TARGET: http://api:8000
     depends_on:
       api:
         condition: service_started

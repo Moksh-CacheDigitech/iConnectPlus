@@ -1,4 +1,11 @@
-import { clearTokens, getAccessToken, setTokens } from "@/lib/auth";
+import {
+  clearTokens,
+  getAccessToken,
+  getRefreshToken,
+  getRequestAccessToken,
+  isAccessTokenExpired,
+  setTokens,
+} from "@/lib/auth";
 import { clearFaceVerified } from "@/lib/face-auth";
 import { essUnreachableMessage, warmEssApi } from "@/lib/api-warmup";
 import { fetchWithRetry } from "@/lib/fetch-retry";
@@ -27,6 +34,8 @@ type RequestOptions = Omit<RequestInit, "body"> & {
   body?: unknown;
   auth?: boolean;
   query?: Record<string, string | number | boolean | null | undefined>;
+  /** Internal: skip one refresh retry to avoid loops. */
+  _retried?: boolean;
 };
 
 function buildUrl(path: string, query?: RequestOptions["query"]): string {
@@ -41,12 +50,94 @@ function buildUrl(path: string, query?: RequestOptions["query"]): string {
   return qs ? `${base}?${qs}` : base;
 }
 
+/** Outcome of a silent refresh attempt. */
+export type RefreshSessionResult =
+  | "valid"
+  | "refreshed"
+  | "rejected"
+  | "unavailable";
+
+let refreshInFlight: Promise<RefreshSessionResult> | null = null;
+
+/**
+ * Silent refresh using the persisted refresh token.
+ * Prod access JWTs are short-lived (~30m); refresh tokens roll for days.
+ */
+async function tryRefreshAccessToken(): Promise<RefreshSessionResult> {
+  if (getAccessToken() && !isAccessTokenExpired()) {
+    return "valid";
+  }
+
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) {
+    return "rejected";
+  }
+
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const response = await fetch(buildUrl("/auth/refresh"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+        const text = await response.text();
+        let payload: ApiResponse<TokenData> | ErrorResponse;
+        try {
+          payload = (
+            text
+              ? JSON.parse(text)
+              : { success: false, message: "Empty API response" }
+          ) as ApiResponse<TokenData> | ErrorResponse;
+        } catch {
+          return "unavailable";
+        }
+        if (
+          !response.ok ||
+          payload.success === false ||
+          !payload.data?.access_token
+        ) {
+          // Dead refresh / revoked session — drop persisted tokens.
+          if (response.status === 401 || response.status === 403) {
+            await clearTokens();
+            return "rejected";
+          }
+          return "unavailable";
+        }
+        await setTokens(
+          payload.data.access_token,
+          payload.data.refresh_token ?? undefined,
+        );
+        return "refreshed";
+      } catch {
+        return "unavailable";
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+  }
+
+  return refreshInFlight;
+}
+
+function refreshSucceeded(result: RefreshSessionResult): boolean {
+  return result === "valid" || result === "refreshed";
+}
+
 export async function apiClient<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<ApiResponse<T>> {
-  const { body, headers, auth = true, query, ...rest } = options;
-  const token = auth ? getAccessToken() : null;
+  const { body, headers, auth = true, query, _retried, ...rest } = options;
+
+  if (auth && !_retried && isAccessTokenExpired(getAccessToken())) {
+    await tryRefreshAccessToken();
+  }
+
+  const token = auth ? getRequestAccessToken() ?? getAccessToken() : null;
 
   let response: Response;
   try {
@@ -63,6 +154,13 @@ export async function apiClient<T>(
   } catch {
     await warmEssApi();
     throw new ApiClientError(essUnreachableMessage(), 0);
+  }
+
+  if (auth && response.status === 401 && !_retried) {
+    const refreshed = await tryRefreshAccessToken();
+    if (refreshSucceeded(refreshed)) {
+      return apiClient<T>(path, { ...options, _retried: true });
+    }
   }
 
   const text = await response.text();
@@ -93,8 +191,14 @@ export async function apiClient<T>(
   return payload as ApiResponse<T>;
 }
 
-export async function apiClientBytes(path: string): Promise<Uint8Array> {
-  const token = getAccessToken();
+export async function apiClientBytes(
+  path: string,
+  options: { _retried?: boolean } = {},
+): Promise<Uint8Array> {
+  if (!options._retried && isAccessTokenExpired(getAccessToken())) {
+    await tryRefreshAccessToken();
+  }
+  const token = getRequestAccessToken() ?? getAccessToken();
   let response: Response;
   try {
     response = await fetchWithRetry(buildUrl(path), {
@@ -108,6 +212,14 @@ export async function apiClientBytes(path: string): Promise<Uint8Array> {
     await warmEssApi();
     throw new ApiClientError(essUnreachableMessage(), 0);
   }
+
+  if (response.status === 401 && !options._retried) {
+    const refreshed = await tryRefreshAccessToken();
+    if (refreshSucceeded(refreshed)) {
+      return apiClientBytes(path, { _retried: true });
+    }
+  }
+
   if (!response.ok) {
     throw new ApiClientError(
       `Download failed (HTTP ${response.status})`,
@@ -183,6 +295,9 @@ export const authService = {
 
   me: () =>
     env.useMock ? mockApi.meProfile() : apiClient<UserProfile>("/auth/me"),
+
+  /** Force a silent refresh (e.g. cold start before first API call). */
+  refreshSession: (): Promise<RefreshSessionResult> => tryRefreshAccessToken(),
 
   logout: async () => {
     try {

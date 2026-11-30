@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppHeader } from "@/components/AppHeader";
 import { TaskComposer } from "@/components/task/TaskComposer";
 import { TaskDetail } from "@/components/task/TaskDetail";
@@ -22,6 +23,7 @@ import { useAuth } from "@/context/auth-context";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import { colors, radii } from "@/theme/colors";
+import { TAB_CLEARANCE } from "@/theme/tokens";
 import { formatDateTime } from "@/utils/datetime";
 import type { EssTaskItem } from "@/types/api";
 
@@ -30,6 +32,8 @@ type Scope = "all" | "assigned" | "created";
 /** Workplace tasks — assign, accept (starts timer), proof, verify. */
 export default function TaskScreen() {
   const { me } = useAuth();
+  const insets = useSafeAreaInsets();
+  const listBottomPad = TAB_CLEARANCE + Math.max(0, insets.bottom);
   const [scope, setScope] = useState<Scope>("all");
   const [tasks, setTasks] = useState<EssTaskItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,6 +66,8 @@ export default function TaskScreen() {
 
   return (
     <Screen
+      tabClearance
+      animateEntrance={false}
       header={<AppHeader name={me?.display_name} title="Tasks" />}
       contentStyle={styles.content}
     >
@@ -102,6 +108,7 @@ export default function TaskScreen() {
         <ActivityIndicator style={{ marginTop: 40 }} color={colors.primary} />
       ) : (
         <FlatList
+          style={styles.listFlex}
           data={tasks}
           keyExtractor={(item) => item.id}
           refreshControl={
@@ -114,9 +121,10 @@ export default function TaskScreen() {
               tintColor={colors.primary}
             />
           }
-          contentContainerStyle={
-            tasks.length ? styles.list : styles.listEmpty
-          }
+          contentContainerStyle={[
+            tasks.length ? styles.list : styles.listEmpty,
+            { paddingBottom: listBottomPad },
+          ]}
           ListHeaderComponent={
             error ? <Text style={styles.error}>{error}</Text> : undefined
           }
@@ -184,7 +192,8 @@ export default function TaskScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingTop: 0, flex: 1 },
+  content: { paddingTop: 0, flex: 1, minHeight: 0 },
+  listFlex: { flex: 1 },
   topActions: {
     paddingHorizontal: 16,
     paddingTop: 4,
@@ -220,8 +229,8 @@ const styles = StyleSheet.create({
     color: colors.onSurface,
   },
   scopeTextOn: { color: "#fff" },
-  list: { paddingHorizontal: 16, paddingBottom: 120, gap: 10 },
-  listEmpty: { flexGrow: 1, paddingHorizontal: 16, paddingBottom: 120 },
+  list: { paddingHorizontal: 16, gap: 10 },
+  listEmpty: { flexGrow: 1, paddingHorizontal: 16 },
   card: {
     backgroundColor: colors.surfaceLowest,
     borderRadius: radii.md,

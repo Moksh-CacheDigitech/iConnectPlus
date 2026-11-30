@@ -99,7 +99,7 @@ export default function HolidaysScreen() {
   );
 
   return (
-    <Screen header={<SubHeader title="Holidays" />} contentStyle={{ paddingHorizontal: 0 }}>
+    <Screen tabClearance header={<SubHeader title="Holidays" />} contentStyle={{ paddingHorizontal: 0, flex: 1, minHeight: 0 }}>
       <View style={styles.wrap}>
       <View style={styles.calendarCard}>
         <View style={styles.calendarHeader}>

@@ -594,7 +594,7 @@ flowchart TB
 
 | | |
 |--|--|
-| **Web** | Employee app / ESS surfaces (`/hr/ess*`; `apps/employee-app`) |
+| **Web / Mobile** | Employee ESS admin in ERP web (`/employee-app/*`); client app `apps/employee-app-by-Rishabh` |
 | **API** | `/ess/*` |
 | **Maturity** | Implemented (API + employee-app) |
 

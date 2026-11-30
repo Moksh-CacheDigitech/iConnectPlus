@@ -9,10 +9,17 @@ import {
 } from "react";
 import { hydrateAuth, isAuthenticated } from "@/lib/auth";
 import { clearSessionUnlock, markSessionUnlocked } from "@/lib/biometric";
+import { prefetchEssSnapshots } from "@/lib/ess-snapshot-cache";
 import { hydrateFaceAuth } from "@/lib/face-auth";
-import { authService } from "@/services/api-client";
+import { ApiClientError, authService } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type { EssMe } from "@/types/api";
+
+function warmSnapshots(profile: EssMe | null | undefined) {
+  const employeeId = profile?.employee_id;
+  if (!employeeId) return;
+  void prefetchEssSnapshots(employeeId);
+}
 
 type AuthStatus = "loading" | "signedOut" | "signedIn";
 
@@ -35,6 +42,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const res = await essService.me();
       setMe(res.data);
+      warmSnapshots(res.data);
       return res.data;
     } catch {
       setMe(null);
@@ -66,16 +74,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setStatus("signedOut");
         return;
       }
+      // Ensure a usable access token before the first profile call.
+      const refreshResult = await authService.refreshSession();
+      if (cancelled) return;
+      if (refreshResult === "rejected" || !isAuthenticated()) {
+        await authService.logout();
+        setMe(null);
+        setStatus("signedOut");
+        return;
+      }
       try {
         const res = await essService.me();
         if (cancelled) return;
         setMe(res.data);
         setStatus("signedIn");
-      } catch {
+        warmSnapshots(res.data);
+      } catch (err) {
         if (cancelled) return;
-        await authService.logout();
+        const authFailed =
+          err instanceof ApiClientError &&
+          (err.status === 401 || err.status === 403);
+        // Only force re-login when the server rejected auth and we no longer
+        // hold a refresh token. Network blips keep the persisted session.
+        if (authFailed && !isAuthenticated()) {
+          await authService.logout();
+          setMe(null);
+          setStatus("signedOut");
+          return;
+        }
         setMe(null);
-        setStatus("signedOut");
+        setStatus("signedIn");
       }
     })();
     return () => {

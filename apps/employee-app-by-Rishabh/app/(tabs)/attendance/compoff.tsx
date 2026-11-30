@@ -65,7 +65,7 @@ export default function CompOffScreen() {
   }
 
   return (
-    <Screen scroll header={<SubHeader title="Comp Off" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Comp Off" />} contentStyle={styles.content}>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       {message ? (
         <View style={styles.okBox}>

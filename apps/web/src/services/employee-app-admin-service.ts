@@ -1,4 +1,4 @@
-import { apiClient } from "@/services/api-client";
+﻿import { apiClient } from "@/services/api-client";
 
 const BASE = "/ess/admin";
 
@@ -78,13 +78,45 @@ export type EssAdminDeviceToken = {
   updated_at: string | null;
 };
 
+export type EssIntegrationResource = {
+  id: string;
+  method: string;
+  path: string;
+  description: string;
+  filters: string[];
+  fields: string[];
+  incremental: boolean;
+};
+
 export type EssAdminIntegration = {
   has_api_key: boolean;
   api_key_masked: string;
-  endpoints: string[];
+  tenant_id: string;
+  base_path: string;
   auth_header: string;
+  tenant_header: string;
+  tenant_header_required: boolean;
+  response_envelope: Record<string, string>;
+  sync_guidance: string[];
+  endpoints: string[];
+  resources: EssIntegrationResource[];
   api_key?: string;
   message?: string;
+};
+
+export type EssAdminIntegrationTest = {
+  ok: boolean;
+  health: {
+    ok: boolean;
+    tenant_id: string;
+    service: string;
+    checked_at: string;
+  };
+  sample: {
+    punches_today: number;
+    open_leave_requests: number;
+  };
+  hint: string;
 };
 
 function unwrap<T>(res: { data?: T | null }): T {
@@ -195,5 +227,11 @@ export async function loadEssAdminIntegration(): Promise<EssAdminIntegration> {
 export async function rotateEssAdminIntegrationKey(): Promise<EssAdminIntegration> {
   return unwrap(
     await apiClient<EssAdminIntegration>(`${BASE}/integration/rotate-key`, { method: "POST" }),
+  );
+}
+
+export async function testEssAdminIntegration(): Promise<EssAdminIntegrationTest> {
+  return unwrap(
+    await apiClient<EssAdminIntegrationTest>(`${BASE}/integration/test`, { method: "POST" }),
   );
 }

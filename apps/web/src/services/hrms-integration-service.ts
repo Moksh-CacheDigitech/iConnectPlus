@@ -1,8 +1,18 @@
 import { apiClient } from "@/services/api-client";
+import { env } from "@/utils/env";
+
+/** Prefer direct API host for long sync so Next rewrite proxy cannot hang up (~30s). */
+function longRunningApiBase(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  const fallback = env.apiUrlFallback?.replace(/\/+$/, "");
+  if (fallback && /^https?:\/\//i.test(fallback)) return fallback;
+  return undefined;
+}
 
 export type HrmsIntegrationSettings = {
   base_url: string;
   employees_path: string;
+  attendance_path: string;
   page_size: number;
   has_api_key: boolean;
   api_key_masked: string;
@@ -24,12 +34,15 @@ export type HrmsIntegrationTestResult = {
   sample_count: number;
   message: string;
   sample: HrmsIntegrationTestSample[];
+  attendance_total?: number;
+  attendance_sample_count?: number;
 };
 
 export type HrmsIntegrationSyncResult = {
   fetched: number;
   employees_created: number;
   employees_updated: number;
+  employees_unchanged: number;
   employees_skipped: number;
   employee_count: number;
   created: number;
@@ -37,6 +50,9 @@ export type HrmsIntegrationSyncResult = {
   updated: number;
   deactivated: number;
   skipped: number;
+  attendance_fetched?: number;
+  attendance_upserted?: number;
+  attendance_skipped?: number;
 };
 
 export async function getHrmsIntegrationSettings(): Promise<HrmsIntegrationSettings> {
@@ -48,6 +64,7 @@ export async function getHrmsIntegrationSettings(): Promise<HrmsIntegrationSetti
 export async function saveHrmsIntegrationSettings(body: {
   base_url: string;
   employees_path: string;
+  attendance_path?: string;
   page_size: number;
   api_key?: string | null;
 }): Promise<HrmsIntegrationSettings> {
@@ -70,6 +87,7 @@ export async function testHrmsIntegration(): Promise<HrmsIntegrationTestResult> 
 export async function syncHrmsIntegration(): Promise<HrmsIntegrationSyncResult> {
   const res = await apiClient<HrmsIntegrationSyncResult>("/users/hrms-integration/sync", {
     method: "POST",
+    baseUrl: longRunningApiBase(),
   });
   if (!res.data) throw new Error(res.message || "HRMS API sync failed");
   return res.data;

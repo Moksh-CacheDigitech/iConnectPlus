@@ -56,6 +56,7 @@
       },
       "package": "com.iconnectplusin.employeeportal",
       "googleServicesFile": "./google-services.json",
+      "softwareKeyboardLayoutMode": "resize",
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
@@ -79,7 +80,15 @@
     "web": {
       "bundler": "metro",
       "output": "single",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/favicon.png",
+      "name": "iConnect+",
+      "shortName": "iConnect+",
+      "description": "Employee Self-Service — attendance, leave, payslips, and workplace",
+      "themeColor": "#004ac6",
+      "backgroundColor": "#f8f9ff",
+      "display": "standalone",
+      "orientation": "portrait",
+      "lang": "en"
     },
     "plugins": [
       "expo-router",

@@ -807,12 +807,17 @@ export const mockApi = {
     return delay(ok(updated, "Cancelled"));
   },
 
-  attendance() {
+  attendance(fromDate?: string, toDate?: string) {
     const today = todayLocalDate();
     if (!mockAttendance.some((r) => r.attendance_date === today)) {
       mockAttendance = [buildTodayAttendance(), ...mockAttendance];
     }
-    return delay(ok([...mockAttendance]));
+    const rows = mockAttendance.filter((r) => {
+      if (fromDate && r.attendance_date < fromDate) return false;
+      if (toDate && r.attendance_date > toDate) return false;
+      return true;
+    });
+    return delay(ok([...rows]));
   },
 
   attendanceSummary(month: string) {

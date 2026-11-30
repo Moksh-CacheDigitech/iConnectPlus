@@ -29,6 +29,234 @@ from modules.platform.encryption import decrypt_field, mask_field
 
 INTEGRATION_KEY_SETTING = "ess.integration.api_key"
 
+# Catalog for independent HRMS consumers (pull API).
+INTEGRATION_BASE_PATH = "/api/v1/ess/integration"
+INTEGRATION_RESOURCES: list[dict[str, Any]] = [
+    {
+        "id": "health",
+        "method": "GET",
+        "path": "/health",
+        "description": "Connectivity check; returns tenant_id and checked_at.",
+        "filters": [],
+        "fields": ["ok", "tenant_id", "service", "checked_at"],
+        "incremental": False,
+    },
+    {
+        "id": "attendance",
+        "method": "GET",
+        "path": "/attendance",
+        "description": "Punch / attendance day rows keyed by employee_code.",
+        "filters": ["page", "page_size", "updated_since", "from_date", "to_date"],
+        "fields": [
+            "id",
+            "employee_code",
+            "attendance_date",
+            "check_in_at",
+            "check_out_at",
+            "attendance_status",
+            "source",
+            "total_hours",
+            "updated_at",
+        ],
+        "incremental": True,
+    },
+    {
+        "id": "leave-requests",
+        "method": "GET",
+        "path": "/leave-requests",
+        "description": "Leave requests for HRMS sync.",
+        "filters": ["page", "page_size", "updated_since"],
+        "fields": [
+            "id",
+            "employee_code",
+            "document_number",
+            "start_date",
+            "end_date",
+            "days_count",
+            "status",
+            "reason",
+            "updated_at",
+        ],
+        "incremental": True,
+    },
+    {
+        "id": "wfh-requests",
+        "method": "GET",
+        "path": "/wfh-requests",
+        "description": "Work-from-home requests.",
+        "filters": ["page", "page_size", "updated_since"],
+        "fields": [
+            "id",
+            "employee_code",
+            "wfh_date",
+            "end_date",
+            "portion",
+            "status",
+            "reason",
+            "updated_at",
+        ],
+        "incremental": True,
+    },
+    {
+        "id": "on-duty-requests",
+        "method": "GET",
+        "path": "/on-duty-requests",
+        "description": "On-duty / outdoor duty requests.",
+        "filters": ["page", "page_size", "updated_since"],
+        "fields": [
+            "id",
+            "employee_code",
+            "duty_date",
+            "end_date",
+            "portion",
+            "duty_location",
+            "status",
+            "reason",
+            "updated_at",
+        ],
+        "incremental": True,
+    },
+    {
+        "id": "compoff-requests",
+        "method": "GET",
+        "path": "/compoff-requests",
+        "description": "Comp-off earn / redeem requests.",
+        "filters": ["page", "page_size", "updated_since"],
+        "fields": [
+            "id",
+            "employee_code",
+            "earned_date",
+            "extra_hours",
+            "requested_days",
+            "status",
+            "reason",
+            "updated_at",
+        ],
+        "incremental": True,
+    },
+    {
+        "id": "attendance-corrections",
+        "method": "GET",
+        "path": "/attendance-corrections",
+        "description": "Attendance correction requests.",
+        "filters": ["page", "page_size", "updated_since"],
+        "fields": [
+            "id",
+            "employee_code",
+            "attendance_date",
+            "field_name",
+            "old_value",
+            "new_value",
+            "status",
+            "reason",
+            "updated_at",
+        ],
+        "incremental": True,
+    },
+    {
+        "id": "payslips",
+        "method": "GET",
+        "path": "/payslips",
+        "description": "Issued payslip summaries (amounts + period).",
+        "filters": ["page", "page_size", "updated_since"],
+        "fields": [
+            "id",
+            "employee_code",
+            "document_number",
+            "payroll_period_id",
+            "period_name",
+            "period_start",
+            "period_end",
+            "gross_salary",
+            "total_deductions",
+            "net_salary",
+            "issued_at",
+            "delivery_status",
+            "payment_status",
+            "status",
+            "updated_at",
+        ],
+        "incremental": True,
+    },
+    {
+        "id": "profiles",
+        "method": "GET",
+        "path": "/profiles",
+        "description": "Bank, KYC (Aadhaar/PAN masked), emergency contact, education/skills.",
+        "filters": ["page", "page_size", "updated_since"],
+        "fields": [
+            "id",
+            "employee_code",
+            "bank",
+            "kyc",
+            "emergency",
+            "education",
+            "skills",
+            "status",
+            "updated_at",
+        ],
+        "incremental": True,
+    },
+    {
+        "id": "documents",
+        "method": "GET",
+        "path": "/documents",
+        "description": "Employee-uploaded document metadata (no binary files).",
+        "filters": ["page", "page_size", "updated_since"],
+        "fields": [
+            "id",
+            "employee_code",
+            "document_number",
+            "document_type",
+            "document_name",
+            "issued_on",
+            "expires_on",
+            "verification_status",
+            "status",
+            "updated_at",
+        ],
+        "incremental": True,
+    },
+    {
+        "id": "notifications",
+        "method": "GET",
+        "path": "/notifications",
+        "description": "In-app notification events for employees.",
+        "filters": ["page", "page_size", "updated_since"],
+        "fields": [
+            "id",
+            "employee_code",
+            "recipient_user_id",
+            "event_type",
+            "title",
+            "body",
+            "kind",
+            "status",
+            "read",
+            "read_at",
+            "created_at",
+        ],
+        "incremental": True,
+    },
+    {
+        "id": "device-tokens",
+        "method": "GET",
+        "path": "/device-tokens",
+        "description": "Push device registrations (token suffix only).",
+        "filters": ["page", "page_size", "updated_since"],
+        "fields": [
+            "id",
+            "employee_code",
+            "user_email",
+            "platform",
+            "is_active",
+            "token_suffix",
+            "updated_at",
+        ],
+        "incremental": True,
+    },
+]
+
 
 class EssAdminService:
     def __init__(self, db: Session) -> None:
@@ -375,20 +603,11 @@ class EssAdminService:
     def get_integration_settings(self, ctx: TenantContext) -> dict[str, Any]:
         raw = self._raw_setting(ctx.tenant_id, INTEGRATION_KEY_SETTING)
         has_key = bool(raw)
-        return {
-            "has_api_key": has_key,
-            "api_key_masked": mask_field(raw) if has_key else "",
-            "endpoints": [
-                "/api/v1/ess/integration/health",
-                "/api/v1/ess/integration/attendance",
-                "/api/v1/ess/integration/leave-requests",
-                "/api/v1/ess/integration/wfh-requests",
-                "/api/v1/ess/integration/on-duty-requests",
-                "/api/v1/ess/integration/compoff-requests",
-                "/api/v1/ess/integration/attendance-corrections",
-            ],
-            "auth_header": "X-ESS-Integration-Key",
-        }
+        return self._integration_payload(
+            ctx,
+            has_api_key=has_key,
+            api_key_masked=mask_field(raw) if has_key else "",
+        )
 
     def rotate_integration_key(self, ctx: TenantContext) -> dict[str, Any]:
         import secrets
@@ -402,12 +621,84 @@ class EssAdminService:
             updated_by=ctx.user_id,
             is_encrypted=True,
         )
+        payload = self._integration_payload(
+            ctx,
+            has_api_key=True,
+            api_key_masked=mask_field(key),
+        )
+        payload["api_key"] = key
+        payload["message"] = "Store this key now — it is shown only once."
+        return payload
+
+    def test_integration(self, ctx: TenantContext) -> dict[str, Any]:
+        """Server-side verify stored key decrypts and resolves this tenant."""
+        from modules.ess.integration_service import EssIntegrationService
+
+        raw = self._raw_setting(ctx.tenant_id, INTEGRATION_KEY_SETTING)
+        if not raw:
+            raise AppException("Create an integration API key before testing")
+        svc = EssIntegrationService(self._db)
+        resolved = svc.resolve_tenant_id(raw, tenant_hint=ctx.tenant_id)
+        if resolved != ctx.tenant_id:
+            raise AppException("Integration key resolved to a different tenant")
+        health = svc.health(resolved)
+        # Lightweight counts so HRMS can confirm pull surfaces are alive.
+        today = date.today()
+        punches_today = (
+            self._db.scalar(
+                select(func.count())
+                .select_from(HrAttendance)
+                .where(
+                    HrAttendance.tenant_id == ctx.tenant_id,
+                    HrAttendance.is_deleted.is_(False),
+                    HrAttendance.attendance_date == today,
+                )
+            )
+            or 0
+        )
+        open_leave = self._count_status(
+            HrLeaveRequest, ctx.tenant_id, ("submitted", "manager_approved")
+        )
         return {
-            "api_key": key,
-            "api_key_masked": mask_field(key),
-            "has_api_key": True,
+            "ok": True,
+            "health": health,
+            "sample": {
+                "punches_today": int(punches_today),
+                "open_leave_requests": int(open_leave),
+            },
+            "hint": "HRMS should poll list endpoints with updated_since for incremental sync.",
+        }
+
+    def _integration_payload(
+        self,
+        ctx: TenantContext,
+        *,
+        has_api_key: bool,
+        api_key_masked: str,
+    ) -> dict[str, Any]:
+        endpoints = [f"{INTEGRATION_BASE_PATH}{r['path']}" for r in INTEGRATION_RESOURCES]
+        return {
+            "has_api_key": has_api_key,
+            "api_key_masked": api_key_masked,
+            "tenant_id": str(ctx.tenant_id),
+            "base_path": INTEGRATION_BASE_PATH,
             "auth_header": "X-ESS-Integration-Key",
-            "message": "Store this key now — it is shown only once.",
+            "tenant_header": "X-Tenant-Id",
+            "tenant_header_required": False,
+            "response_envelope": {
+                "success": "boolean",
+                "message": "string",
+                "data": "object — health object, or { items, total, page, page_size }",
+            },
+            "sync_guidance": [
+                "Create or rotate the API key on this page and store it in the independent HRMS vault.",
+                "Call GET .../health with X-ESS-Integration-Key to verify connectivity.",
+                "Poll list endpoints with updated_since (ISO-8601) to incrementally update HRMS.",
+                "Match employees on employee_code; soft-deleted ESS rows are never returned.",
+                "Optional X-Tenant-Id speeds key lookup in multi-tenant deployments.",
+            ],
+            "endpoints": endpoints,
+            "resources": INTEGRATION_RESOURCES,
         }
 
     def _raw_setting(self, tenant_id: UUID, key: str) -> str | None:
@@ -417,4 +708,11 @@ class EssAdminService:
         raw = (row.setting_value or "").strip()
         if not raw:
             return None
-        return (decrypt_field(raw) or raw).strip() or None
+        decrypted = decrypt_field(raw)
+        if decrypted:
+            return decrypted.strip() or None
+        # Encrypted blob that cannot be decrypted with current keys — treat as unset
+        # (common after cloning DB onto a host with a different FIELD_ENCRYPTION_KEYS).
+        if raw.startswith("enc:v1:") or raw.startswith("enc:hmac:"):
+            return None
+        return raw.strip() or None

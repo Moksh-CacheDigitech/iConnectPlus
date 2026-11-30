@@ -46,7 +46,7 @@ export default function BankScreen() {
   }
 
   return (
-    <Screen scroll header={<SubHeader title="Bank details" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Bank details" />} contentStyle={styles.content}>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       {ok ? <Text style={styles.ok}>{ok}</Text> : null}
       <Card style={styles.form}>

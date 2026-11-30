@@ -63,7 +63,7 @@ export default function WfhScreen() {
   }
 
   return (
-    <Screen scroll header={<SubHeader title="Work From Home" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Work From Home" />} contentStyle={styles.content}>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       {message ? (
         <View style={styles.okBox}>

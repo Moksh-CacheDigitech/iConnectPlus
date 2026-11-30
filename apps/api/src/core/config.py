@@ -180,6 +180,56 @@ class Settings(BaseSettings):
             "App Store / Play reviewers can exercise attendance from anywhere."
         ),
     )
+    # Employee mobile/PWA force-update policy (public GET /ess/app-version).
+    # Empty min version = do not force. Semver strings, e.g. "1.0.1".
+    ess_min_app_version: str = Field(
+        default="",
+        alias="ESS_MIN_APP_VERSION",
+        description="Minimum native (iOS/Android) app version required to use the app.",
+    )
+    ess_latest_app_version: str = Field(
+        default="",
+        alias="ESS_LATEST_APP_VERSION",
+        description="Latest published native app version (informational / soft prompts).",
+    )
+    ess_min_ios_build: str = Field(
+        default="",
+        alias="ESS_MIN_IOS_BUILD",
+        description="Optional minimum iOS CFBundleVersion (build number).",
+    )
+    ess_min_android_version_code: str = Field(
+        default="",
+        alias="ESS_MIN_ANDROID_VERSION_CODE",
+        description="Optional minimum Android versionCode.",
+    )
+    ess_min_web_build: str = Field(
+        default="",
+        alias="ESS_MIN_WEB_BUILD",
+        description="Minimum PWA/web build id (soft by default; hard if ESS_FORCE_WEB_UPDATE).",
+    )
+    ess_force_web_update: bool = Field(
+        default=False,
+        alias="ESS_FORCE_WEB_UPDATE",
+        description="When true, PWA below min web/native version is hard-blocked like store apps.",
+    )
+    ess_ios_store_url: str = Field(
+        default="https://apps.apple.com/app/id6838875125",
+        alias="ESS_IOS_STORE_URL",
+        description="App Store product page for the employee app.",
+    )
+    ess_android_store_url: str = Field(
+        default=(
+            "https://play.google.com/store/apps/details?"
+            "id=com.iconnectplusin.employeeportal"
+        ),
+        alias="ESS_ANDROID_STORE_URL",
+        description="Play Store product page for the employee app.",
+    )
+    ess_update_message: str = Field(
+        default="Please update the app to continue.",
+        alias="ESS_UPDATE_MESSAGE",
+        description="Blocking / soft-update copy shown in the employee app.",
+    )
 
     opensearch_url: str = Field(
         default="http://172.16.200.26:9200",

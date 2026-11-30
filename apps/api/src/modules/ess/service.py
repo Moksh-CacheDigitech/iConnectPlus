@@ -303,12 +303,8 @@ class EssService:
 
     def list_leave_balances(self, ctx: TenantContext) -> list[EssLeaveBalanceResponse]:
         emp = self.resolve_employee(ctx)
-        rows = self._leave_balances.list(ctx, emp.company_id)
-        return [
-            EssLeaveBalanceResponse.model_validate(row)
-            for row in rows
-            if row.employee_id == emp.id
-        ]
+        rows = self._leave_balances.list(ctx, emp.company_id, employee_id=emp.id)
+        return [EssLeaveBalanceResponse.model_validate(row) for row in rows]
 
     def list_leave_requests(self, ctx: TenantContext) -> list[EssLeaveRequestResponse]:
         emp = self.resolve_employee(ctx)
@@ -356,11 +352,10 @@ class EssService:
         to_date: date | None = None,
     ) -> list[EssAttendanceResponse]:
         emp = self.resolve_employee(ctx)
-        rows = self._attendance.list(ctx, emp.company_id)
+        # Filter in SQL — company-wide scan made ESS home/history feel slow.
+        rows = self._attendance.list(ctx, emp.company_id, employee_id=emp.id)
         result: list[EssAttendanceResponse] = []
         for row in rows:
-            if row.employee_id != emp.id:
-                continue
             if from_date and row.attendance_date < from_date:
                 continue
             if to_date and row.attendance_date > to_date:
@@ -628,8 +623,8 @@ class EssService:
 
         rows = [
             row
-            for row in self._attendance.list(ctx, emp.company_id)
-            if row.employee_id == emp.id and row.attendance_date == today
+            for row in self._attendance.list(ctx, emp.company_id, employee_id=emp.id)
+            if row.attendance_date == today
         ]
         if not rows:
             created = self._attendance.create(

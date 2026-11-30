@@ -8,8 +8,8 @@ import Svg, {
 } from "react-native-svg";
 
 /**
- * Faithful port of the PWA icon set (apps/employee-app/src/components/icons.tsx).
- * Same 24x24 viewBox, strokeWidth 1.9, round caps/joins.
+ * ESS icon set for the Expo employee app.
+ * Lucide-like: 24×24 viewBox, stroke 1.85, round caps/joins.
  */
 
 export type IconProps = {
@@ -18,7 +18,7 @@ export type IconProps = {
   filled?: boolean;
 };
 
-const STROKE = 1.9;
+const STROKE = 1.85;
 
 function useBase(size = 22, color = "currentColor") {
   return {
@@ -37,8 +37,8 @@ export function IconHome({ size = 22, color = "#004ac6" }: IconProps) {
   return (
     <Svg {...useBase(size, color)}>
       <Path d="M3 10.5 12 3l9 7.5" />
-      <Path d="M5.5 9.5V20h13V9.5" />
-      <Path d="M10 20v-6h4v6" />
+      <Path d="M5 9.8V20h14V9.8" />
+      <Path d="M9.5 20v-6h5v6" />
     </Svg>
   );
 }
@@ -46,14 +46,30 @@ export function IconHome({ size = 22, color = "#004ac6" }: IconProps) {
 export function IconCalendar({ size = 22, color = "#004ac6" }: IconProps) {
   return (
     <Svg {...useBase(size, color)}>
-      <Rect x="3" y="5" width="18" height="16" rx="2.5" />
+      <Rect x="3" y="4" width="18" height="18" rx="2.5" />
+      <Path d="M16 2v4" />
+      <Path d="M8 2v4" />
       <Path d="M3 10h18" />
-      <Path d="M8 3v4" />
-      <Path d="M16 3v4" />
       <Path d="M8 14h.01" />
       <Path d="M12 14h.01" />
       <Path d="M16 14h.01" />
-      <Path d="M16 14l2.5 2.5" />
+      <Path d="M8 18h.01" />
+      <Path d="M12 18h.01" />
+    </Svg>
+  );
+}
+
+/** Calendar with range marks — roster / schedule. */
+export function IconCalendarRange({ size = 22, color = "#004ac6" }: IconProps) {
+  return (
+    <Svg {...useBase(size, color)}>
+      <Rect x="3" y="4" width="18" height="18" rx="2.5" />
+      <Path d="M16 2v4" />
+      <Path d="M8 2v4" />
+      <Path d="M3 10h18" />
+      <Path d="M8 14h3" />
+      <Path d="M13 14h3" />
+      <Path d="M8 18h8" />
     </Svg>
   );
 }
@@ -62,7 +78,7 @@ export function IconClock({ size = 22, color = "#004ac6" }: IconProps) {
   return (
     <Svg {...useBase(size, color)}>
       <Circle cx="12" cy="12" r="9" />
-      <Path d="M12 7v5l3 2" />
+      <Path d="M12 7v5.2l3.2 1.9" />
     </Svg>
   );
 }
@@ -70,8 +86,8 @@ export function IconClock({ size = 22, color = "#004ac6" }: IconProps) {
 export function IconWallet({ size = 22, color = "#004ac6" }: IconProps) {
   return (
     <Svg {...useBase(size, color)}>
-      <Rect x="2.5" y="6" width="19" height="13" rx="2.5" />
-      <Path d="M2.5 10h19" />
+      <Rect x="2" y="6" width="20" height="13" rx="2.5" />
+      <Path d="M2 10h20" />
       <Path d="M16 14.5h2.5" />
     </Svg>
   );
@@ -81,7 +97,76 @@ export function IconUser({ size = 22, color = "#004ac6" }: IconProps) {
   return (
     <Svg {...useBase(size, color)}>
       <Circle cx="12" cy="8" r="3.5" />
-      <Path d="M5 19.5c1.8-3.2 4.1-4.5 7-4.5s5.2 1.3 7 4.5" />
+      <Path d="M5 20c1.6-3.4 4-5 7-5s5.4 1.6 7 5" />
+    </Svg>
+  );
+}
+
+/** Lucide-style file-text — documents / policies. */
+export function IconFileText({ size = 22, color = "#004ac6" }: IconProps) {
+  return (
+    <Svg {...useBase(size, color)}>
+      <Path d="M14 2H7a2.5 2.5 0 0 0-2.5 2.5v15A2.5 2.5 0 0 0 7 22h10a2.5 2.5 0 0 0 2.5-2.5V8z" />
+      <Path d="M14 2v6h6" />
+      <Path d="M9 13h6" />
+      <Path d="M9 17h6" />
+      <Path d="M9 9h1.5" />
+    </Svg>
+  );
+}
+
+/** Bar chart — performance. */
+export function IconChart({ size = 22, color = "#004ac6" }: IconProps) {
+  return (
+    <Svg {...useBase(size, color)}>
+      <Path d="M3 3v18h18" />
+      <Path d="M7 16v-5" />
+      <Path d="M12 16V8" />
+      <Path d="M17 16v-9" />
+    </Svg>
+  );
+}
+
+/** Open book — training. */
+export function IconBookOpen({ size = 22, color = "#004ac6" }: IconProps) {
+  return (
+    <Svg {...useBase(size, color)}>
+      <Path d="M12 6.5C10.2 5.2 8 4.5 5.5 4.5H4v13h1.5c2.5 0 4.7.7 6.5 2" />
+      <Path d="M12 6.5c1.8-1.3 4-2 6.5-2H20v13h-1.5c-2.5 0-4.7.7-6.5 2" />
+      <Path d="M12 6.5V19.5" />
+    </Svg>
+  );
+}
+
+/** Door / room. */
+export function IconDoor({ size = 22, color = "#004ac6" }: IconProps) {
+  return (
+    <Svg {...useBase(size, color)}>
+      <Path d="M5 21V5.5A2.5 2.5 0 0 1 7.5 3H14v18" />
+      <Path d="M14 3h2.5A2.5 2.5 0 0 1 19 5.5V21" />
+      <Path d="M3 21h18" />
+      <Circle cx="11.5" cy="12" r="0.9" fill={color} stroke="none" />
+    </Svg>
+  );
+}
+
+/** Megaphone — announcements. */
+export function IconMegaphone({ size = 22, color = "#004ac6" }: IconProps) {
+  return (
+    <Svg {...useBase(size, color)}>
+      <Path d="M3 11v2a1 1 0 0 0 1 1h1.5l7.5 4.5V5.5L5.5 10H4a1 1 0 0 0-1 1z" />
+      <Path d="M15.5 8.2a4.5 4.5 0 0 1 0 7.6" />
+      <Path d="M7 15.5v2.2a2.3 2.3 0 0 0 3.8 1.7L12 18" />
+    </Svg>
+  );
+}
+
+/** Shield-check — policies / compliance. */
+export function IconShield({ size = 22, color = "#004ac6" }: IconProps) {
+  return (
+    <Svg {...useBase(size, color)}>
+      <Path d="M12 3 5 6.5v5.2c0 4.2 2.8 7.3 7 8.3 4.2-1 7-4.1 7-8.3V6.5L12 3z" />
+      <Path d="M9.2 12.2 11 14l3.8-3.8" />
     </Svg>
   );
 }
@@ -116,8 +201,8 @@ export function IconBell({ size = 22, color = "#004ac6" }: IconProps) {
 export function IconSparkle({ size = 22, color = "#004ac6" }: IconProps) {
   return (
     <Svg {...useBase(size, color)}>
-      <Path d="M12 3l1.2 4.8L18 9l-4.8 1.2L12 15l-1.2-4.8L6 9l4.8-1.2L12 3z" />
-      <Path d="M18.5 14.5l.6 2.4 2.4.6-2.4.6-.6 2.4-.6-2.4-2.4-.6 2.4-.6.6-2.4z" />
+      <Path d="M12 3.2 13.4 8.6 18.8 10 13.4 11.4 12 16.8 10.6 11.4 5.2 10 10.6 8.6 12 3.2z" />
+      <Path d="M18.5 14.2 19.2 16.8 21.8 17.5 19.2 18.2 18.5 20.8 17.8 18.2 15.2 17.5 17.8 16.8 18.5 14.2z" />
     </Svg>
   );
 }
@@ -125,8 +210,8 @@ export function IconSparkle({ size = 22, color = "#004ac6" }: IconProps) {
 export function IconLocation({ size = 22, color = "#004ac6" }: IconProps) {
   return (
     <Svg {...useBase(size, color)}>
-      <Path d="M12 21s-7-5.5-7-11a7 7 0 1 1 14 0c0 5.5-7 11-7 11z" />
-      <Circle cx="12" cy="10" r="2.5" />
+      <Path d="M20 10.5c0 5.2-8 11.5-8 11.5S4 15.7 4 10.5a8 8 0 1 1 16 0z" />
+      <Circle cx="12" cy="10.5" r="2.6" />
     </Svg>
   );
 }
@@ -188,8 +273,8 @@ export function IconHelp({ size = 22, color = "#004ac6" }: IconProps) {
   return (
     <Svg {...useBase(size, color)}>
       <Circle cx="12" cy="12" r="9" />
-      <Path d="M9.5 9.5a2.8 2.8 0 0 1 5 1.7c0 1.8-2.5 2.2-2.5 3.8" />
-      <Path d="M12 17h.01" />
+      <Path d="M9.1 9.2a2.9 2.9 0 0 1 5.5 1.5c0 2-2.6 2.4-2.6 4" />
+      <Path d="M12 17.2h.01" />
     </Svg>
   );
 }

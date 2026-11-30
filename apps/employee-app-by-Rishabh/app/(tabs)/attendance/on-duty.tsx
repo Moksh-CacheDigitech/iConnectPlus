@@ -75,7 +75,7 @@ export default function OnDutyScreen() {
   }
 
   return (
-    <Screen scroll header={<SubHeader title="On Duty" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="On Duty" />} contentStyle={styles.content}>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       {message ? (
         <View style={styles.okBox}>

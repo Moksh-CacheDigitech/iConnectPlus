@@ -25,8 +25,11 @@ export const CARD_SURFACE = colors.surfaceLowest;
 
 /** Content gutter */
 export const GUTTER = 20;
-/** Bottom nav clearance */
-export const TAB_CLEARANCE = 112;
+/**
+ * Bottom nav clearance (pill 58 + wrap padTop 6 + comfort ~24).
+ * Screen still adds safe-area inset on top of this when tabClearance is set.
+ */
+export const TAB_CLEARANCE = 120;
 /** Header height */
 export const HEADER_HEIGHT = 56;
 /** BottomNav height excluding the home-indicator inset. */
@@ -258,6 +261,7 @@ export const text = StyleSheet.create({
     letterSpacing: 0.1,
     textAlign: "center",
     color: colors.onSurfaceVariant,
+    width: "100%",
   },
   btnLabel: { fontSize: 15, fontWeight: "600", color: colors.onPrimary },
   btnLabelDark: { fontSize: 15, fontWeight: "600", color: colors.onSurface },

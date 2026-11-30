@@ -138,3 +138,83 @@ def integration_attendance_corrections(
             tenant_id, page=page, page_size=page_size, updated_since=updated_since
         ),
     )
+
+
+@ess_integration_router.get("/payslips", response_model=APIResponse[dict])
+def integration_payslips(
+    tenant_id: TenantIdDep,
+    db: Annotated[Session, Depends(get_db)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=500)] = 100,
+    updated_since: datetime | None = None,
+):
+    return APIResponse(
+        message="OK",
+        data=EssIntegrationService(db).list_payslips(
+            tenant_id, page=page, page_size=page_size, updated_since=updated_since
+        ),
+    )
+
+
+@ess_integration_router.get("/profiles", response_model=APIResponse[dict])
+def integration_profiles(
+    tenant_id: TenantIdDep,
+    db: Annotated[Session, Depends(get_db)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=500)] = 100,
+    updated_since: datetime | None = None,
+):
+    return APIResponse(
+        message="OK",
+        data=EssIntegrationService(db).list_profiles(
+            tenant_id, page=page, page_size=page_size, updated_since=updated_since
+        ),
+    )
+
+
+@ess_integration_router.get("/documents", response_model=APIResponse[dict])
+def integration_documents(
+    tenant_id: TenantIdDep,
+    db: Annotated[Session, Depends(get_db)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=500)] = 100,
+    updated_since: datetime | None = None,
+):
+    return APIResponse(
+        message="OK",
+        data=EssIntegrationService(db).list_documents(
+            tenant_id, page=page, page_size=page_size, updated_since=updated_since
+        ),
+    )
+
+
+@ess_integration_router.get("/notifications", response_model=APIResponse[dict])
+def integration_notifications(
+    tenant_id: TenantIdDep,
+    db: Annotated[Session, Depends(get_db)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=500)] = 100,
+    updated_since: datetime | None = None,
+):
+    return APIResponse(
+        message="OK",
+        data=EssIntegrationService(db).list_notifications(
+            tenant_id, page=page, page_size=page_size, updated_since=updated_since
+        ),
+    )
+
+
+@ess_integration_router.get("/device-tokens", response_model=APIResponse[dict])
+def integration_device_tokens(
+    tenant_id: TenantIdDep,
+    db: Annotated[Session, Depends(get_db)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=500)] = 100,
+    updated_since: datetime | None = None,
+):
+    return APIResponse(
+        message="OK",
+        data=EssIntegrationService(db).list_device_tokens(
+            tenant_id, page=page, page_size=page_size, updated_since=updated_since
+        ),
+    )

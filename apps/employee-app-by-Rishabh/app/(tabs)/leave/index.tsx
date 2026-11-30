@@ -28,6 +28,7 @@ import {
   TextField,
 } from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
+import { getLeaveSnapshot, setLeaveSnapshot } from "@/lib/ess-snapshot-cache";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type {
@@ -76,8 +77,30 @@ export default function LeaveScreen() {
       { stroke: "#2563eb", soft: "#dbe1ff" },
       { stroke: "#ba1a1a", soft: "#ffdad6" },
     ];
+    const looksLikeUuid = (value: string) =>
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        value.trim(),
+      );
+    const hrmsLabel = (row: HrmsLeaveBalance) => {
+      const name = (row.leave_type_name || "").trim();
+      if (name && !looksLikeUuid(name)) return name;
+      const code = (row.leave_type_code || "").trim();
+      if (code && !looksLikeUuid(code)) {
+        const matched = types.find(
+          (t) => (t.leave_type_code ?? "").toUpperCase() === code.toUpperCase(),
+        );
+        return matched?.leave_type_name || code;
+      }
+      return "Leave";
+    };
     if (balances.length === 0 && hrmsBalances.length > 0) {
-      return hrmsBalances.slice(0, 2).map((row, index) => {
+      // HRMS sometimes returns leave_type.id as leave_type_code with a null name.
+      const usable = hrmsBalances.filter((row) => {
+        const name = (row.leave_type_name || "").trim();
+        const code = (row.leave_type_code || "").trim();
+        return (name && !looksLikeUuid(name)) || (code && !looksLikeUuid(code));
+      });
+      return usable.slice(0, 2).map((row, index) => {
         const closing = Number(row.closing_balance) || 0;
         const used = Number(row.used) || 0;
         const total = Math.max(closing + used, 1);
@@ -89,7 +112,7 @@ export default function LeaveScreen() {
         return {
           id: `hrms-${row.leave_type_code}-${row.year ?? ""}`,
           leaveTypeId: leaveType?.id ?? "",
-          name: row.leave_type_name || row.leave_type_code || "Leave",
+          name: hrmsLabel(row),
           closing,
           total,
           pct: (closing / total) * 100,
@@ -134,39 +157,86 @@ export default function LeaveScreen() {
       .find((type) => type.id === leaveTypeId)
       ?.leave_type_name.replace(/ Leave$/i, "") ?? "Leave";
 
+  const filterVisibleTypes = useCallback((rows: EssLeaveType[]) => {
+    return rows.filter((row) => {
+      const code = (row.leave_type_code ?? "").toUpperCase();
+      const name = (row.leave_type_name ?? "").toLowerCase();
+      return code !== "CO" && !name.includes("comp off");
+    });
+  }, []);
+
   const refresh = useCallback(async () => {
     const [t, b, r] = await Promise.all([
       essService.leaveTypes(),
       essService.leaveBalances(),
       essService.leaveRequests(),
     ]);
-    const visibleTypes = (t.data ?? []).filter((row) => {
-      const code = (row.leave_type_code ?? "").toUpperCase();
-      const name = (row.leave_type_name ?? "").toLowerCase();
-      return code !== "CO" && !name.includes("comp off");
-    });
+    const visibleTypes = filterVisibleTypes(t.data ?? []);
+    const nextBalances = b.data ?? [];
+    const nextRequests = r.data ?? [];
     setTypes(visibleTypes);
-    setBalances(b.data ?? []);
-    setRequests(r.data ?? []);
-    if ((b.data ?? []).length === 0) {
-      essService
-        .hrmsProfile()
-        .then((res) => setHrmsBalances(res.data?.leave_balances ?? []))
-        .catch(() => setHrmsBalances([]));
+    setBalances(nextBalances);
+    setRequests(nextRequests);
+    let nextHrms: HrmsLeaveBalance[] = [];
+    if (nextBalances.length === 0) {
+      try {
+        const res = await essService.hrmsProfile();
+        nextHrms = res.data?.leave_balances ?? [];
+        setHrmsBalances(nextHrms);
+      } catch {
+        setHrmsBalances([]);
+      }
+    } else {
+      setHrmsBalances([]);
+    }
+    const employeeId = me?.employee_id;
+    if (employeeId) {
+      void setLeaveSnapshot(employeeId, {
+        types: visibleTypes,
+        balances: nextBalances,
+        requests: nextRequests,
+        hrmsBalances: nextHrms,
+      });
     }
     if (!leaveTypeId && visibleTypes.length > 0) {
       setLeaveTypeId(visibleTypes[0].id);
     }
-  }, [leaveTypeId]);
+  }, [filterVisibleTypes, leaveTypeId, me?.employee_id]);
 
   useFocusEffect(
     useCallback(() => {
-      refresh().catch((err) =>
-        setError(
-          err instanceof ApiClientError ? err.message : "Failed to load leave",
-        ),
-      );
-    }, [refresh]),
+      let cancelled = false;
+      (async () => {
+        const employeeId = me?.employee_id;
+        if (employeeId) {
+          const cached = await getLeaveSnapshot(employeeId);
+          if (!cancelled && cached) {
+            setTypes(filterVisibleTypes(cached.types));
+            setBalances(cached.balances);
+            setRequests(cached.requests);
+            setHrmsBalances(cached.hrmsBalances);
+            if (!leaveTypeId && cached.types.length > 0) {
+              const visible = filterVisibleTypes(cached.types);
+              if (visible[0]) setLeaveTypeId(visible[0].id);
+            }
+          }
+        }
+        try {
+          if (!cancelled) await refresh();
+        } catch (err) {
+          if (!cancelled) {
+            setError(
+              err instanceof ApiClientError
+                ? err.message
+                : "Failed to load leave",
+            );
+          }
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }, [filterVisibleTypes, leaveTypeId, me?.employee_id, refresh]),
   );
 
   useEffect(() => {
@@ -237,6 +307,7 @@ export default function LeaveScreen() {
     <Screen
       scroll
       tabClearance
+      animateEntrance={false}
       banner={<OfflineBanner />}
       header={<AppHeader title="Leave Management" name={me?.display_name} />}
       contentStyle={styles.content}

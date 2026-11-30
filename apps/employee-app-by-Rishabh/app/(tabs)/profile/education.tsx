@@ -25,7 +25,7 @@ export default function EducationScreen() {
   }, []);
 
   return (
-    <Screen scroll header={<SubHeader title="Education & skills" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Education & skills" />} contentStyle={styles.content}>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       <Text style={styles.section}>Education</Text>
       {!data?.education?.length ? (

@@ -64,6 +64,41 @@ export function quickToneColor(tone: QuickTone): string {
   return TONES[tone].fg;
 }
 
+/** Split label for Hub/Home tile captions — never mid-word wrap. */
+function QuickActionLabel({ label }: { label: string }) {
+  const words = label.trim().split(/\s+/).filter(Boolean);
+
+  if (words.length <= 1) {
+    return (
+      <Text style={text.quickLabel} numberOfLines={1}>
+        {words[0] ?? label}
+      </Text>
+    );
+  }
+
+  if (words.length === 2) {
+    return (
+      <View style={styles.labelStack}>
+        <Text style={text.quickLabel} numberOfLines={1}>
+          {words[0]}
+        </Text>
+        <Text style={text.quickLabel} numberOfLines={1}>
+          {words[1]}
+        </Text>
+      </View>
+    );
+  }
+
+  return (
+    <Text
+      style={[text.quickLabel, styles.labelMulti]}
+      numberOfLines={2}
+    >
+      {words.join(" ")}
+    </Text>
+  );
+}
+
 /**
  * Home / Hub quick action: soft tile above a compact label.
  * Sized for a 4-column grid.
@@ -101,9 +136,7 @@ export function QuickAction({
           {icon}
         </LinearGradient>
       </View>
-      <Text style={text.quickLabel} numberOfLines={2}>
-        {label}
-      </Text>
+      <QuickActionLabel label={label} />
     </Pressable>
   );
 }
@@ -114,8 +147,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
     padding: 4,
+    minWidth: 0,
     ...Platform.select({
-      web: { cursor: "pointer" } as object,
+      web: {
+        cursor: "pointer",
+        transitionProperty: "opacity, transform",
+        transitionDuration: "200ms",
+        transitionTimingFunction: "ease",
+      } as object,
       default: {},
     }),
   },
@@ -139,5 +178,14 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderCurve: "continuous",
     overflow: "hidden",
+  },
+  labelStack: {
+    alignItems: "center",
+    width: "100%",
+    gap: 0,
+  },
+  labelMulti: {
+    width: "100%",
+    flexShrink: 1,
   },
 });

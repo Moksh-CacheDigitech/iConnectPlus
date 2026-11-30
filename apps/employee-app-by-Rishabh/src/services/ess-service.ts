@@ -142,7 +142,7 @@ export const essService = {
 
   attendance: (fromDate?: string, toDate?: string) =>
     env.useMock
-      ? wrapMock(() => mockApi.attendance())
+      ? wrapMock(() => mockApi.attendance(fromDate, toDate))
       : apiClient<EssAttendance[]>("/ess/attendance", {
           query: { from_date: fromDate, to_date: toDate },
         }),

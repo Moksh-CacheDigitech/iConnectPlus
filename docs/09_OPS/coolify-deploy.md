@@ -92,10 +92,10 @@ Marketing site + ERP web share one Next app; ESS is a separate Next app:
 |---------------|-----------|-----------------|
 | `iconnectplus.in` / `www` | Coolify EC2 (A/CNAME) | `web:3000` |
 | `api.iconnectplus.in` | Coolify EC2 | `api:8000` |
-| `ess.iconnectplus.in` | Coolify EC2 | `employee-app:3001` |
+| `ess.iconnectplus.in` / `ess-prod.*.sslip.io` | Coolify | `employee-app:3001` — Expo web PWA (Android bridge) |
 
 Landing (`/`) → **Sign in** → access code → **demo** (`/demo`) or **iConnectPlus** (`/login`).
-Employee self-service PWA: `https://ess.iconnectplus.in` (container port **3001**).
+Employee ESS: `apps/employee-app-by-Rishabh` — iOS App Store + Android PWA (`employee-app` Coolify service, Expo web export). See `apps/employee-app-by-Rishabh/docs/ANDROID_PWA.md`.
 
 ## Services to expose
 
@@ -103,9 +103,9 @@ Employee self-service PWA: `https://ess.iconnectplus.in` (container port **3001*
 |-----------------|------|----------------|
 | `web` | 3000 | `https://iconnectplus.in` |
 | `api` | 8000 | `https://api.iconnectplus.in` |
-| `employee-app` | 3001 | `https://ess.iconnectplus.in` |
+| `employee-app` | 3001 | `https://ess-prod.*.sslip.io` (Android PWA) |
 
-Point `NEXT_PUBLIC_API_URL` at the **public** API URL (includes `/api/v1`), or use same-origin `/api/v1` via Next rewrites when web/employee-app proxies to API.
+Point `NEXT_PUBLIC_API_URL` at the **public** API URL (includes `/api/v1`), or use same-origin `/api/v1` via Next rewrites when web proxies to API.
 
 ## Required environment variables
 

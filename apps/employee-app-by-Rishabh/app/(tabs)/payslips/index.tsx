@@ -69,6 +69,7 @@ export default function PayslipsScreen() {
     <Screen
       scroll
       tabClearance
+      animateEntrance={false}
       header={<AppHeader title="Salary" name={me?.display_name} />}
       contentStyle={styles.content}
     >
@@ -288,7 +289,7 @@ function monthLabel(doc: string, issuedAt?: string | null) {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingTop: 24, paddingBottom: 32, gap: 24 },
+  content: { paddingTop: 24, gap: 24 },
   hero: { gap: 8 },
   heroTop: { flexDirection: "row", justifyContent: "space-between" },
   heroKicker: {

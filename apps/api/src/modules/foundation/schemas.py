@@ -164,6 +164,7 @@ class HrmsUserSyncResultResponse(BaseModel):
 class HrmsIntegrationSettingsResponse(BaseModel):
     base_url: str
     employees_path: str
+    attendance_path: str = "/api/v1/hr/integration/attendance"
     page_size: int
     has_api_key: bool
     api_key_masked: str
@@ -174,6 +175,9 @@ class HrmsIntegrationSettingsResponse(BaseModel):
 class HrmsIntegrationSettingsUpsertRequest(BaseModel):
     base_url: str = Field(max_length=500)
     employees_path: str = Field(default="/api/v1/hr/integration/employees", max_length=300)
+    attendance_path: str = Field(
+        default="/api/v1/hr/integration/attendance", max_length=300
+    )
     page_size: int = Field(default=100, ge=1, le=500)
     api_key: str | None = Field(default=None, max_length=500)
 
@@ -193,6 +197,8 @@ class HrmsIntegrationTestResponse(BaseModel):
     sample_count: int
     message: str
     sample: list[HrmsIntegrationTestSample] = Field(default_factory=list)
+    attendance_total: int = 0
+    attendance_sample_count: int = 0
 
 
 class HrmsIntegrationSyncResponse(BaseModel):
@@ -207,6 +213,9 @@ class HrmsIntegrationSyncResponse(BaseModel):
     updated: int
     deactivated: int
     skipped: int
+    attendance_fetched: int = 0
+    attendance_upserted: int = 0
+    attendance_skipped: int = 0
 
 
 class HrmsLeaveBalanceItem(BaseModel):

@@ -22,8 +22,9 @@ import {
   type HrmsIntegrationTestResult,
 } from "@/services/hrms-integration-service";
 
-const DEFAULT_BASE_URL = "http://172.16.110.15:3000";
+const DEFAULT_BASE_URL = "https://hrms-api-prod.172.16.200.157.sslip.io";
 const DEFAULT_PATH = "/api/v1/hr/integration/employees";
+const DEFAULT_ATTENDANCE_PATH = "/api/v1/hr/integration/attendance";
 
 export function HrmsApiSettingsPage() {
   const { user, loading: authLoading } = useAuthUser();
@@ -38,6 +39,7 @@ export function HrmsApiSettingsPage() {
 
   const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
   const [employeesPath, setEmployeesPath] = useState(DEFAULT_PATH);
+  const [attendancePath, setAttendancePath] = useState(DEFAULT_ATTENDANCE_PATH);
   const [pageSize, setPageSize] = useState(100);
   const [apiKey, setApiKey] = useState("");
   const [savedApiKey, setSavedApiKey] = useState("");
@@ -50,6 +52,7 @@ export function HrmsApiSettingsPage() {
   const applySettings = useCallback((settings: HrmsIntegrationSettings) => {
     setBaseUrl(settings.base_url || DEFAULT_BASE_URL);
     setEmployeesPath(settings.employees_path || DEFAULT_PATH);
+    setAttendancePath(settings.attendance_path || DEFAULT_ATTENDANCE_PATH);
     setPageSize(settings.page_size || 100);
     setHasApiKey(settings.has_api_key);
     setApiKeyMasked(settings.api_key_masked || "");
@@ -84,6 +87,7 @@ export function HrmsApiSettingsPage() {
       const saved = await saveHrmsIntegrationSettings({
         base_url: baseUrl.trim(),
         employees_path: employeesPath.trim() || DEFAULT_PATH,
+        attendance_path: attendancePath.trim() || DEFAULT_ATTENDANCE_PATH,
         page_size: pageSize,
         api_key: apiKey.trim() || null,
       });
@@ -107,7 +111,8 @@ export function HrmsApiSettingsPage() {
       setTestResult(result);
       setNotice(
         result.ok
-          ? `Connected · ${result.total} employees available`
+          ? result.message ||
+              `Connected · ${result.total} employees · ${result.attendance_total ?? 0} attendance rows`
           : result.message || "Connection failed",
       );
     } catch (err) {
@@ -132,7 +137,7 @@ export function HrmsApiSettingsPage() {
           ? `logins +${result.created}/linked ${result.linked}/updated ${result.updated}`
           : `logins already in users (${result.employee_count})`;
       setNotice(
-        `Fetched ${result.fetched} · employees +${result.employees_created}/~${result.employees_updated} · ${loginSummary}.`,
+        `Fetched ${result.fetched} · new +${result.employees_created} · changed ~${result.employees_updated} · unchanged ${result.employees_unchanged ?? 0} · ${loginSummary} · attendance ${result.attendance_upserted ?? 0}/${result.attendance_fetched ?? 0}.`,
       );
     } catch (err) {
       setError(formatApiError(err, "Employee sync failed"));
@@ -178,7 +183,7 @@ export function HrmsApiSettingsPage() {
     <WorkspacePage>
       <PageHeader
         title="HRMS API settings"
-        description="Configure the remote HRMS employee integration used to fetch and sync users."
+        description="Connect remote HRMS to sync employees, leave balances, and biometric attendance into ERP/ESS."
         backHref="/organization/users"
         backLabel="Users"
         actions={
@@ -200,7 +205,7 @@ export function HrmsApiSettingsPage() {
               onClick={() => void onSync()}
             >
               <RefreshCw className={`size-3.5 ${syncing ? "animate-spin motion-reduce:animate-none" : ""}`} />
-              {syncing ? "Syncing…" : "Fetch & sync employees"}
+              {syncing ? "Syncing…" : "Fetch & sync employees + attendance"}
             </Button>
           </div>
         }
@@ -225,7 +230,7 @@ export function HrmsApiSettingsPage() {
 
       <WorkspaceSection
         title="Connection"
-        subtitle="Remote HRMS host, API key header, and employees endpoint."
+        subtitle="Remote HRMS host, API key, employees path, and attendance path."
         icon={Cable}
       >
         <form className="space-y-4" onSubmit={(e) => void onSave(e)} noValidate>
@@ -240,7 +245,10 @@ export function HrmsApiSettingsPage() {
                 className="h-10 transition-colors duration-200"
                 required
               />
-              <p className="text-xs text-muted-foreground">Example: http://172.16.110.15:3000</p>
+              <p className="text-xs text-muted-foreground">
+                Prefer the HRMS API host (example: https://hrms-api-prod.172.16.200.157.sslip.io). Self-signed
+                sslip / LAN TLS is accepted by ERP.
+              </p>
             </div>
 
             <div className="space-y-1.5 sm:col-span-2">
@@ -252,6 +260,20 @@ export function HrmsApiSettingsPage() {
                 placeholder={DEFAULT_PATH}
                 className="h-10 font-mono text-sm transition-colors duration-200"
               />
+            </div>
+
+            <div className="space-y-1.5 sm:col-span-2">
+              <Label htmlFor="hrms-attendance-path">Attendance path</Label>
+              <Input
+                id="hrms-attendance-path"
+                value={attendancePath}
+                onChange={(e) => setAttendancePath(e.target.value)}
+                placeholder={DEFAULT_ATTENDANCE_PATH}
+                className="h-10 font-mono text-sm transition-colors duration-200"
+              />
+              <p className="text-xs text-muted-foreground">
+                Biometric punch rows are pulled from this path during sync (status, check-in/out).
+              </p>
             </div>
 
             <div className="space-y-1.5">

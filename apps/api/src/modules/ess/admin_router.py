@@ -197,3 +197,11 @@ def admin_rotate_integration_key(ctx: AdminCtx, db: Annotated[Session, Depends(g
         message="Integration key rotated",
         data=EssAdminService(db).rotate_integration_key(ctx),
     )
+
+
+@ess_admin_router.post("/integration/test", response_model=APIResponse[dict])
+def admin_test_integration(ctx: AdminCtx, db: Annotated[Session, Depends(get_db)]):
+    return APIResponse(
+        message="Integration test OK",
+        data=EssAdminService(db).test_integration(ctx),
+    )

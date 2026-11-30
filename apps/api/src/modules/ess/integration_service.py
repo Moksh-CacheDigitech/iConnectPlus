@@ -12,14 +12,38 @@ from sqlalchemy.orm import Session
 from core.exceptions import UnauthorizedException
 from modules.ess.admin_service import INTEGRATION_KEY_SETTING
 from modules.foundation.models.config import CfgSetting
+from modules.foundation.models.device_token import NtfDeviceToken
+from modules.foundation.models.notification import NtfEvent
+from modules.foundation.models.security import SecUser
 from modules.hr.models.attendance import HrAttendance
 from modules.hr.models.attendance_correction import HrAttendanceCorrection
 from modules.hr.models.compoff_request import HrCompoffRequest
+from modules.hr.models.employee_document import HrEmployeeDocument
+from modules.hr.models.employee_profile import HrEmployeeProfile
 from modules.hr.models.leave_request import HrLeaveRequest
 from modules.hr.models.on_duty_request import HrOnDutyRequest
 from modules.hr.models.wfh_request import HrWfhRequest
 from modules.master_data.models.employee import MasterEmployee
+from modules.payroll.models.payslip import PayPayslip
 from modules.platform.encryption import decrypt_field
+
+
+def _mask_id(value: str | None, *, keep: int = 4) -> str | None:
+    if value is None or value == "":
+        return value
+    if len(value) <= keep:
+        return "*" * len(value)
+    return ("*" * (len(value) - keep)) + value[-keep:]
+
+
+def _payslip_period_meta(payslip_json: dict | None) -> dict[str, Any]:
+    pj = payslip_json if isinstance(payslip_json, dict) else {}
+    period = pj.get("period") if isinstance(pj.get("period"), dict) else {}
+    return {
+        "period_name": period.get("name"),
+        "period_start": period.get("start"),
+        "period_end": period.get("end"),
+    }
 
 
 class EssIntegrationService:
@@ -287,6 +311,229 @@ class EssIntegrationService:
                 "updated_at": row.updated_at.isoformat() if row.updated_at else None,
             },
         )
+
+    def list_payslips(
+        self,
+        tenant_id: UUID,
+        *,
+        page: int = 1,
+        page_size: int = 100,
+        updated_since: datetime | None = None,
+    ) -> dict[str, Any]:
+        page, page_size = self._page(page, page_size)
+        stmt = (
+            select(PayPayslip, MasterEmployee)
+            .join(MasterEmployee, MasterEmployee.id == PayPayslip.employee_id)
+            .where(
+                PayPayslip.tenant_id == tenant_id,
+                PayPayslip.is_deleted.is_(False),
+                MasterEmployee.is_deleted.is_(False),
+                PayPayslip.status == "issued",
+            )
+        )
+        if updated_since:
+            stmt = stmt.where(PayPayslip.updated_at >= updated_since)
+        return self._paged(
+            stmt,
+            page,
+            page_size,
+            order_col=PayPayslip.updated_at,
+            mapper=lambda row, emp: {
+                "id": str(row.id),
+                "employee_code": emp.employee_code,
+                "document_number": row.document_number,
+                "payroll_period_id": str(row.payroll_period_id),
+                **_payslip_period_meta(row.payslip_json),
+                "gross_salary": float(row.gross_salary),
+                "total_deductions": float(row.total_deductions),
+                "net_salary": float(row.net_salary),
+                "issued_at": row.issued_at.isoformat() if row.issued_at else None,
+                "delivery_status": row.delivery_status,
+                "payment_status": row.payment_status,
+                "status": row.status,
+                "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+            },
+        )
+
+    def list_profiles(
+        self,
+        tenant_id: UUID,
+        *,
+        page: int = 1,
+        page_size: int = 100,
+        updated_since: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Bank / KYC (masked) / emergency / education profile fields for HRMS sync."""
+        page, page_size = self._page(page, page_size)
+        stmt = (
+            select(HrEmployeeProfile, MasterEmployee)
+            .join(MasterEmployee, MasterEmployee.id == HrEmployeeProfile.employee_id)
+            .where(
+                HrEmployeeProfile.tenant_id == tenant_id,
+                HrEmployeeProfile.is_deleted.is_(False),
+                MasterEmployee.is_deleted.is_(False),
+            )
+        )
+        if updated_since:
+            stmt = stmt.where(HrEmployeeProfile.updated_at >= updated_since)
+        return self._paged(
+            stmt,
+            page,
+            page_size,
+            order_col=HrEmployeeProfile.updated_at,
+            mapper=lambda profile, emp: {
+                "id": str(profile.id),
+                "employee_code": emp.employee_code,
+                "bank": {
+                    "bank_account_number": getattr(profile, "bank_account_number", None),
+                    "bank_ifsc": getattr(profile, "bank_ifsc", None),
+                    "bank_name": getattr(profile, "bank_name", None),
+                    "bank_account_holder": getattr(profile, "bank_account_holder", None),
+                },
+                "kyc": {
+                    "aadhaar_number": _mask_id(getattr(profile, "aadhaar_number", None)),
+                    "pan_number": _mask_id(getattr(profile, "pan_number", None)),
+                    "uan_number": getattr(profile, "uan_number", None),
+                },
+                "emergency": {
+                    "name": getattr(profile, "emergency_contact_name", None),
+                    "mobile": getattr(profile, "emergency_contact_mobile", None),
+                },
+                "education": getattr(profile, "education_json", None),
+                "skills": getattr(profile, "skills_json", None),
+                "status": profile.status,
+                "updated_at": profile.updated_at.isoformat() if profile.updated_at else None,
+            },
+        )
+
+    def list_documents(
+        self,
+        tenant_id: UUID,
+        *,
+        page: int = 1,
+        page_size: int = 100,
+        updated_since: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Employee-uploaded document metadata (no binary payload)."""
+        page, page_size = self._page(page, page_size)
+        stmt = (
+            select(HrEmployeeDocument, MasterEmployee)
+            .join(MasterEmployee, MasterEmployee.id == HrEmployeeDocument.employee_id)
+            .where(
+                HrEmployeeDocument.tenant_id == tenant_id,
+                HrEmployeeDocument.is_deleted.is_(False),
+                MasterEmployee.is_deleted.is_(False),
+                HrEmployeeDocument.status != "archived",
+            )
+        )
+        if updated_since:
+            stmt = stmt.where(HrEmployeeDocument.updated_at >= updated_since)
+        return self._paged(
+            stmt,
+            page,
+            page_size,
+            order_col=HrEmployeeDocument.updated_at,
+            mapper=lambda row, emp: {
+                "id": str(row.id),
+                "employee_code": emp.employee_code,
+                "document_number": row.document_number,
+                "document_type": row.document_type,
+                "document_name": row.document_name,
+                "issued_on": row.issued_on.isoformat() if row.issued_on else None,
+                "expires_on": row.expires_on.isoformat() if row.expires_on else None,
+                "verification_status": row.verification_status,
+                "status": row.status,
+                "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+            },
+        )
+
+    def list_notifications(
+        self,
+        tenant_id: UUID,
+        *,
+        page: int = 1,
+        page_size: int = 100,
+        updated_since: datetime | None = None,
+    ) -> dict[str, Any]:
+        page, page_size = self._page(page, page_size)
+        stmt = (
+            select(NtfEvent, MasterEmployee)
+            .outerjoin(
+                MasterEmployee,
+                (MasterEmployee.user_id == NtfEvent.recipient_user_id)
+                & (MasterEmployee.tenant_id == tenant_id)
+                & (MasterEmployee.is_deleted.is_(False)),
+            )
+            .where(NtfEvent.tenant_id == tenant_id)
+        )
+        if updated_since:
+            stmt = stmt.where(NtfEvent.created_at >= updated_since)
+        return self._paged(
+            stmt,
+            page,
+            page_size,
+            order_col=NtfEvent.created_at,
+            mapper=lambda row, emp: {
+                "id": str(row.id),
+                "employee_code": emp.employee_code if emp else None,
+                "recipient_user_id": str(row.recipient_user_id) if row.recipient_user_id else None,
+                "event_type": row.event_type,
+                "title": (row.payload_json or {}).get("title") or row.event_type,
+                "body": (row.payload_json or {}).get("body") or "",
+                "kind": (row.payload_json or {}).get("kind") or row.event_type,
+                "status": row.status,
+                "read": row.read_at is not None or row.status in {"delivered", "read"},
+                "read_at": row.read_at.isoformat() if row.read_at else None,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            },
+        )
+
+    def list_device_tokens(
+        self,
+        tenant_id: UUID,
+        *,
+        page: int = 1,
+        page_size: int = 100,
+        updated_since: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Active push device registrations (token suffix only — not full secrets)."""
+        page, page_size = self._page(page, page_size)
+        stmt = (
+            select(NtfDeviceToken, MasterEmployee, SecUser)
+            .outerjoin(
+                MasterEmployee,
+                (MasterEmployee.user_id == NtfDeviceToken.user_id)
+                & (MasterEmployee.tenant_id == tenant_id)
+                & (MasterEmployee.is_deleted.is_(False)),
+            )
+            .outerjoin(SecUser, SecUser.id == NtfDeviceToken.user_id)
+            .where(
+                NtfDeviceToken.tenant_id == tenant_id,
+                NtfDeviceToken.is_deleted.is_(False),
+            )
+        )
+        if updated_since:
+            stmt = stmt.where(NtfDeviceToken.updated_at >= updated_since)
+        total = self._db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+        rows = self._db.execute(
+            stmt.order_by(NtfDeviceToken.updated_at.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).all()
+        items = []
+        for tok, emp, user in rows:
+            items.append(
+                {
+                    "id": str(tok.id),
+                    "employee_code": emp.employee_code if emp else None,
+                    "user_email": user.email if user else None,
+                    "platform": tok.platform,
+                    "is_active": bool(tok.is_active),
+                    "token_suffix": (tok.token or "")[-12:],
+                    "updated_at": tok.updated_at.isoformat() if tok.updated_at else None,
+                }
+            )
+        return {"items": items, "total": int(total), "page": page, "page_size": page_size}
 
     @staticmethod
     def _page(page: int, page_size: int) -> tuple[int, int]:

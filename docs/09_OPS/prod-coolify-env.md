@@ -131,7 +131,7 @@ NEXT_PUBLIC_API_URL=https://api.iconnectplus.in/api/v1
 CORS_ORIGINS=["https://erp.iconnectplus.in","https://ess.iconnectplus.in"]
 ```
 
-- Rebuild **web** / **employee-app** after changing `NEXT_PUBLIC_API_URL` (build arg).
+- Rebuild **web** after changing `NEXT_PUBLIC_API_URL` (build arg). ESS mobile is Expo (`apps/employee-app-by-Rishabh`), not a Coolify service.
 - Mobile public tunnel (`ess-api.iconnectplus.in`) stays separate — not exposed via this LAN cert.
 
 ### What you do **not** need for tunnel HTTPS
@@ -157,7 +157,7 @@ Generated for first deploy on `172.16.200.157` (LAN HTTP via sslip.io, same patt
 Coolify domains must match:
 - web → `erp-prod.172.16.200.157.sslip.io`
 - api → `api-prod.172.16.200.157.sslip.io`
-- employee-app (optional) → `ess-prod.172.16.200.157.sslip.io`
+- ESS Android PWA → `ess-prod.172.16.200.157.sslip.io` (Coolify `employee-app` = Expo web export)
 
 ```bash
 DATABASE_URL=postgresql+psycopg://erp-postgres:ErpProdDb2026!@172.16.200.159:5432/erp
@@ -193,9 +193,6 @@ NEXT_PUBLIC_APP_NAME=iConnect Plus
 NEXT_PUBLIC_DEMO_EMAIL=
 NEXT_PUBLIC_DEMO_PASSWORD=
 NEXT_PUBLIC_ELEVENLABS_AGENT_ID=
-EMPLOYEE_APP_PORT=3001
-NEXT_PUBLIC_APP_NAME_EMPLOYEE=Employee App
-NEXT_PUBLIC_USE_MOCK=false
 SESSION_TTL_SECONDS=86400
 ENVIRONMENT=production
 DEBUG=false

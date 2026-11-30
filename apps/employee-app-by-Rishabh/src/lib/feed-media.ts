@@ -1,7 +1,7 @@
 import { Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
-import { getAccessToken } from "@/lib/auth";
-import { apiClientBytes } from "@/services/api-client";
+import { getAccessToken, getRequestAccessToken } from "@/lib/auth";
+import { apiClientBytes, authService } from "@/services/api-client";
 import { env } from "@/utils/env";
 
 const uriCache = new Map<string, string>();
@@ -25,7 +25,8 @@ export async function resolveFeedMediaUri(
     return objectUrl;
   }
 
-  const token = getAccessToken();
+  await authService.refreshSession();
+  const token = getRequestAccessToken() ?? getAccessToken();
   const dest = `${FileSystem.cacheDirectory}ess-feed-${mediaId}`;
   const result = await FileSystem.downloadAsync(
     `${env.apiUrl}${path}`,

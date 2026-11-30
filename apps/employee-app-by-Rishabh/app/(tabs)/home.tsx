@@ -9,7 +9,6 @@ import {
   IconClock,
   IconFingerprint,
   IconHelp,
-  IconHome,
   IconLocation,
   IconSparkle,
   IconUser,
@@ -17,6 +16,7 @@ import {
 } from "@/components/icons";
 import { Card, ErrorBox, Screen } from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
+import { getHomeSnapshot, setHomeSnapshot } from "@/lib/ess-snapshot-cache";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type { EssAttendance } from "@/types/api";
@@ -46,30 +46,53 @@ export default function HomeScreen() {
     return () => clearInterval(id);
   }, []);
 
+  const applyAttendance = useCallback((rows: EssAttendance[]) => {
+    const todayStr = todayLocalDate();
+    setToday(rows.find((row) => row.attendance_date === todayStr) ?? null);
+  }, []);
+
   const load = useCallback(async () => {
     try {
       const [attRes, unreadRes] = await Promise.all([
         essService.attendance(),
         essService.notificationUnreadCount(),
       ]);
-      const todayStr = todayLocalDate();
-      setToday(
-        (attRes.data ?? []).find((row) => row.attendance_date === todayStr) ??
-          null,
-      );
+      const attendance = attRes.data ?? [];
+      applyAttendance(attendance);
       setUnread(unreadRes.data?.unread_count ?? 0);
       setError(null);
+      const employeeId = me?.employee_id;
+      if (employeeId) {
+        void setHomeSnapshot(employeeId, {
+          attendance,
+          unreadCount: unreadRes.data?.unread_count ?? 0,
+        });
+      }
     } catch (err) {
       setError(
         err instanceof ApiClientError ? err.message : "Failed to load home",
       );
     }
-  }, []);
+  }, [applyAttendance, me?.employee_id]);
 
   useFocusEffect(
     useCallback(() => {
-      void load();
-    }, [load]),
+      let cancelled = false;
+      (async () => {
+        const employeeId = me?.employee_id;
+        if (employeeId) {
+          const cached = await getHomeSnapshot(employeeId);
+          if (!cancelled && cached) {
+            applyAttendance(cached.attendance);
+            setUnread(cached.unreadCount);
+          }
+        }
+        if (!cancelled) await load();
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }, [applyAttendance, load, me?.employee_id]),
   );
 
   const punchDone = Boolean(today?.check_out_at);
@@ -121,6 +144,7 @@ export default function HomeScreen() {
     <Screen
       scroll
       tabClearance
+      animateEntrance={false}
       banner={<OfflineBanner />}
       header={<AppHeader name={me?.display_name} unreadCount={unread} />}
       contentStyle={styles.content}
@@ -250,9 +274,9 @@ export default function HomeScreen() {
 
         <View style={styles.grid}>
           <QuickAction
-            label="WFH"
-            icon={<IconHome size={28} color={quickToneColor("default")} />}
-            onPress={() => router.push("/(tabs)/attendance/wfh")}
+            label="History"
+            icon={<IconClock size={28} color={quickToneColor("default")} />}
+            onPress={() => router.push("/(tabs)/attendance/history")}
           />
           <QuickAction
             label="Meeting rooms"

@@ -40,6 +40,22 @@ class EssMeResponse(BaseModel):
     admin_use_web_portal: bool = False
 
 
+class EssAppVersionPolicy(BaseModel):
+    """Public force-update / soft-update policy for the employee Expo app."""
+
+    min_version: str = ""
+    latest_version: str = ""
+    min_ios_build: str = ""
+    min_android_version_code: str = ""
+    min_web_build: str = ""
+    force_web_update: bool = False
+    ios_store_url: str = ""
+    android_store_url: str = ""
+    message: str = "Please update the app to continue."
+    package_ios: str = "com.iconnectplusin.employeeportal"
+    package_android: str = "com.iconnectplusin.employeeportal"
+
+
 class EssMeUpdate(BaseModel):
     mobile: str | None = None
 
