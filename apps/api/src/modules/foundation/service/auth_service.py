@@ -228,6 +228,45 @@ class AuthService:
             "company_name": company.company_name,
         }
 
+    def _resolve_ess_employee_by_unique_email(self, email_clean: str) -> MasterEmployee | None:
+        """Find exactly one active employee for a work email (any company).
+
+        Used when the app-sent company code does not match the employee's company
+        (live IPA hardcodes CDPL0112). Zero or multiple matches → None.
+        """
+        matches: list[MasterEmployee] = []
+        seen_ids: set[UUID] = set()
+
+        def _add(row: MasterEmployee | None) -> None:
+            if row is None or row.id in seen_ids:
+                return
+            seen_ids.add(row.id)
+            matches.append(row)
+
+        email_key = pii_lookup(email_clean)
+        if email_key:
+            for row in self._db.scalars(
+                select(MasterEmployee).where(
+                    MasterEmployee.email_lookup == email_key,
+                    MasterEmployee.is_deleted.is_(False),
+                )
+            ).all():
+                _add(row)
+
+        user_by_email = self._users.get_active_by_email(email_clean)
+        if user_by_email is not None:
+            for row in self._db.scalars(
+                select(MasterEmployee).where(
+                    MasterEmployee.user_id == user_by_email.id,
+                    MasterEmployee.is_deleted.is_(False),
+                )
+            ).all():
+                _add(row)
+
+        if len(matches) != 1:
+            return None
+        return matches[0]
+
     def login_ess(
         self,
         *,
@@ -280,6 +319,10 @@ class AuthService:
                         MasterEmployee.is_deleted.is_(False),
                     )
                 )
+
+        # Live IPA always sends CDPL0112; accept unique email under any company.
+        if employee is None:
+            employee = self._resolve_ess_employee_by_unique_email(email_clean)
 
         if employee is None:
             raise InvalidCredentialsException()
