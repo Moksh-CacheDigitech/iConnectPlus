@@ -36,6 +36,14 @@ Without ASC API key + iOS creds, `release:ios --non-interactive` will fail.
 
 ---
 
+## First OTA-capable binary (done / repeat when native changes)
+
+Ship **`1.0.1+`** (or any new `expo.version`) with `expo-updates` via store release below.  
+Until users install that store build, OTA will not reach them. After it is live:
+
+1. Optional: set Coolify `ESS_MIN_APP_VERSION=1.0.1` so old `1.0.0` installs must update (see FORCE_UPDATE.md).
+2. Later UI-only changes → `npm run update:production` only.
+
 ## A) Store release (review) — new binary
 
 Use when: native modules, `app.json` plugins, permissions, splash/icons, or first build that includes `expo-updates`, or you explicitly want a version bump in the stores.
