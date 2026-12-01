@@ -29,6 +29,11 @@ celery_app.conf.update(
             "task": "hr.attendance_auto_lock",
             "schedule": 3600.0,
         },
+        # Business-day shell rows (IST) so today's hr_attendance always exists.
+        "hr.ensure_today_attendance": {
+            "task": "hr.ensure_today_attendance",
+            "schedule": 900.0,  # every 15 min; insert-only if missing
+        },
         "service.poll_support_mailbox": {
             "task": "service.poll_support_mailbox",
             "schedule": 120.0,
@@ -86,6 +91,16 @@ celery_app.conf.update(
         "ess.task_deadline_reminders": {
             "task": "ess.task_deadline_reminders",
             "schedule": 3600.0,
+        },
+        # Remote HRMS → ERP employees + attendance (full, idempotent per hour).
+        "foundation.hrms_integration_sync": {
+            "task": "foundation.hrms_integration_sync",
+            "schedule": 3600.0,
+        },
+        # Biometric punches HRMS → ERP within ~seconds (incremental updated_since).
+        "foundation.hrms_attendance_sync": {
+            "task": "foundation.hrms_attendance_sync",
+            "schedule": 15.0,
         },
     },
 )

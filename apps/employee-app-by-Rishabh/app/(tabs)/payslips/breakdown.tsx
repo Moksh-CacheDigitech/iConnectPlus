@@ -74,7 +74,7 @@ export default function PayslipBreakdownScreen() {
         : [];
 
   return (
-    <Screen scroll header={<SubHeader title="Salary Breakdown" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Salary Breakdown" />} contentStyle={styles.content}>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       <Card style={styles.period}>
         <Text style={styles.periodText}>
@@ -203,7 +203,7 @@ function PayLine({
 }
 
 const styles = StyleSheet.create({
-  content: { paddingTop: 16, paddingBottom: 32, gap: 16 },
+  content: { paddingTop: 16, gap: 16 },
   period: { alignItems: "center", paddingVertical: 14 },
   periodText: { fontSize: 15, fontWeight: "600", color: colors.onSurface },
   hero: { gap: 8 },

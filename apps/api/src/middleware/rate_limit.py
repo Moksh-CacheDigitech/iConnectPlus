@@ -15,6 +15,7 @@ logger = get_logger(__name__)
 
 _EXEMPT_SUFFIXES = (
     "/health",
+    "/ess/app-version",
     "/auth/me",
     "/auth/microsoft/config",
     "/auth/microsoft/login",

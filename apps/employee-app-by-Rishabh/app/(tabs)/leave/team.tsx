@@ -68,7 +68,7 @@ export default function TeamLeaveScreen() {
   }
 
   return (
-    <Screen scroll header={<SubHeader title="Team leave" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Team leave" />} contentStyle={styles.content}>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       {message ? (
         <View style={styles.okBox}>

@@ -164,6 +164,7 @@ class HrmsUserSyncResultResponse(BaseModel):
 class HrmsIntegrationSettingsResponse(BaseModel):
     base_url: str
     employees_path: str
+    attendance_path: str = "/api/v1/hr/integration/attendance"
     page_size: int
     has_api_key: bool
     api_key_masked: str
@@ -174,6 +175,9 @@ class HrmsIntegrationSettingsResponse(BaseModel):
 class HrmsIntegrationSettingsUpsertRequest(BaseModel):
     base_url: str = Field(max_length=500)
     employees_path: str = Field(default="/api/v1/hr/integration/employees", max_length=300)
+    attendance_path: str = Field(
+        default="/api/v1/hr/integration/attendance", max_length=300
+    )
     page_size: int = Field(default=100, ge=1, le=500)
     api_key: str | None = Field(default=None, max_length=500)
 
@@ -193,12 +197,15 @@ class HrmsIntegrationTestResponse(BaseModel):
     sample_count: int
     message: str
     sample: list[HrmsIntegrationTestSample] = Field(default_factory=list)
+    attendance_total: int = 0
+    attendance_sample_count: int = 0
 
 
 class HrmsIntegrationSyncResponse(BaseModel):
     fetched: int
     employees_created: int
     employees_updated: int
+    employees_unchanged: int = 0
     employees_skipped: int
     employee_count: int
     created: int
@@ -206,6 +213,9 @@ class HrmsIntegrationSyncResponse(BaseModel):
     updated: int
     deactivated: int
     skipped: int
+    attendance_fetched: int = 0
+    attendance_upserted: int = 0
+    attendance_skipped: int = 0
 
 
 class HrmsLeaveBalanceItem(BaseModel):
@@ -431,8 +441,14 @@ class EmailComposeRequest(BaseModel):
 
 
 class DeviceTokenRegisterRequest(BaseModel):
-    token: str
+    # Web Push subscription JSON can be ~1–2 KB.
+    token: str = Field(min_length=8, max_length=8192)
     platform: str = "web"
+
+
+class WebPushVapidPublicKeyResponse(BaseModel):
+    public_key: str
+    configured: bool
 
 
 class NotificationInboxItemResponse(BaseModel):

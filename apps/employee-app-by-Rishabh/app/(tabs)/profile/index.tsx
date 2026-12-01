@@ -104,6 +104,7 @@ export default function ProfileScreen() {
     <Screen
       scroll
       tabClearance
+      animateEntrance={false}
       header={<AppHeader title="Profile" name={me?.display_name} />}
       contentStyle={styles.content}
     >

@@ -50,7 +50,7 @@ export default function ChangePasswordScreen() {
   }
 
   return (
-    <Screen scroll header={<SubHeader title="Change password" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Change password" />} contentStyle={styles.content}>
       <View style={styles.form}>
         <TextField
           label="Current password"

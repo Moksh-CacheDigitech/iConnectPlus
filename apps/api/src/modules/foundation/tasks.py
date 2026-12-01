@@ -7,6 +7,7 @@ from database.session import SessionLocal
 from modules.foundation.models.notification import NtfDelivery, NtfEvent
 from modules.foundation.repository.base import utcnow
 from modules.foundation.service.engines.email_delivery_engine import EmailDeliveryEngine
+from modules.platform.celery_idempotent import system_job
 from workers.celery_app import celery_app
 
 
@@ -51,6 +52,11 @@ def send_notification_task(
                 send_expo_push,
             )
             from modules.foundation.service.fcm_client import is_fcm_configured, send_fcm_push
+            from modules.foundation.service.web_push_client import (
+                is_web_push_configured,
+                is_web_push_subscription,
+                send_web_push,
+            )
 
             # Employee app registers Expo tokens (iOS + Android EAS builds).
             if push_token and is_expo_push_token(push_token):
@@ -87,6 +93,67 @@ def send_notification_task(
                     delivery.provider_response = json.dumps(
                         {
                             "provider": "expo",
+                            "platform": platform,
+                            "error": str(exc),
+                        }
+                    )
+                    delivery.status = "failed"
+                    delivery.delivered_at = None
+                    event.status = "failed"
+                    db.commit()
+                    return {
+                        "status": "failed",
+                        "event_id": event_id,
+                        "channel": "push",
+                        "error": str(exc),
+                    }
+            elif push_token and is_web_push_subscription(push_token):
+                if not is_web_push_configured():
+                    delivery.provider_response = json.dumps(
+                        {
+                            "provider": "web_push",
+                            "platform": platform,
+                            "error": "VAPID keys not configured",
+                        }
+                    )
+                    delivery.status = "failed"
+                    delivery.delivered_at = None
+                    event.status = "failed"
+                    db.commit()
+                    return {
+                        "status": "failed",
+                        "event_id": event_id,
+                        "channel": "push",
+                        "error": "vapid_not_configured",
+                    }
+                try:
+                    web_resp = send_web_push(
+                        subscription_json=push_token,
+                        title=title,
+                        body=body,
+                        data=data,
+                    )
+                    delivery.provider_response = json.dumps(
+                        {
+                            "provider": "web_push",
+                            "platform": platform,
+                            "response": web_resp,
+                        }
+                    )
+                    if not web_resp.get("ok", True):
+                        delivery.status = "failed"
+                        delivery.delivered_at = None
+                        event.status = "failed"
+                        db.commit()
+                        return {
+                            "status": "failed",
+                            "event_id": event_id,
+                            "channel": "push",
+                        }
+                except Exception as exc:
+                    delivery.provider_response = json.dumps(
+                        {
+                            "provider": "web_push",
                             "platform": platform,
                             "error": str(exc),
                         }
@@ -152,7 +219,7 @@ def send_notification_task(
                         "platform": platform,
                         "token_suffix": (push_token or "")[-8:],
                         "message": (
-                            "Push queued (no Expo token and FCM_SERVER_KEY not configured)"
+                            "Push queued (no Expo/Web Push token and FCM_SERVER_KEY not configured)"
                         ),
                     }
                 )
@@ -176,3 +243,85 @@ def send_notification_task(
 def workflow_escalation_stub() -> dict:
     """Stub for SLA-based workflow escalation - full logic in Sprint 2+."""
     return {"status": "stub", "escalated": 0}
+
+
+@celery_app.task(name="foundation.hrms_integration_sync")
+@system_job("foundation.hrms_integration_sync", window="hour")
+def hrms_integration_sync() -> dict:
+    """Hourly pull: remote HRMS employees + attendance → ERP masters / logins / punches."""
+    from modules.foundation.service.hrms_integration_settings_service import (
+        HrmsIntegrationSettingsService,
+    )
+
+    db = SessionLocal()
+    try:
+        tenant_ids = HrmsIntegrationSettingsService.list_configured_tenant_ids(db)
+        synced = 0
+        errors: list[dict[str, str]] = []
+        for tenant_id in tenant_ids:
+            try:
+                HrmsIntegrationSettingsService(db).sync(
+                    tenant_id=tenant_id,
+                    actor_user_id=None,
+                )
+                db.commit()
+                synced += 1
+            except Exception as exc:  # noqa: BLE001 — continue other tenants
+                db.rollback()
+                errors.append({"tenant_id": str(tenant_id), "error": str(exc)})
+        return {
+            "status": "ok",
+            "tenants": len(tenant_ids),
+            "synced": synced,
+            "errors": errors,
+        }
+    finally:
+        db.close()
+
+
+@celery_app.task(
+    name="foundation.hrms_attendance_sync",
+    expires=12,
+    soft_time_limit=45,
+    time_limit=60,
+)
+def hrms_attendance_sync() -> dict:
+    """Near-realtime biometric attendance pull (every ~15s via Celery beat).
+
+    Idempotent upserts by employee+date. No hour window — must run each tick.
+    """
+    from modules.foundation.service.hrms_integration_settings_service import (
+        HrmsIntegrationSettingsService,
+    )
+
+    db = SessionLocal()
+    try:
+        tenant_ids = HrmsIntegrationSettingsService.list_configured_tenant_ids(db)
+        synced = 0
+        fetched = upserted = skipped = 0
+        errors: list[dict[str, str]] = []
+        for tenant_id in tenant_ids:
+            try:
+                f, u, s = HrmsIntegrationSettingsService(db).sync_attendance_only(
+                    tenant_id=tenant_id,
+                    actor_user_id=None,
+                )
+                db.commit()
+                synced += 1
+                fetched += f
+                upserted += u
+                skipped += s
+            except Exception as exc:  # noqa: BLE001 — continue other tenants
+                db.rollback()
+                errors.append({"tenant_id": str(tenant_id), "error": str(exc)})
+        return {
+            "status": "ok",
+            "tenants": len(tenant_ids),
+            "synced": synced,
+            "fetched": fetched,
+            "upserted": upserted,
+            "skipped": skipped,
+            "errors": errors,
+        }
+    finally:
+        db.close()

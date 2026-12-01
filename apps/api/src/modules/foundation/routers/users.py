@@ -63,6 +63,7 @@ def get_hrms_integration_settings(
         data=HrmsIntegrationSettingsResponse(
             base_url=view.base_url,
             employees_path=view.employees_path,
+            attendance_path=view.attendance_path,
             page_size=view.page_size,
             has_api_key=view.has_api_key,
             api_key_masked=view.api_key_masked,
@@ -86,6 +87,7 @@ def upsert_hrms_integration_settings(
         actor_id=ctx.user_id,
         base_url=body.base_url,
         employees_path=body.employees_path,
+        attendance_path=body.attendance_path,
         page_size=body.page_size,
         api_key=body.api_key,
     )
@@ -95,6 +97,7 @@ def upsert_hrms_integration_settings(
         data=HrmsIntegrationSettingsResponse(
             base_url=view.base_url,
             employees_path=view.employees_path,
+            attendance_path=view.attendance_path,
             page_size=view.page_size,
             has_api_key=view.has_api_key,
             api_key_masked=view.api_key_masked,
@@ -122,6 +125,8 @@ def test_hrms_integration(
             sample_count=result.sample_count,
             message=result.message,
             sample=[HrmsIntegrationTestSample(**row) for row in result.sample],
+            attendance_total=result.attendance_total,
+            attendance_sample_count=result.attendance_sample_count,
         ),
     )
 
@@ -134,7 +139,7 @@ def sync_hrms_integration(
     ctx: Annotated[TenantContext, Depends(require_permission("foundation.user:update"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> APIResponse[HrmsIntegrationSyncResponse]:
-    """Fetch employees from the configured remote HRMS API, upsert masters, then sync logins."""
+    """Fetch employees + attendance from remote HRMS, upsert masters/logins/attendance."""
     UserService(db).require_erp_admin(ctx.tenant_id, ctx.user_id)
     result = HrmsIntegrationSettingsService(db).sync(
         tenant_id=ctx.tenant_id,
@@ -142,11 +147,12 @@ def sync_hrms_integration(
     )
     db.commit()
     return APIResponse(
-        message="HRMS API employees synced",
+        message="HRMS API employees and attendance synced",
         data=HrmsIntegrationSyncResponse(
             fetched=result.fetched,
             employees_created=result.employees_created,
             employees_updated=result.employees_updated,
+            employees_unchanged=result.employees_unchanged,
             employees_skipped=result.employees_skipped,
             employee_count=result.user_sync.employee_count,
             created=result.user_sync.created,
@@ -154,6 +160,9 @@ def sync_hrms_integration(
             updated=result.user_sync.updated,
             deactivated=result.user_sync.deactivated,
             skipped=result.user_sync.skipped,
+            attendance_fetched=result.attendance_fetched,
+            attendance_upserted=result.attendance_upserted,
+            attendance_skipped=result.attendance_skipped,
         ),
     )
 

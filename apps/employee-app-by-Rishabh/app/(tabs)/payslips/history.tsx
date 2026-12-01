@@ -76,7 +76,7 @@ export default function PayslipHistoryScreen() {
   const average = filtered.length ? Math.round(annual / filtered.length) : 0;
 
   return (
-    <Screen scroll header={<SubHeader title="Salary History" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Salary History" />} contentStyle={styles.content}>
       <View style={styles.privacyRow}>
         <Pressable
           accessibilityLabel="Toggle privacy"
@@ -156,7 +156,7 @@ export default function PayslipHistoryScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingTop: 16, paddingBottom: 32, gap: 16 },
+  content: { paddingTop: 16, gap: 16 },
   privacyRow: { alignItems: "flex-end" },
   eyeButton: {
     width: 40,

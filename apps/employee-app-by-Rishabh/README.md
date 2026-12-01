@@ -1,7 +1,11 @@
 # Employee App by Rishabh (Expo)
 
 React Native + Expo Router (SDK 58) app for Employee Self-Service (ESS). It is the
-native counterpart of the `apps/employee-app` PWA and covers the same screens.
+Expo/React Native ESS app (store builds + **Android PWA** from the same codebase).
+
+- **iOS:** App Store build  
+- **Android (until Play approval):** installable PWA — same screens/UI via `react-native-web`  
+  See [docs/ANDROID_PWA.md](./docs/ANDROID_PWA.md)
 
 ## Quick start
 
@@ -11,6 +15,8 @@ npm install --legacy-peer-deps
 cp .env.example .env
 npm run start:tunnel   # Expo Go over a tunnel (phone on any network)
 npm start              # Expo Go over LAN (phone on the same Wi-Fi)
+npm run web            # Same UI in browser (PWA preview)
+npm run export:web     # Static web build → dist/
 ```
 
 Scan the QR code with Expo Go (Android) or the Camera app (iOS).
@@ -47,19 +53,24 @@ password), approvals, notifications, announcements, documents, compliance,
 support, meeting rooms, assets (scan/report), training, performance,
 separation, timesheet, roster, onboarding, face verify, biometric lock, offline.
 
-## EAS / Google Play
+## EAS / App Store / Play / OTA
 
-Full Play Console checklist: [docs/PLAY_STORE_SUBMIT.md](./docs/PLAY_STORE_SUBMIT.md)
+Release runbook (store review vs OTA): [docs/EAS_RELEASE.md](./docs/EAS_RELEASE.md)  
+Play Console checklist: [docs/PLAY_STORE_SUBMIT.md](./docs/PLAY_STORE_SUBMIT.md)  
+Force-update after a store release: [docs/FORCE_UPDATE.md](./docs/FORCE_UPDATE.md)
 
 ```bash
 npx eas-cli@latest login
 
+# App Store (build IPA + submit to ASC) — iConnect+
+npm run release:ios
+
+# Play (AAB + draft/internal submit)
+npm run release:android
+
+# JS/UI-only hot update (no store review; needs production binary with expo-updates)
+npm run update:production -- --message "describe the fix"
+
 # Internal QA APK
 npx eas-cli@latest build --profile preview --platform android
-
-# Play Store upload (AAB)
-npx eas-cli@latest build --profile production --platform android
-
-# After Play API service-account credentials are linked in EAS:
-npx eas-cli@latest submit --profile production --platform android --latest
 ```

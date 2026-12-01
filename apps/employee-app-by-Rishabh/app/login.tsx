@@ -3,10 +3,12 @@ import { Redirect, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -26,7 +28,7 @@ import { ApiClientError, authService } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import { colors, radii } from "@/theme/colors";
 import { elevation } from "@/theme/elevation";
-import { gradients } from "@/theme/tokens";
+import { GUTTER, gradients } from "@/theme/tokens";
 import { env } from "@/utils/env";
 
 /** Shared ESS portal company code — same for every employee. */
@@ -176,7 +178,11 @@ export default function LoginScreen() {
   }
 
   return (
-    <Screen scroll contentStyle={styles.content} style={styles.screen}>
+    <Screen
+      animateEntrance={false}
+      contentStyle={styles.screenBody}
+      style={styles.screen}
+    >
       <LinearGradient
         colors={gradients.heroWash}
         start={{ x: 0.5, y: 0 }}
@@ -187,96 +193,150 @@ export default function LoginScreen() {
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : undefined}
         style={styles.flex}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 8 : 0}
       >
-        <View style={styles.hero}>
-          <BrandMark size={72} style={styles.logo} />
-          <Text style={styles.product}>iConnect+</Text>
-          <Text style={styles.title}>Welcome back</Text>
-          <Text style={styles.subtitle}>
-            Sign in with your work email to continue.
-          </Text>
-        </View>
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="always"
+          keyboardDismissMode={
+            Platform.OS === "ios" ? "interactive" : "on-drag"
+          }
+          showsVerticalScrollIndicator={false}
+          bounces
+          // Do NOT wrap inputs in TouchableWithoutFeedback — on Android /
+          // Chrome PWA that steals focus and the keyboard never opens.
+        >
+          <View style={styles.dismissArea}>
+            <Pressable onPress={Keyboard.dismiss} accessible={false}>
+              <View style={styles.hero}>
+                <BrandMark size={72} style={styles.logo} />
+                <Text style={styles.product}>iConnect+</Text>
+                <Text style={styles.title}>Welcome back</Text>
+                <Text style={styles.subtitle}>
+                  Sign in with your work email to continue.
+                </Text>
+              </View>
+            </Pressable>
 
-        <View style={styles.formCard}>
-          <View style={styles.form}>
-            <TextField
-              label="Company code"
-              value={ESS_COMPANY_CODE}
-              editable={false}
-              selectTextOnFocus={false}
-            />
-            <TextField
-              label="Work email"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="email-address"
-              value={email}
-              onChangeText={setEmail}
-              placeholder="name@company.com"
-            />
-            <TextField
-              label="Password"
-              secureTextEntry
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Enter your password"
-              onSubmitEditing={() => void onSignIn()}
-            />
-            <Text style={styles.hint}>
-              First-time password is your employee code + date of birth
-              (DDMMYYYY). You will be asked to change it after sign-in.
-            </Text>
+            <View style={styles.formCard} collapsable={false}>
+              <View style={styles.form} collapsable={false}>
+                <TextField
+                  label="Company code"
+                  value={ESS_COMPANY_CODE}
+                  editable={false}
+                  selectTextOnFocus={false}
+                />
+                <TextField
+                  label="Work email"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="email-address"
+                  textContentType="username"
+                  autoComplete="email"
+                  importantForAutofill="yes"
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder="name@company.com"
+                  returnKeyType="next"
+                  blurOnSubmit={false}
+                />
+                <TextField
+                  label="Password"
+                  secureTextEntry
+                  textContentType="password"
+                  autoComplete="password"
+                  importantForAutofill="yes"
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="Enter your password"
+                  returnKeyType="go"
+                  onSubmitEditing={() => void onSignIn()}
+                />
+                <Text style={styles.hint}>
+                  First-time password is your employee code + date of birth
+                  (DDMMYYYY). You will be asked to change it after sign-in.
+                </Text>
 
-            <View style={styles.row}>
-              <Pressable
-                onPress={() => setRememberMe((v) => !v)}
-                style={styles.remember}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: rememberMe }}
-              >
-                <View style={[styles.checkbox, rememberMe && styles.checkboxOn]}>
-                  {rememberMe ? <Text style={styles.checkMark}>✓</Text> : null}
+                <View style={styles.row}>
+                  <Pressable
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setRememberMe((v) => !v);
+                    }}
+                    style={styles.remember}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: rememberMe }}
+                  >
+                    <View
+                      style={[
+                        styles.checkbox,
+                        rememberMe && styles.checkboxOn,
+                      ]}
+                    >
+                      {rememberMe ? (
+                        <Text style={styles.checkMark}>✓</Text>
+                      ) : null}
+                    </View>
+                    <Text style={styles.rememberLabel}>Remember me</Text>
+                  </Pressable>
                 </View>
-                <Text style={styles.rememberLabel}>Remember me</Text>
-              </Pressable>
+
+                {error ? <ErrorBox>{error}</ErrorBox> : null}
+                <Button
+                  title="Sign In"
+                  loading={loading}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    void onSignIn();
+                  }}
+                />
+              </View>
             </View>
 
-            {error ? <ErrorBox>{error}</ErrorBox> : null}
-            <Button
-              title="Sign In"
-              loading={loading}
-              onPress={() => void onSignIn()}
-            />
+            <Pressable onPress={Keyboard.dismiss} accessible={false}>
+              <View style={styles.footer}>
+                <Text style={styles.footerText}>
+                  Need an account?{" "}
+                  <Text style={styles.footerLink}>Contact HR</Text>
+                </Text>
+              </View>
+
+              <View style={styles.legal}>
+                <Pressable
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    router.push("/privacy");
+                  }}
+                >
+                  <Text style={styles.legalLink}>Privacy Policy</Text>
+                </Pressable>
+                <Text style={styles.legalDot}>·</Text>
+                <Pressable
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    router.push("/terms");
+                  }}
+                >
+                  <Text style={styles.legalLink}>Terms</Text>
+                </Pressable>
+                <Text style={styles.legalDot}>·</Text>
+                <Pressable
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    void Linking.openURL(
+                      env.supportEmail.startsWith("mailto:")
+                        ? env.supportEmail
+                        : `mailto:${env.supportEmail}`,
+                    );
+                  }}
+                >
+                  <Text style={styles.legalLink}>Support</Text>
+                </Pressable>
+              </View>
+            </Pressable>
           </View>
-        </View>
-
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>
-            Need an account? <Text style={styles.footerLink}>Contact HR</Text>
-          </Text>
-        </View>
-
-        <View style={styles.legal}>
-          <Pressable onPress={() => router.push("/privacy")}>
-            <Text style={styles.legalLink}>Privacy Policy</Text>
-          </Pressable>
-          <Text style={styles.legalDot}>·</Text>
-          <Pressable onPress={() => router.push("/terms")}>
-            <Text style={styles.legalLink}>Terms</Text>
-          </Pressable>
-          <Text style={styles.legalDot}>·</Text>
-          <Pressable
-            onPress={() =>
-              void Linking.openURL(
-                env.supportEmail.startsWith("mailto:")
-                  ? env.supportEmail
-                  : `mailto:${env.supportEmail}`,
-              )
-            }
-          >
-            <Text style={styles.legalLink}>Support</Text>
-          </Pressable>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </Screen>
   );
@@ -284,8 +344,25 @@ export default function LoginScreen() {
 
 const styles = StyleSheet.create({
   screen: { backgroundColor: colors.background },
+  screenBody: {
+    flex: 1,
+    minHeight: 0,
+    paddingHorizontal: 0,
+    paddingBottom: 0,
+  },
   flex: { flex: 1 },
-  content: { paddingTop: 28, justifyContent: "center", position: "relative" },
+  content: {
+    flexGrow: 1,
+    justifyContent: "center",
+    paddingHorizontal: GUTTER,
+    paddingTop: 28,
+    paddingBottom: 32,
+    position: "relative",
+  },
+  dismissArea: {
+    flexGrow: 1,
+    justifyContent: "center",
+  },
   wash: {
     position: "absolute",
     top: 0,

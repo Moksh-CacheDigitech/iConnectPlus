@@ -56,12 +56,21 @@ def decrypt_field(value: str | None) -> str | None:
     if value is None or value == "":
         return value
     if value.startswith(_PREFIX):
-        return _cipher().decrypt(value.removeprefix(_PREFIX).encode("utf-8")).decode("utf-8")
+        try:
+            return _cipher().decrypt(value.removeprefix(_PREFIX).encode("utf-8")).decode("utf-8")
+        except Exception as exc:
+            # Wrong FIELD_ENCRYPTION_KEYS / JWT after DB clone, or corrupt ciphertext.
+            logger.warning("decrypt_field failed for enc:v1 value: %s", exc)
+            return None
     if value.startswith(_LEGACY_HMAC_PREFIX):
         # Pre-fix fallback format stored the plaintext base64-encoded.
         parts = value.split(":", 3)
         if len(parts) == 4:
-            return base64.urlsafe_b64decode(parts[3].encode()).decode("utf-8")
+            try:
+                return base64.urlsafe_b64decode(parts[3].encode()).decode("utf-8")
+            except Exception as exc:
+                logger.warning("decrypt_field failed for legacy hmac value: %s", exc)
+                return None
     return value
 
 

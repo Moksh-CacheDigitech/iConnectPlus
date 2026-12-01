@@ -180,6 +180,56 @@ class Settings(BaseSettings):
             "App Store / Play reviewers can exercise attendance from anywhere."
         ),
     )
+    # Employee mobile/PWA force-update policy (public GET /ess/app-version).
+    # Empty min version = do not force. Semver strings, e.g. "1.0.1".
+    ess_min_app_version: str = Field(
+        default="",
+        alias="ESS_MIN_APP_VERSION",
+        description="Minimum native (iOS/Android) app version required to use the app.",
+    )
+    ess_latest_app_version: str = Field(
+        default="",
+        alias="ESS_LATEST_APP_VERSION",
+        description="Latest published native app version (informational / soft prompts).",
+    )
+    ess_min_ios_build: str = Field(
+        default="",
+        alias="ESS_MIN_IOS_BUILD",
+        description="Optional minimum iOS CFBundleVersion (build number).",
+    )
+    ess_min_android_version_code: str = Field(
+        default="",
+        alias="ESS_MIN_ANDROID_VERSION_CODE",
+        description="Optional minimum Android versionCode.",
+    )
+    ess_min_web_build: str = Field(
+        default="",
+        alias="ESS_MIN_WEB_BUILD",
+        description="Minimum PWA/web build id (soft by default; hard if ESS_FORCE_WEB_UPDATE).",
+    )
+    ess_force_web_update: bool = Field(
+        default=False,
+        alias="ESS_FORCE_WEB_UPDATE",
+        description="When true, PWA below min web/native version is hard-blocked like store apps.",
+    )
+    ess_ios_store_url: str = Field(
+        default="https://apps.apple.com/app/id6838875125",
+        alias="ESS_IOS_STORE_URL",
+        description="App Store product page for the employee app.",
+    )
+    ess_android_store_url: str = Field(
+        default=(
+            "https://play.google.com/store/apps/details?"
+            "id=com.iconnectplusin.employeeportal"
+        ),
+        alias="ESS_ANDROID_STORE_URL",
+        description="Play Store product page for the employee app.",
+    )
+    ess_update_message: str = Field(
+        default="Please update the app to continue.",
+        alias="ESS_UPDATE_MESSAGE",
+        description="Blocking / soft-update copy shown in the employee app.",
+    )
 
     opensearch_url: str = Field(
         default="http://172.16.200.26:9200",
@@ -199,13 +249,14 @@ class Settings(BaseSettings):
         alias="PII_ENCRYPTION_KEY",
     )
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
-    # Long-lived by default so local/demo sessions are not cut short mid-work.
-    # Override via env for production hardening.
+    # Long-lived by default so ESS mobile/PWA stay signed in (sliding refresh).
+    # Prod Coolify must NOT override these to short values (e.g. 30 min) or users
+    # appear to "randomly" log out when refresh races / UA bind fail.
     jwt_access_token_expire_minutes: int = Field(
-        default=10080, alias="JWT_ACCESS_TOKEN_EXPIRE_MINUTES"
-    )
-    jwt_refresh_token_expire_days: int = Field(default=30, alias="JWT_REFRESH_TOKEN_EXPIRE_DAYS")
-    session_ttl_seconds: int = Field(default=604800, alias="SESSION_TTL_SECONDS")
+        default=43200, alias="JWT_ACCESS_TOKEN_EXPIRE_MINUTES"
+    )  # 30 days
+    jwt_refresh_token_expire_days: int = Field(default=365, alias="JWT_REFRESH_TOKEN_EXPIRE_DAYS")
+    session_ttl_seconds: int = Field(default=31536000, alias="SESSION_TTL_SECONDS")  # 365 days
     login_rate_limit: int = Field(default=0, alias="LOGIN_RATE_LIMIT")
     login_rate_window_seconds: int = Field(default=900, alias="LOGIN_RATE_WINDOW_SECONDS")
     # Global API rate limit per client IP (0 disables). Keep 0 locally — home dashboard
@@ -232,18 +283,20 @@ class Settings(BaseSettings):
     jwt_privileged_access_token_expire_minutes: int = Field(
         default=15, alias="JWT_PRIVILEGED_ACCESS_TOKEN_EXPIRE_MINUTES"
     )
-    # Bind access tokens to the session's User-Agent / IP on every request.
-    access_bind_user_agent: bool = Field(default=True, alias="ACCESS_BIND_USER_AGENT")
+    # Bind access tokens to User-Agent / IP. Default off — Expo/PWA UA strings
+    # change across updates and were forcing mid-day re-login for employees.
+    access_bind_user_agent: bool = Field(default=False, alias="ACCESS_BIND_USER_AGENT")
     access_bind_ip: bool = Field(default=False, alias="ACCESS_BIND_IP")
     # Refresh-token reuse detection: presenting a revoked refresh kills the session family.
+    # Concurrent mobile refreshes use a short grace window in AuthService.refresh.
     refresh_reuse_detection: bool = Field(default=True, alias="REFRESH_REUSE_DETECTION")
     # Reject well-known demo passwords when false. Default true for local DX;
     # production / VAPT hosts must set ALLOW_DEMO_LOGIN=false.
     allow_demo_login: bool = Field(default=True, alias="ALLOW_DEMO_LOGIN")
     # Interactive OpenAPI /docs — off by default even in development (VAPT).
     enable_api_docs: bool = Field(default=False, alias="ENABLE_API_DOCS")
-    # Bind refresh tokens to User-Agent (and optionally IP) to reduce token replay (VAPT session hijack).
-    session_bind_user_agent: bool = Field(default=True, alias="SESSION_BIND_USER_AGENT")
+    # Bind refresh to User-Agent / IP. Default off for ESS mobile/PWA persistence.
+    session_bind_user_agent: bool = Field(default=False, alias="SESSION_BIND_USER_AGENT")
     session_bind_ip: bool = Field(default=False, alias="SESSION_BIND_IP")
     # Auth cookie names (HttpOnly) - preferred over localStorage.
     auth_cookie_access: str = Field(default="erp_access_token", alias="AUTH_COOKIE_ACCESS")
@@ -256,6 +309,23 @@ class Settings(BaseSettings):
     app_timezone: str = Field(default="Asia/Kolkata", alias="APP_TIMEZONE")
     # Push notifications (legacy FCM). Leave empty to keep stub deliveries.
     fcm_server_key: str | None = Field(default=None, alias="FCM_SERVER_KEY")
+    # Web Push (PWA) — VAPID. Dev defaults work for LAN; regenerate for production.
+    # Generate: python scripts/generate_vapid_keys.py
+    vapid_public_key: str = Field(
+        default=(
+            "BEfQDcHGGiHQVstj_nA4hXNk8GHwDN7oj-U-OJuI8YglXuQ9VNP1KBh4jPtrsR2sJUXmImPczmAg3_j_aU3z_Xg"
+        ),
+        alias="VAPID_PUBLIC_KEY",
+    )
+    vapid_private_key: str = Field(
+        default="f6OxMayfU7jHDStAValJr7qVubXFeCeP4kFNXEoucHY",
+        alias="VAPID_PRIVATE_KEY",
+    )
+    vapid_subject: str = Field(
+        default="mailto:ops@iconnectplus.in",
+        alias="VAPID_SUBJECT",
+    )
+    web_push_ttl_seconds: int = Field(default=86_400, alias="WEB_PUSH_TTL_SECONDS")
 
     # Notification Engine email channel delivers through SMTP_* below.
     # sync = deliver in-request (local/dev); async = Celery only

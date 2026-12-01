@@ -39,6 +39,8 @@ type RequestOptions = Omit<RequestInit, "body"> & {
   body?: unknown;
   auth?: boolean;
   query?: Record<string, string | number | boolean | null | undefined>;
+  /** Override API base (e.g. direct :8000 for long-running sync). */
+  baseUrl?: string;
   /** Internal: skip one refresh retry to avoid loops. */
   _retried?: boolean;
   /** Internal: skip one API-base failover retry. */
@@ -190,6 +192,7 @@ async function apiClientExecute<T>(
     headers,
     auth = true,
     query,
+    baseUrl,
     _retried,
     _apiFailover,
     _cookieOnly,
@@ -203,10 +206,11 @@ async function apiClientExecute<T>(
   const sentBearer = Boolean(token);
 
   await ensureApiBase();
+  const requestBase = baseUrl?.replace(/\/+$/, "") || getApiUrl();
 
   let response: Response;
   try {
-    response = await fetch(buildUrl(path, query), {
+    response = await fetch(buildUrl(path, query, requestBase), {
       ...rest,
       headers: {
         "Content-Type": "application/json",
@@ -233,14 +237,19 @@ async function apiClientExecute<T>(
   try {
     payload = (await response.json()) as ApiResponse<T> | ErrorResponse;
   } catch {
+    const isLongSync = path.includes("/hrms-integration/sync");
     const hint =
       response.status === 413
         ? "Upload is too large for the proxy. Try a smaller file."
         : response.status === 422
           ? "Server rejected the upload (validation or antivirus). Try again with a smaller PDF."
-          : response.status >= 500
-            ? "Server error while saving. Try again."
-            : "Invalid API response";
+          : response.status === 502 || response.status === 504 || isLongSync
+            ? isLongSync
+              ? "HRMS sync took too long for the web proxy. Retry — the API may still finish in the background."
+              : "Gateway timeout. The request took too long; try again."
+            : response.status >= 500
+              ? "Server error while saving. Try again."
+              : "Invalid API response";
     throw new ApiClientError(hint, response.status);
   }
 

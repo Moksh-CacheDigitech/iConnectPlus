@@ -55,7 +55,7 @@ export default function LeaveDetailScreen() {
   }
 
   return (
-    <Screen scroll header={<SubHeader title="Leave detail" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Leave detail" />} contentStyle={styles.content}>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       {row ? (
         <Card style={{ gap: 10 }}>

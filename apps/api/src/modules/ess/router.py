@@ -14,8 +14,10 @@ from modules.ess.dependencies import get_db, get_tenant_context
 from modules.ess.feed_service import EssFeedService
 from modules.ess.story_service import EssStoryService
 from modules.ess.task_service import EssTaskService
+from modules.ess.app_version_service import EssAppVersionService
 from modules.ess.schemas import (
     EssAnnouncementItem,
+    EssAppVersionPolicy,
     EssApprovalItem,
     EssAssetDetail,
     EssAssetItem,
@@ -72,6 +74,7 @@ from modules.ess.schemas import (
     EssCompoffCreate,
     EssCompoffResponse,
     EssDeviceTokenRegister,
+    EssWebPushVapidPublicKeyResponse,
     EssPayslipDetail,
     EssPayslipSummary,
     EssPerformanceItem,
@@ -99,11 +102,23 @@ from modules.ess.integration_router import ess_integration_router
 from modules.ess.service import EssService
 from modules.foundation.domain.value_objects import TenantContext
 from modules.foundation.schemas import HrmsUserProfileResponse
+from security.public_routes import optional_authentication
 from shared.schemas import APIResponse
 
 ess_router = APIRouter(prefix="/ess", tags=["Employee Self-Service"])
 ess_router.include_router(ess_admin_router)
 ess_router.include_router(ess_integration_router)
+
+
+@ess_router.get("/app-version", response_model=APIResponse[EssAppVersionPolicy])
+def get_app_version_policy(
+    _: Annotated[None, Depends(optional_authentication)],
+):
+    """Public min/latest version + store URLs for native force-update / PWA soft prompt."""
+    return APIResponse(
+        message="OK",
+        data=EssAppVersionService().get_policy(),
+    )
 
 
 @ess_router.get("/me", response_model=APIResponse[EssMeResponse])
@@ -440,6 +455,28 @@ def create_ess_compoff(
             requested_days=float(row.requested_days),
             reason=row.reason,
             status=row.status,
+        ),
+    )
+
+
+@ess_router.get(
+    "/push/vapid-public-key",
+    response_model=APIResponse[EssWebPushVapidPublicKeyResponse],
+)
+def ess_vapid_public_key(
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+):
+    """VAPID public key for ESS PWA PushManager.subscribe (same keys as foundation)."""
+    _ = ctx
+    from core.config import settings
+    from modules.foundation.service.web_push_client import is_web_push_configured
+
+    configured = is_web_push_configured()
+    return APIResponse(
+        message="VAPID public key",
+        data=EssWebPushVapidPublicKeyResponse(
+            public_key=(settings.vapid_public_key or "").strip() if configured else "",
+            configured=configured,
         ),
     )
 

@@ -64,7 +64,7 @@ export default function PayslipDetailScreen() {
   }
 
   return (
-    <Screen scroll header={<SubHeader title="Payslip" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Payslip" />} contentStyle={styles.content}>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       {row ? (
         <>

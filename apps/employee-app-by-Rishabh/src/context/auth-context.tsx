@@ -7,12 +7,20 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { AppState, type AppStateStatus } from "react-native";
 import { hydrateAuth, isAuthenticated } from "@/lib/auth";
 import { clearSessionUnlock, markSessionUnlocked } from "@/lib/biometric";
+import { prefetchEssSnapshots } from "@/lib/ess-snapshot-cache";
 import { hydrateFaceAuth } from "@/lib/face-auth";
-import { authService } from "@/services/api-client";
+import { ApiClientError, authService } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type { EssMe } from "@/types/api";
+
+function warmSnapshots(profile: EssMe | null | undefined) {
+  const employeeId = profile?.employee_id;
+  if (!employeeId) return;
+  void prefetchEssSnapshots(employeeId);
+}
 
 type AuthStatus = "loading" | "signedOut" | "signedIn";
 
@@ -35,6 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const res = await essService.me();
       setMe(res.data);
+      warmSnapshots(res.data);
       return res.data;
     } catch {
       setMe(null);
@@ -66,22 +75,62 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setStatus("signedOut");
         return;
       }
+      // Ensure a usable access token before the first profile call.
+      const refreshResult = await authService.refreshSession();
+      if (cancelled) return;
+      // Only "rejected" means refresh token is dead. "unavailable" (network)
+      // must keep the persisted session so PWA/mobile do not bounce to login.
+      if (refreshResult === "rejected" || !isAuthenticated()) {
+        clearSessionUnlock();
+        setMe(null);
+        setStatus("signedOut");
+        return;
+      }
       try {
         const res = await essService.me();
         if (cancelled) return;
         setMe(res.data);
         setStatus("signedIn");
-      } catch {
+        warmSnapshots(res.data);
+      } catch (err) {
         if (cancelled) return;
-        await authService.logout();
+        const authFailed =
+          err instanceof ApiClientError &&
+          (err.status === 401 || err.status === 403);
+        // Only force re-login when the server rejected auth and we no longer
+        // hold a refresh token. Network blips keep the persisted session.
+        if (authFailed && !isAuthenticated()) {
+          clearSessionUnlock();
+          setMe(null);
+          setStatus("signedOut");
+          return;
+        }
         setMe(null);
-        setStatus("signedOut");
+        setStatus("signedIn");
       }
     })();
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // Silent refresh when app/PWA returns to foreground — avoids expired-access 401s.
+  useEffect(() => {
+    if (status !== "signedIn") return;
+    const onChange = (state: AppStateStatus) => {
+      if (state !== "active") return;
+      void (async () => {
+        const result = await authService.refreshSession();
+        if (result === "rejected") {
+          clearSessionUnlock();
+          setMe(null);
+          setStatus("signedOut");
+        }
+      })();
+    };
+    const sub = AppState.addEventListener("change", onChange);
+    return () => sub.remove();
+  }, [status]);
 
   const value = useMemo(
     () => ({ status, me, refreshMe, signOut, completeSignIn }),

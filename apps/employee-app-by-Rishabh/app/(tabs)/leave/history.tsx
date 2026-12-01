@@ -72,7 +72,7 @@ export default function LeaveHistoryScreen() {
   const groups = useMemo(() => groupByMonth(filtered), [filtered]);
 
   return (
-    <Screen scroll header={<SubHeader title="Leave History" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Leave History" />} contentStyle={styles.content}>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       <SearchField
         value={query}
@@ -165,7 +165,7 @@ function groupByMonth(rows: EssLeaveRequest[]) {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingTop: 16, paddingBottom: 32, gap: 16 },
+  content: { paddingTop: 16, gap: 16 },
   group: { gap: 8 },
   groupLabel: {
     paddingHorizontal: 2,

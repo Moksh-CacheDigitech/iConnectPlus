@@ -2,11 +2,19 @@
   "expo": {
     "name": "iConnect+",
     "slug": "employee-app-by-rishabh",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "employeeportal",
     "userInterfaceStyle": "light",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/29a70c4a-fdf9-4483-b0cf-7ac1716d022d",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.iconnectplusin.employeeportal",
@@ -56,6 +64,7 @@
       },
       "package": "com.iconnectplusin.employeeportal",
       "googleServicesFile": "./google-services.json",
+      "softwareKeyboardLayoutMode": "resize",
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
@@ -79,11 +88,20 @@
     "web": {
       "bundler": "metro",
       "output": "single",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/favicon.png",
+      "name": "iConnect+",
+      "shortName": "iConnect+",
+      "description": "Employee Self-Service — attendance, leave, payslips, and workplace",
+      "themeColor": "#004ac6",
+      "backgroundColor": "#f8f9ff",
+      "display": "standalone",
+      "orientation": "portrait",
+      "lang": "en"
     },
     "plugins": [
       "expo-router",
       "expo-secure-store",
+      "expo-updates",
       [
         "expo-splash-screen",
         {

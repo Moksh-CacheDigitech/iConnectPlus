@@ -39,7 +39,7 @@ export default function TaxBenefitsScreen() {
   const percent = Math.min(100, Math.round((net / Math.max(gross, 1)) * 100));
 
   return (
-    <Screen scroll header={<SubHeader title="Tax & Benefits" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Tax & Benefits" />} contentStyle={styles.content}>
       <Text style={styles.financialYear}>FY 2025-26</Text>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
 
@@ -148,7 +148,7 @@ function Portfolio({
 }
 
 const styles = StyleSheet.create({
-  content: { paddingTop: 16, paddingBottom: 32, gap: 20 },
+  content: { paddingTop: 16, gap: 20 },
   financialYear: { marginTop: -8, fontSize: 14, color: colors.onSurfaceVariant },
   takeHome: { gap: 12, padding: 20 },
   takeHomeTop: { flexDirection: "row", justifyContent: "space-between" },

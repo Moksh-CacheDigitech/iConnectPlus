@@ -39,6 +39,49 @@ def _f(value: Any) -> float:
         return 0.0
 
 
+def _looks_like_uuid(value: str) -> bool:
+    text = (value or "").strip()
+    if len(text) != 36:
+        return False
+    parts = text.split("-")
+    if len(parts) != 5 or [len(p) for p in parts] != [8, 4, 4, 4, 12]:
+        return False
+    hexdigits = set("0123456789abcdefABCDEF")
+    return all(ch in hexdigits for part in parts for ch in part)
+
+
+def _normalize_leave_balances(raw: Any) -> list[dict[str, Any]]:
+    """Drop HRMS rows that only expose a leave-type UUID with no human name/code."""
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        code = _s(item.get("leave_type_code"), 50)
+        name = _s(item.get("leave_type_name"), 100)
+        # HRMS sometimes sends leave_type.id as leave_type_code with null name.
+        if _looks_like_uuid(code) and (not name or _looks_like_uuid(name)):
+            continue
+        if _looks_like_uuid(name) and not code:
+            continue
+        row = dict(item)
+        row["leave_type_code"] = code
+        row["leave_type_name"] = name if name and not _looks_like_uuid(name) else name
+        if _looks_like_uuid(row.get("leave_type_name") or ""):
+            row["leave_type_name"] = ""
+        cleaned.append(row)
+    # Prefer human-named / short codes first for ESS balance cards.
+    cleaned.sort(
+        key=lambda row: (
+            0 if _s(row.get("leave_type_name")) else 1,
+            0 if not _looks_like_uuid(_s(row.get("leave_type_code"))) else 1,
+            _s(row.get("leave_type_code")),
+        )
+    )
+    return cleaned
+
+
 @dataclass(frozen=True)
 class HrmsLeaveBalanceRow:
     leave_type_code: str
@@ -207,12 +250,22 @@ class HrmsUserProfileService:
         actor_user_id: UUID | None,
         update_leave: bool,
     ) -> HrmsUserProfile:
+        from modules.foundation.service.hrms_integration_settings_service import _payloads_equal
+
         row = self._get_row(tenant_id, user_id)
         now = datetime.now(timezone.utc)
         code = _s(data.get("employee_code"), 50)
         first = _s(data.get("first_name"), 100)
         last = _s(data.get("last_name"), 100)
         name = _s(data.get("name"), 200) or f"{first} {last}".strip()
+        if (
+            row is not None
+            and isinstance(row.raw_json, dict)
+            and _payloads_equal(row.raw_json, data)
+            and not update_leave
+        ):
+            return row
+
         if row is None:
             row = HrmsUserProfile(
                 tenant_id=tenant_id,
@@ -221,6 +274,12 @@ class HrmsUserProfileService:
                 created_by=actor_user_id,
             )
             self._db.add(row)
+        elif isinstance(row.raw_json, dict) and _payloads_equal(row.raw_json, data):
+            # Profile snapshot unchanged — only refresh leave watermark if requested.
+            if update_leave:
+                self._apply_leave(row, data, actor_user_id=actor_user_id, now=now)
+                self._db.flush()
+            return row
 
         row.is_deleted = False
         row.deleted_at = None
@@ -264,8 +323,8 @@ class HrmsUserProfileService:
         actor_user_id: UUID | None,
         now: datetime | None = None,
     ) -> None:
-        balances = data.get("leave_balances")
-        row.leave_balances = balances if isinstance(balances, list) else []
+        balances = _normalize_leave_balances(data.get("leave_balances"))
+        row.leave_balances = balances
         row.leave_balance_total = _f(data.get("leave_balance_total"))
         row.leave_used_total = _f(data.get("leave_used_total"))
         row.leave_fetched_at = now or datetime.now(timezone.utc)
@@ -275,19 +334,21 @@ class HrmsUserProfileService:
 
     def _to_view(self, row: HrmsUserProfile, *, leave_refreshed: bool) -> HrmsUserProfileView:
         balances: list[HrmsLeaveBalanceRow] = []
-        raw = row.leave_balances if isinstance(row.leave_balances, list) else []
+        raw = _normalize_leave_balances(
+            row.leave_balances if isinstance(row.leave_balances, list) else []
+        )
         for item in raw:
-            if not isinstance(item, dict):
-                continue
             year_raw = item.get("year")
             try:
                 year = int(year_raw) if year_raw is not None else None
             except (TypeError, ValueError):
                 year = None
+            code = _s(item.get("leave_type_code"), 50)
+            name = _s(item.get("leave_type_name"), 100)
             balances.append(
                 HrmsLeaveBalanceRow(
-                    leave_type_code=_s(item.get("leave_type_code"), 50),
-                    leave_type_name=_s(item.get("leave_type_name"), 100),
+                    leave_type_code=code,
+                    leave_type_name=name or code or "Leave",
                     opening_balance=_f(item.get("opening_balance")),
                     accrued=_f(item.get("accrued")),
                     used=_f(item.get("used")),

@@ -36,6 +36,21 @@ type Props = {
   contentStyle?: StyleProp<ViewStyle>;
 };
 
+function resolveBottomPad(
+  tabClearance: boolean | undefined,
+  insetsBottom: number,
+  contentStyle: StyleProp<ViewStyle> | undefined,
+): number {
+  const flat = StyleSheet.flatten(contentStyle) as ViewStyle | undefined;
+  const stylePad =
+    typeof flat?.paddingBottom === "number" ? flat.paddingBottom : 0;
+  const safe = Math.max(0, insetsBottom);
+  const base = tabClearance ? TAB_CLEARANCE + safe : 24 + safe;
+  // Always win over contentStyle.paddingBottom — screens often set 20–32
+  // which would otherwise sit clickable rows under the floating nav pill.
+  return Math.max(base, stylePad);
+}
+
 export function Screen({
   children,
   scroll,
@@ -49,9 +64,7 @@ export function Screen({
 }: Props) {
   const insets = useSafeAreaInsets();
   const entrance = useRef(new Animated.Value(animateEntrance ? 0 : 1)).current;
-  const bottomPad = tabClearance
-    ? TAB_CLEARANCE + Math.max(0, insets.bottom)
-    : 24 + Math.max(0, insets.bottom);
+  const bottomPad = resolveBottomPad(tabClearance, insets.bottom, contentStyle);
 
   useEffect(() => {
     if (!animateEntrance) {
@@ -66,37 +79,49 @@ export function Screen({
     }).start();
   }, [animateEntrance, entrance]);
 
+  // Opacity-only entrance when scrolling — translateY on a ScrollView parent
+  // can eat gestures on native (content looks stuck / unscrollable).
   const entranceStyle = animateEntrance
-    ? {
-        opacity: entrance,
-        transform: [
-          {
-            translateY: entrance.interpolate({
-              inputRange: [0, 1],
-              outputRange: [8, 0],
-            }),
-          },
-        ],
-      }
+    ? scroll
+      ? { opacity: entrance }
+      : {
+          opacity: entrance,
+          transform: [
+            {
+              translateY: entrance.interpolate({
+                inputRange: [0, 1],
+                outputRange: [8, 0],
+              }),
+            },
+          ],
+        }
     : undefined;
+
+  // paddingBottom last so tab clearance is never overridden by contentStyle.
+  const paddedContentStyle: StyleProp<ViewStyle> = [
+    styles.content,
+    contentStyle,
+    { paddingBottom: bottomPad },
+  ];
 
   const body = scroll ? (
     <Animated.View style={[styles.body, entranceStyle]}>
       <ScrollView
-        contentContainerStyle={[
-          styles.content,
-          { paddingBottom: bottomPad },
-          contentStyle,
-        ]}
+        style={styles.scroll}
+        contentContainerStyle={paddedContentStyle}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        nestedScrollEnabled
+        bounces
+        alwaysBounceVertical
+        scrollEventThrottle={16}
       >
         {children}
       </ScrollView>
     </Animated.View>
   ) : (
     <Animated.View
-      style={[styles.body, styles.content, { paddingBottom: bottomPad }, contentStyle, entranceStyle]}
+      style={[styles.body, paddedContentStyle, entranceStyle]}
     >
       {children}
     </Animated.View>
@@ -119,7 +144,8 @@ export function Screen({
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
-  body: { flex: 1 },
+  body: { flex: 1, minHeight: 0 },
+  scroll: { flex: 1 },
   overlay: {
     position: "absolute",
     left: 0,

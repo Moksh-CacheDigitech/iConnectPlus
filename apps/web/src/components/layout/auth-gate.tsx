@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { WelcomeSplash } from "@/components/auth/welcome-splash";
+import { PwaProvider } from "@/components/pwa/pwa-provider";
 import { AuthSessionProvider } from "@/hooks/use-auth-user";
 import { clearTokens, getAccessToken, isAuthenticated, markSessionPresent } from "@/lib/auth";
 import {
@@ -165,6 +166,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       {welcome ? (
         <WelcomeSplash userName={welcome.userName} onComplete={finishWelcome} />
       ) : null}
+      <PwaProvider />
       {children}
     </AuthSessionProvider>
   );

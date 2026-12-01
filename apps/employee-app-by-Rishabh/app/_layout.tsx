@@ -2,8 +2,14 @@ import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
+import { View } from "react-native";
+import { ForceUpdateScreen } from "@/components/ForceUpdateScreen";
+import { SoftUpdateBanner } from "@/components/SoftUpdateBanner";
 import { WebDeviceFrame } from "@/components/WebDeviceFrame";
 import { AuthProvider, useAuth } from "@/context/auth-context";
+import { useEasUpdates } from "@/hooks/use-eas-updates";
+import { useForceUpdate } from "@/hooks/use-force-update";
+import { usePwa } from "@/hooks/use-pwa";
 import { usePushRegistration } from "@/hooks/use-push-registration";
 import { warmEssApi } from "@/lib/api-warmup";
 import { colors } from "@/theme/colors";
@@ -14,8 +20,14 @@ SplashScreen.preventAutoHideAsync();
 
 function RootNavigator() {
   const { status } = useAuth();
-  // Register once after login (Home is hidden from the tab bar).
-  usePushRegistration(status === "signedIn");
+  const signedIn = status === "signedIn";
+  const forceUpdate = useForceUpdate();
+  // EAS Update (OTA) — JS/asset bundles after a production binary is installed.
+  useEasUpdates();
+  // Native Expo push (iOS / Android builds).
+  usePushRegistration(signedIn);
+  // Web: service worker + Web Push for Android Chrome PWA.
+  usePwa(signedIn);
 
   useEffect(() => {
     // Start ESS API wake as soon as the shell mounts (before login).
@@ -23,14 +35,31 @@ function RootNavigator() {
   }, []);
 
   useEffect(() => {
-    if (status !== "loading") {
+    // Hide splash once auth is ready, or sooner if a force-update blocks the shell.
+    if (status !== "loading" || forceUpdate.required) {
       SplashScreen.hideAsync();
     }
-  }, [status]);
+  }, [status, forceUpdate.required]);
+
+  // Hard gate before tabs / auth screens — no dismiss for store builds.
+  if (forceUpdate.required) {
+    return (
+      <>
+        <StatusBar style="dark" />
+        <ForceUpdateScreen decision={forceUpdate.decision} />
+      </>
+    );
+  }
 
   return (
-    <>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
       <StatusBar style="dark" />
+      {forceUpdate.soft ? (
+        <SoftUpdateBanner
+          decision={forceUpdate.decision}
+          onDismiss={forceUpdate.dismissSoft}
+        />
+      ) : null}
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="splash" />
@@ -57,7 +86,7 @@ function RootNavigator() {
         <Stack.Screen name="assets" />
         <Stack.Screen name="(tabs)" />
       </Stack>
-    </>
+    </View>
   );
 }
 

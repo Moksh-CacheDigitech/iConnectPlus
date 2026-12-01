@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from database.session import get_db
 from modules.foundation.dependencies import get_tenant_context, require_permission
 from modules.foundation.domain.value_objects import TenantContext
+from core.config import settings
 from modules.foundation.schemas import (
     DeviceTokenRegisterRequest,
     EmailComposeRequest,
@@ -16,11 +17,29 @@ from modules.foundation.schemas import (
     NotificationSendRequest,
     NotificationTemplateCreateRequest,
     NotificationUnreadCountResponse,
+    WebPushVapidPublicKeyResponse,
 )
 from modules.foundation.service.notification_service import NotificationService
+from modules.foundation.service.web_push_client import is_web_push_configured
 from shared.schemas import APIResponse
 
 router = APIRouter(prefix="/notifications", tags=["Notifications"])
+
+
+@router.get("/push/vapid-public-key", response_model=APIResponse[WebPushVapidPublicKeyResponse])
+def get_vapid_public_key(
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+) -> APIResponse[WebPushVapidPublicKeyResponse]:
+    """Public VAPID key for browser PushManager.subscribe (auth required)."""
+    _ = ctx
+    configured = is_web_push_configured()
+    return APIResponse(
+        message="VAPID public key",
+        data=WebPushVapidPublicKeyResponse(
+            public_key=(settings.vapid_public_key or "").strip() if configured else "",
+            configured=configured,
+        ),
+    )
 
 
 def _inbox_response(item) -> NotificationInboxItemResponse:

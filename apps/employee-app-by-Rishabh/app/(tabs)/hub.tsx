@@ -1,23 +1,30 @@
 import { StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { AppHeader } from "@/components/AppHeader";
-import { QuickAction, quickToneColor } from "@/components/QuickAction";
+import { QuickAction } from "@/components/QuickAction";
 import {
+  IconBookOpen,
   IconCalendar,
+  IconCalendarRange,
+  IconChart,
   IconClock,
+  IconDoor,
+  IconFileText,
   IconHelp,
-  IconHome,
-  IconLocation,
-  IconSparkle,
-  IconUser,
+  IconMegaphone,
+  IconShield,
   IconWallet,
 } from "@/components/icons";
 import { Card, Screen } from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
-import { colors } from "@/theme/colors";
+import { colors, spacing } from "@/theme/colors";
 import { text } from "@/theme/tokens";
 
-/** HR services hub — leaves, rooms, WFH, performance, and related tools. */
+/** Unified Hub icon accent — primary family only. */
+const ICON = colors.primary;
+const ICON_SIZE = 24;
+
+/** HR services hub — leave, pay, rooms, and related workplace tools. */
 export default function HubScreen() {
   const router = useRouter();
   const { me } = useAuth();
@@ -26,6 +33,7 @@ export default function HubScreen() {
     <Screen
       scroll
       tabClearance
+      animateEntrance={false}
       header={<AppHeader name={me?.display_name} title="Hub" />}
       contentStyle={styles.content}
     >
@@ -37,87 +45,79 @@ export default function HubScreen() {
       </View>
 
       <Card style={styles.section}>
-        <Text style={text.sectionTitle}>Time & leave</Text>
+        <View style={styles.sectionHead}>
+          <Text style={text.sectionTitle}>Time & leave</Text>
+        </View>
         <View style={styles.grid}>
           <QuickAction
             label="Apply Leave"
-            tone="default"
-            icon={<IconCalendar size={26} color={quickToneColor("default")} />}
+            icon={<IconCalendar size={ICON_SIZE} color={ICON} />}
             onPress={() => router.push("/(tabs)/leave")}
           />
           <QuickAction
-            label="WFH"
-            icon={<IconHome size={26} color={quickToneColor("default")} />}
-            onPress={() => router.push("/(tabs)/attendance/wfh")}
-          />
-          <QuickAction
             label="Timesheet"
-            tone="amber"
-            icon={<IconClock size={26} color={quickToneColor("amber")} />}
+            icon={<IconClock size={ICON_SIZE} color={ICON} />}
             onPress={() => router.push("/timesheet")}
           />
           <QuickAction
             label="Roster"
-            tone="default"
-            icon={<IconCalendar size={26} color={quickToneColor("default")} />}
+            icon={<IconCalendarRange size={ICON_SIZE} color={ICON} />}
             onPress={() => router.push("/roster")}
           />
         </View>
       </Card>
 
       <Card style={styles.section}>
-        <Text style={text.sectionTitle}>Pay & growth</Text>
+        <View style={styles.sectionHead}>
+          <Text style={text.sectionTitle}>Pay & growth</Text>
+        </View>
         <View style={styles.grid}>
           <QuickAction
             label="Payslip"
-            tone="emerald"
-            icon={<IconWallet size={26} color={quickToneColor("emerald")} />}
+            icon={<IconWallet size={ICON_SIZE} color={ICON} />}
             onPress={() => router.push("/(tabs)/payslips")}
           />
           <QuickAction
             label="Performance"
-            tone="emerald"
-            icon={<IconSparkle size={26} color={quickToneColor("emerald")} />}
+            icon={<IconChart size={ICON_SIZE} color={ICON} />}
             onPress={() => router.push("/performance")}
           />
           <QuickAction
             label="Training"
-            icon={<IconUser size={26} color={quickToneColor("default")} />}
+            icon={<IconBookOpen size={ICON_SIZE} color={ICON} />}
             onPress={() => router.push("/training")}
           />
           <QuickAction
             label="Documents"
-            tone="emerald"
-            icon={<IconWallet size={26} color={quickToneColor("emerald")} />}
+            icon={<IconFileText size={ICON_SIZE} color={ICON} />}
             onPress={() => router.push("/documents")}
           />
         </View>
       </Card>
 
       <Card style={styles.section}>
-        <Text style={text.sectionTitle}>Workplace</Text>
+        <View style={styles.sectionHead}>
+          <Text style={text.sectionTitle}>Workplace</Text>
+        </View>
         <View style={styles.grid}>
           <QuickAction
             label="Meeting rooms"
-            tone="default"
-            icon={<IconLocation size={26} color={quickToneColor("default")} />}
+            icon={<IconDoor size={ICON_SIZE} color={ICON} />}
             onPress={() => router.push("/rooms")}
           />
           <QuickAction
             label="Policies"
-            tone="emerald"
-            icon={<IconWallet size={26} color={quickToneColor("emerald")} />}
+            icon={<IconShield size={ICON_SIZE} color={ICON} />}
             onPress={() => router.push("/compliance")}
           />
           <QuickAction
             label="Announcements"
-            icon={<IconSparkle size={26} color={quickToneColor("default")} />}
+            icon={<IconMegaphone size={ICON_SIZE} color={ICON} />}
             onPress={() => router.push("/announcements")}
           />
           <QuickAction
             label="Help"
-            tone="amber"
-            icon={<IconHelp size={26} color={quickToneColor("amber")} />}
+            icon={<IconHelp size={ICON_SIZE} color={ICON} />}
             onPress={() => router.push("/support")}
           />
         </View>
@@ -127,23 +127,40 @@ export default function HubScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingTop: 16, gap: 16 },
-  intro: { gap: 6, paddingHorizontal: 2, marginBottom: 4 },
+  content: {
+    paddingTop: spacing.md,
+    gap: spacing.md,
+    paddingBottom: spacing.sm,
+  },
+  intro: {
+    gap: 6,
+    paddingHorizontal: 2,
+    marginBottom: 2,
+  },
   heading: {
     fontSize: 28,
     fontWeight: "700",
     letterSpacing: -0.6,
+    lineHeight: 34,
     color: colors.onSurface,
   },
   sub: {
     fontSize: 15,
     lineHeight: 22,
     color: colors.onSurfaceVariant,
-    maxWidth: 320,
+    maxWidth: 340,
   },
-  section: { gap: 14, paddingVertical: 18 },
+  section: {
+    gap: 14,
+    paddingVertical: 20,
+  },
+  sectionHead: {
+    paddingHorizontal: 2,
+    marginBottom: 2,
+  },
   grid: {
     flexDirection: "row",
-    gap: 6,
+    flexWrap: "nowrap",
+    gap: 2,
   },
 });

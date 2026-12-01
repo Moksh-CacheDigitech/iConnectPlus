@@ -1,7 +1,7 @@
 # HRMS Enterprise Transformation Checklist
 
 **Project:** `cache_erp_hrms_payroll`  
-**Apps audited:** `apps/api` · `apps/web` · `apps/employee-app`  
+**Apps audited:** `apps/api` · `apps/web` · `apps/employee-app-by-Rishabh`  
 **Last analysed:** 2026-07-29  
 **Last implementation update:** 2026-07-30 (P15/#20: FCM, biometric API-key, shift swap/rotation, prefer-API loans/reimb, ESS me PATCH)
 

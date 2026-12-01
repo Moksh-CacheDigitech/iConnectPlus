@@ -75,7 +75,7 @@ export default function SecurityScreen() {
   }
 
   return (
-    <Screen scroll header={<SubHeader title="Security & KYC" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Security & KYC" />} contentStyle={styles.content}>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
 
       <Text style={styles.section}>App unlock</Text>

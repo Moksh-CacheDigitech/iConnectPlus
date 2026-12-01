@@ -1,6 +1,8 @@
 # Coolify stack (docker-compose.coolify.yml) — app VM only
 # --------------------------------------------------------
-# In-compose: Redis, RabbitMQ, API, Celery, Web, Employee App (ESS)
+# In-compose: Redis, RabbitMQ, API, Celery, Web, ESS PWA (Expo web export)
+# Employee ESS native: apps/employee-app-by-Rishabh (iOS App Store / Android when approved).
+# Android bridge until Play approval: same app exported as PWA → employee-app:3001.
 # No Postgres / MinIO here — those run on separate Coolify resources/VMs (Path B)
 #   or on AWS RDS / S3 (SaaS).
 #
@@ -13,16 +15,21 @@
 # SaaS alternative: RDS URL + OBJECT_STORAGE_BACKEND=s3 (no S3_ENDPOINT_URL).
 #
 # Coolify proxy terminates TLS — do NOT publish host ports for api/web/employee-app.
+# api/web/employee-app also join external network `coolify` so Traefik file routes
+# (self-signed LAN HTTPS) can reach backends; refresh IPs via /opt/apply-https.sh after recreate.
 #
 # Coolify UI (Path B resource erp-test-app → test-app server):
 #   - Docker Compose Location: docker-compose.coolify.yml
 #   - Env vars: see docs/09_OPS/coolify-deploy.md
-#   - Domains → web:3000, api:8000, employee-app:3001
+#   - Domains → web:3000, api:8000, employee-app:3001 (ESS Android PWA)
 # Sibling compose files: docker-compose.test-db.yml, docker-compose.test-minio.yml
 
 services:
   redis:
     image: redis:7-alpine
+    # Alias erp-redis: Coolify's own redis is also DNS-named "redis" on the
+    # coolify network; API joins that network for Traefik and must not hit it.
+    hostname: erp-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
@@ -32,6 +39,10 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    networks:
+      default:
+        aliases:
+          - erp-redis
 
   rabbitmq:
     image: rabbitmq:3-management-alpine
@@ -59,9 +70,9 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       APP_NAME: ${APP_NAME:-iConnect Plus API}
       DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_URL: ${REDIS_URL:-redis://erp-redis:6379/0}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL:-}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/1}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://erp-redis:6379/1}
       RABBITMQ_USER: ${RABBITMQ_USER:-erp}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-erp_change_me}
       OBJECT_STORAGE_BACKEND: ${OBJECT_STORAGE_BACKEND:-local}
@@ -80,11 +91,21 @@ services:
       CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-https://([a-z0-9-]+\.)?iconnectplus\.in|https?://(localhost|127\.0\.0\.1)(:\d+)?}
       FRONTEND_URL: ${FRONTEND_URL:-https://iconnectplus.in}
       ORG_EMAIL_DOMAIN: ${ORG_EMAIL_DOMAIN:-cachedigitech.com}
+      # Web Push VAPID — regenerate for public prod (apps/api/scripts/generate_vapid_keys.py)
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-BEfQDcHGGiHQVstj_nA4hXNk8GHwDN7oj-U-OJuI8YglXuQ9VNP1KBh4jPtrsR2sJUXmImPczmAg3_j_aU3z_Xg}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-f6OxMayfU7jHDStAValJr7qVubXFeCeP4kFNXEoucHY}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:ops@iconnectplus.in}
+      WEB_PUSH_TTL_SECONDS: ${WEB_PUSH_TTL_SECONDS:-86400}
+      FCM_SERVER_KEY: ${FCM_SERVER_KEY:-}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
-      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-10080}
-      JWT_REFRESH_TOKEN_EXPIRE_DAYS: ${JWT_REFRESH_TOKEN_EXPIRE_DAYS:-30}
-      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-604800}
+      JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-43200}
+      JWT_REFRESH_TOKEN_EXPIRE_DAYS: ${JWT_REFRESH_TOKEN_EXPIRE_DAYS:-365}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-31536000}
+      ACCESS_BIND_USER_AGENT: ${ACCESS_BIND_USER_AGENT:-false}
+      ACCESS_BIND_IP: ${ACCESS_BIND_IP:-false}
+      SESSION_BIND_USER_AGENT: ${SESSION_BIND_USER_AGENT:-false}
+      SESSION_BIND_IP: ${SESSION_BIND_IP:-false}
       ACCESS_CODE_DEMO: ${ACCESS_CODE_DEMO:-ICP-DEMO-2026}
       ACCESS_CODE_CONNECTPLUS: ${ACCESS_CODE_CONNECTPLUS:-ICP-CONNECT-2026}
       ACCESS_GATE_TOKEN_HOURS: ${ACCESS_GATE_TOKEN_HOURS:-12}
@@ -100,6 +121,9 @@ services:
         condition: service_healthy
     expose:
       - "8000"
+    networks:
+      - default
+      - coolify
     healthcheck:
       test:
         [
@@ -121,9 +145,56 @@ services:
       DEBUG: ${DEBUG:-false}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_URL: ${REDIS_URL:-redis://erp-redis:6379/0}
       CELERY_BROKER_URL: ${CELERY_BROKER_URL:-}
-      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/1}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://erp-redis:6379/1}
+      RABBITMQ_USER: ${RABBITMQ_USER:-erp}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-erp_change_me}
+      OBJECT_STORAGE_BACKEND: ${OBJECT_STORAGE_BACKEND:-local}
+      ASSET_STORAGE_BACKEND: ${ASSET_STORAGE_BACKEND:-local}
+      ASSET_STORAGE_PATH: /app/var/asset-storage
+      CRM_UPLOAD_ROOT: /app/var/crm-attachments
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-ap-south-1}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      OPENSEARCH_URL: ${OPENSEARCH_URL:-}
+      RUN_MIGRATIONS: "false"
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-BEfQDcHGGiHQVstj_nA4hXNk8GHwDN7oj-U-OJuI8YglXuQ9VNP1KBh4jPtrsR2sJUXmImPczmAg3_j_aU3z_Xg}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-f6OxMayfU7jHDStAValJr7qVubXFeCeP4kFNXEoucHY}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:ops@iconnectplus.in}
+      WEB_PUSH_TTL_SECONDS: ${WEB_PUSH_TTL_SECONDS:-86400}
+      FCM_SERVER_KEY: ${FCM_SERVER_KEY:-}
+      SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+      REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
+      SSL_CERT_DIR: /etc/ssl/certs
+    volumes:
+      - coolify_api_uploads:/app/var
+    depends_on:
+      api:
+        condition: service_started
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  # Single replica — schedules beat_schedule (incl. hourly HRMS integration sync).
+  celery-beat:
+    image: ${COOLIFY_RESOURCE_UUID:-erp}-api:${COOLIFY_BRANCH:-local}
+    pull_policy: never
+    restart: unless-stopped
+    command: ["beat"]
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      DEBUG: ${DEBUG:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL:-redis://erp-redis:6379/0}
+      CELERY_BROKER_URL: ${CELERY_BROKER_URL:-}
+      CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://erp-redis:6379/1}
       RABBITMQ_USER: ${RABBITMQ_USER:-erp}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-erp_change_me}
       OBJECT_STORAGE_BACKEND: ${OBJECT_STORAGE_BACKEND:-local}
@@ -174,26 +245,32 @@ services:
         condition: service_started
     expose:
       - "3000"
+    networks:
+      - default
+      - coolify
 
+  # Same Expo UI as iOS/Android (react-native-web) — Android installable PWA
   employee-app:
     build:
-      context: ./apps/employee-app
+      context: ./apps/employee-app-by-Rishabh
       dockerfile: Dockerfile
       args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-https://api.iconnectplus.in/api/v1}
-        NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME_EMPLOYEE:-Employee App}
-        NEXT_PUBLIC_USE_MOCK: ${NEXT_PUBLIC_USE_MOCK:-false}
+        EXPO_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME_EMPLOYEE:-iConnect+}
     restart: unless-stopped
     environment:
-      PORT: ${EMPLOYEE_APP_PORT:-3001}
-      HOSTNAME: 0.0.0.0
       NODE_ENV: production
-      API_PROXY_TARGET: http://api:8000
     depends_on:
       api:
         condition: service_started
     expose:
       - "3001"
+    networks:
+      - default
+      - coolify
+
+networks:
+  coolify:
+    external: true
 
 volumes:
   coolify_redis_data:

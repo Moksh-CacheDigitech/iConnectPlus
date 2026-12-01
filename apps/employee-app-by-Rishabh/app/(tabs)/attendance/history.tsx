@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { SubHeader } from "@/components/AppHeader";
-import { IconFingerprint } from "@/components/icons";
+import { IconFingerprint, IconLogin, IconLogout } from "@/components/icons";
 import {
   Card,
   EmptyState,
@@ -11,6 +11,11 @@ import {
   Screen,
   SearchField,
 } from "@/components/ui";
+import { useAuth } from "@/context/auth-context";
+import {
+  getAttendanceSnapshot,
+  setAttendanceSnapshot,
+} from "@/lib/ess-snapshot-cache";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type { EssAttendance } from "@/types/api";
@@ -23,26 +28,59 @@ import {
 
 const FILTERS = ["All", "Present", "Absent", "Late", "Overtime"];
 
+function punchEvents(row: EssAttendance) {
+  const events: { kind: "in" | "out"; at: string }[] = [];
+  if (row.check_in_at) events.push({ kind: "in", at: row.check_in_at });
+  if (row.check_out_at) events.push({ kind: "out", at: row.check_out_at });
+  return events;
+}
+
 export default function AttendanceHistoryScreen() {
   const router = useRouter();
+  const { me } = useAuth();
   const [rows, setRows] = useState<EssAttendance[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   useEffect(() => {
-    essService
-      .attendance()
-      .then((res) => {
-        setRows(res.data ?? []);
+    let cancelled = false;
+    (async () => {
+      const employeeId = me?.employee_id;
+      if (employeeId) {
+        const cached = await getAttendanceSnapshot(employeeId);
+        if (!cancelled && cached?.attendance?.length) {
+          setRows(cached.attendance);
+        }
+      }
+      try {
+        const res = await essService.attendance();
+        if (cancelled) return;
+        const attendance = res.data ?? [];
+        setRows(attendance);
         setError(null);
-      })
-      .catch((err) =>
-        setError(
-          err instanceof ApiClientError ? err.message : "Failed to load history",
-        ),
-      );
-  }, []);
+        if (employeeId) {
+          const prev = await getAttendanceSnapshot(employeeId);
+          void setAttendanceSnapshot(employeeId, {
+            attendance,
+            summary: prev?.summary ?? null,
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof ApiClientError
+              ? err.message
+              : "Failed to load history",
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [me?.employee_id]);
 
   const stats = useMemo(() => {
     let present = 0;
@@ -59,20 +97,27 @@ export default function AttendanceHistoryScreen() {
   }, [rows]);
 
   const filtered = useMemo(() => {
-    return rows.filter((row) => {
-      const status = row.attendance_status.toLowerCase();
-      const q = query.trim().toLowerCase();
-      if (q && !`${row.attendance_date} ${status}`.includes(q)) return false;
-      if (filter === "Present") return status.includes("present");
-      if (filter === "Absent") return status.includes("absent");
-      if (filter === "Late") return isLate(row);
-      if (filter === "Overtime") return Number(row.total_hours) > 8;
-      return true;
-    });
+    return rows
+      .filter((row) => {
+        const status = row.attendance_status.toLowerCase();
+        const q = query.trim().toLowerCase();
+        if (q && !`${row.attendance_date} ${status}`.includes(q)) return false;
+        if (filter === "Present") return status.includes("present");
+        if (filter === "Absent") return status.includes("absent");
+        if (filter === "Late") return isLate(row);
+        if (filter === "Overtime") return Number(row.total_hours) > 8;
+        return true;
+      })
+      .sort((a, b) => b.attendance_date.localeCompare(a.attendance_date));
   }, [rows, query, filter]);
 
   return (
-    <Screen scroll header={<SubHeader title="History" />} contentStyle={styles.content}>
+    <Screen
+      scroll
+      tabClearance
+      header={<SubHeader title="History" />}
+      contentStyle={styles.content}
+    >
       {error ? <ErrorBox>{error}</ErrorBox> : null}
 
       <SearchField
@@ -95,7 +140,9 @@ export default function AttendanceHistoryScreen() {
       <View style={styles.section}>
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionHeading}>Past Records</Text>
-          <Pressable onPress={() => router.push("/(tabs)/attendance/correction")}>
+          <Pressable
+            onPress={() => router.push("/(tabs)/attendance/correction")}
+          >
             <Text style={styles.link}>Request correction</Text>
           </Pressable>
         </View>
@@ -111,26 +158,73 @@ export default function AttendanceHistoryScreen() {
             const hours = Number(row.total_hours) || 0;
             const overtime = hours > 8;
             const late = isLate(row);
+            const events = punchEvents(row);
+            const expanded = expandedId === row.id;
             return (
               <Card key={row.id} style={styles.row}>
-                <View style={styles.rowTop}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.date}>
-                      {formatDisplayDateDDMMYYYY(row.attendance_date)}
-                    </Text>
-                    <Text style={styles.meta}>
-                      {formatTime(row.check_in_at)} -{" "}
-                      {formatTime(row.check_out_at)}
-                    </Text>
+                <Pressable
+                  onPress={() =>
+                    setExpandedId(expanded ? null : row.id)
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`Attendance on ${row.attendance_date}`}
+                >
+                  <View style={styles.rowTop}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.date}>
+                        {formatDisplayDateDDMMYYYY(row.attendance_date)}
+                      </Text>
+                      <Text style={styles.meta}>
+                        {events.length} punch event
+                        {events.length === 1 ? "" : "s"}
+                        {events.length > 0
+                          ? ` · ${formatTime(row.check_in_at)}${
+                              row.check_out_at
+                                ? ` – ${formatTime(row.check_out_at)}`
+                                : ""
+                            }`
+                          : ""}
+                      </Text>
+                    </View>
+                    <View style={styles.badges}>
+                      <Text style={styles.status}>{row.attendance_status}</Text>
+                      {late ? <Text style={styles.lateBadge}>Late</Text> : null}
+                      {overtime ? (
+                        <Text style={styles.otBadge}>OT</Text>
+                      ) : null}
+                    </View>
                   </View>
-                  <View style={styles.badges}>
-                    <Text style={styles.status}>{row.attendance_status}</Text>
-                    {late ? <Text style={styles.lateBadge}>Late</Text> : null}
-                    {overtime ? (
-                      <Text style={styles.otBadge}>OT</Text>
-                    ) : null}
+                </Pressable>
+
+                {expanded ? (
+                  <View style={styles.timeline}>
+                    {events.length === 0 ? (
+                      <Text style={styles.meta}>No punch times recorded.</Text>
+                    ) : (
+                      events.map((event) => (
+                        <View
+                          key={`${event.kind}-${event.at}`}
+                          style={styles.eventRow}
+                        >
+                          <View style={styles.eventIcon}>
+                            {event.kind === "in" ? (
+                              <IconLogin size={16} color={colors.primary} />
+                            ) : (
+                              <IconLogout size={16} color={colors.primary} />
+                            )}
+                          </View>
+                          <Text style={styles.eventLabel}>
+                            {event.kind === "in" ? "Check in" : "Check out"}
+                          </Text>
+                          <Text style={styles.eventTime}>
+                            {formatTime(event.at)}
+                          </Text>
+                        </View>
+                      ))
+                    )}
                   </View>
-                </View>
+                ) : null}
+
                 <View style={styles.rowFooter}>
                   <Text style={styles.hours}>
                     {formatHoursLabel(row.total_hours)}
@@ -172,7 +266,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingTop: 16, paddingBottom: 32, gap: 16 },
+  content: { paddingTop: 16, gap: 16 },
   section: { gap: 10 },
   sectionHeader: {
     flexDirection: "row",
@@ -216,6 +310,27 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: colors.primary,
   },
+  timeline: {
+    gap: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(195,198,215,0.25)",
+    paddingTop: 10,
+  },
+  eventRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  eventIcon: {
+    width: 28,
+    height: 28,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 999,
+    backgroundColor: colors.primaryMuted,
+  },
+  eventLabel: { flex: 1, fontSize: 13, fontWeight: "600", color: colors.onSurface },
+  eventTime: { fontSize: 13, color: colors.onSurfaceVariant, fontVariant: ["tabular-nums"] },
   rowFooter: {
     flexDirection: "row",
     alignItems: "center",

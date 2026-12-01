@@ -53,7 +53,7 @@ export default function EmergencyScreen() {
   }
 
   return (
-    <Screen scroll header={<SubHeader title="Emergency contact" />} contentStyle={styles.content}>
+    <Screen scroll tabClearance header={<SubHeader title="Emergency contact" />} contentStyle={styles.content}>
       {error ? <ErrorBox>{error}</ErrorBox> : null}
       {ok ? <Text style={styles.ok}>{ok}</Text> : null}
       {meta ? <Text style={styles.meta}>{meta}</Text> : null}

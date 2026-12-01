@@ -73,6 +73,7 @@ export default function PersonalInformationScreen() {
   return (
     <Screen
       scroll
+      tabClearance
       header={<SubHeader title="Personal Information" />}
       contentStyle={styles.content}
     >
@@ -139,13 +140,33 @@ export default function PersonalInformationScreen() {
               icon={<IconCalendar size={18} color={colors.primary} />}
               iconBackground={colors.primaryFixed}
             >
-              {hrms.leave_balances.map((b) => (
-                <InfoRow
-                  key={`${b.leave_type_code}-${b.year ?? ""}`}
-                  label={b.leave_type_name || b.leave_type_code}
-                  value={`${b.closing_balance} left · ${b.used} used`}
-                />
-              ))}
+              {hrms.leave_balances
+                .filter((b) => {
+                  const name = (b.leave_type_name || "").trim();
+                  const code = (b.leave_type_code || "").trim();
+                  const uuid =
+                    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+                  return (name && !uuid.test(name)) || (code && !uuid.test(code));
+                })
+                .map((b) => {
+                  const name = (b.leave_type_name || "").trim();
+                  const code = (b.leave_type_code || "").trim();
+                  const uuid =
+                    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+                  const label =
+                    name && !uuid.test(name)
+                      ? name
+                      : code && !uuid.test(code)
+                        ? code
+                        : "Leave";
+                  return (
+                    <InfoRow
+                      key={`${b.leave_type_code}-${b.year ?? ""}`}
+                      label={label}
+                      value={`${b.closing_balance} left · ${b.used} used`}
+                    />
+                  );
+                })}
             </InfoCard>
           ) : null}
 
@@ -207,7 +228,7 @@ function ContactTile({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingTop: 20, paddingBottom: 32, gap: 20 },
+  content: { paddingTop: 20, gap: 20 },
   hero: { alignItems: "center", paddingTop: 4 },
   name: { marginTop: 16, fontSize: 24, fontWeight: "700", color: colors.onSurface },
   meta: { marginTop: 4, fontSize: 14, color: colors.onSurfaceVariant },
