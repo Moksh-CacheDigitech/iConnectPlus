@@ -29,6 +29,11 @@ celery_app.conf.update(
             "task": "hr.attendance_auto_lock",
             "schedule": 3600.0,
         },
+        # Business-day shell rows (IST) so today's hr_attendance always exists.
+        "hr.ensure_today_attendance": {
+            "task": "hr.ensure_today_attendance",
+            "schedule": 900.0,  # every 15 min; insert-only if missing
+        },
         "service.poll_support_mailbox": {
             "task": "service.poll_support_mailbox",
             "schedule": 120.0,

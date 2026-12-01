@@ -37,6 +37,162 @@ def attendance_auto_lock() -> dict:
         db.close()
 
 
+@celery_app.task(
+    name="hr.ensure_today_attendance",
+    expires=840,
+    soft_time_limit=90,
+    time_limit=120,
+)
+def ensure_today_attendance() -> dict:
+    """Ensure each active master employee has an ``hr_attendance`` row for the business day.
+
+    Prevents empty calendars / missing-day bugs (e.g. Dec 1 row never created).
+    Uses ``APP_TIMEZONE`` (default Asia/Kolkata). Idempotent insert-only.
+    Prefers ``master.master_employee`` (HRMS-synced roster), not only ``hr_employment``.
+    """
+    from datetime import datetime
+    from uuid import uuid4
+    from zoneinfo import ZoneInfo
+
+    from sqlalchemy import select
+
+    from core.config import settings
+    from database.session import SessionLocal
+    from modules.hr.models import HrAttendance, HrHolidayCalendar
+    from modules.hr.models.weekly_off_policy import HrWeeklyOffPolicy
+    from modules.hr.service.engines.calendar_rules import (
+        holiday_dates_from_json,
+        is_weekly_off_day,
+    )
+    from modules.master_data.models.employee import MasterEmployee
+
+    try:
+        tz = ZoneInfo(settings.app_timezone or "Asia/Kolkata")
+    except Exception:  # noqa: BLE001
+        tz = ZoneInfo("Asia/Kolkata")
+    today = datetime.now(tz).date()
+
+    db = SessionLocal()
+    try:
+        employees = list(
+            db.scalars(
+                select(MasterEmployee).where(
+                    MasterEmployee.is_deleted.is_(False),
+                    MasterEmployee.status.in_(
+                        ("active", "probation", "onboarding", "on_leave", "notice_period")
+                    ),
+                )
+            ).all()
+        )
+        existing_rows = list(
+            db.scalars(
+                select(HrAttendance).where(
+                    HrAttendance.is_deleted.is_(False),
+                    HrAttendance.attendance_date == today,
+                )
+            ).all()
+        )
+        existing = {r.employee_id for r in existing_rows}
+
+        calendars = list(
+            db.scalars(
+                select(HrHolidayCalendar).where(
+                    HrHolidayCalendar.is_deleted.is_(False),
+                    HrHolidayCalendar.status == "published",
+                    HrHolidayCalendar.calendar_year == today.year,
+                )
+            ).all()
+        )
+        holidays_by_company: dict = {}
+        for cal in calendars:
+            holidays_by_company.setdefault(cal.company_id, set()).update(
+                holiday_dates_from_json(cal.holidays_json)
+            )
+
+        policies = list(
+            db.scalars(
+                select(HrWeeklyOffPolicy).where(
+                    HrWeeklyOffPolicy.is_deleted.is_(False),
+                    HrWeeklyOffPolicy.status == "active",
+                )
+            ).all()
+        )
+        policy_by_company: dict = {}
+        for p in policies:
+            cur = policy_by_company.get(p.company_id)
+            if cur is None or (p.is_default and not cur.is_default):
+                policy_by_company[p.company_id] = p
+
+        created = 0
+        created_week_off = 0
+        created_holiday = 0
+        skipped_existing = 0
+
+        for emp in employees:
+            if emp.id in existing:
+                skipped_existing += 1
+                continue
+
+            holidays = holidays_by_company.get(emp.company_id, set())
+            is_holiday = today in holidays
+            policy = policy_by_company.get(emp.company_id)
+            rules = policy.rules_json if policy else None
+            custom = policy.custom_weekdays_json if policy else None
+            alt = policy.alternate_saturday_start if policy else None
+            is_off = is_weekly_off_day(
+                today, rules, custom_weekdays=custom, alternate_start=alt
+            )
+
+            if is_holiday:
+                status = "holiday"
+                notes = "day-open: published holiday"
+                created_holiday += 1
+            elif is_off:
+                status = "week_off"
+                notes = "day-open: weekly off"
+                created_week_off += 1
+            else:
+                # Placeholder until biometric / mobile punch updates the same row.
+                status = "absent"
+                notes = "day-open: awaiting punch"
+                created += 1
+
+            db.add(
+                HrAttendance(
+                    id=uuid4(),
+                    tenant_id=emp.tenant_id,
+                    company_id=emp.company_id,
+                    branch_id=emp.branch_id,
+                    employee_id=emp.id,
+                    attendance_date=today,
+                    attendance_status=status,
+                    source="manual",
+                    status="recorded",
+                    notes=notes,
+                    created_by=None,
+                    updated_by=None,
+                )
+            )
+            existing.add(emp.id)
+
+        db.commit()
+        return {
+            "status": "ok",
+            "date": today.isoformat(),
+            "timezone": str(tz),
+            "open_created": created,
+            "week_off_created": created_week_off,
+            "holiday_created": created_holiday,
+            "already_had_row": skipped_existing,
+            "roster_size": len(employees),
+        }
+    except Exception as exc:
+        db.rollback()
+        return {"status": "error", "message": str(exc)}
+    finally:
+        db.close()
+
+
 @celery_app.task(name="hr.attendance_auto_absent")
 def attendance_auto_absent() -> dict:
     """Mark active employees with no punch yesterday as absent (skip offs/leave/holiday).
