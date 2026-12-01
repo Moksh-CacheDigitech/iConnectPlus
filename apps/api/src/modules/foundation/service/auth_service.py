@@ -590,11 +590,19 @@ class AuthService:
     ) -> dict:
         payload = self._jwt.decode_token(refresh_token, expected_type="refresh")
         stored = self._sessions.get_refresh_token(refresh_token)
+        concurrent_refresh_race = False
         if stored is None:
-            # Refresh-token reuse: a previously rotated token presented again → kill family.
-            if settings.refresh_reuse_detection:
-                prior = self._sessions.get_refresh_token_any(refresh_token)
-                if prior is not None and prior.revoked_at is not None:
+            # Refresh-token reuse: a previously rotated token presented again.
+            # Mobile/PWA often fire parallel refreshes; within a short grace window
+            # treat that as a race (mint a new pair) instead of killing the family.
+            prior = self._sessions.get_refresh_token_any(refresh_token)
+            if prior is not None and prior.revoked_at is not None:
+                grace_seconds = 120
+                age = (datetime.now(timezone.utc) - prior.revoked_at).total_seconds()
+                if prior.replaced_by is not None and 0 <= age <= grace_seconds:
+                    concurrent_refresh_race = True
+                    stored = prior
+                elif settings.refresh_reuse_detection:
                     self._sessions.revoke(prior.session_id, revoked_by=UUID(payload["sub"]))
                     self._sessions.revoke_all_refresh_for_session(prior.session_id)
                     self._store.delete_session(prior.session_id)
@@ -603,7 +611,11 @@ class AuthService:
                         event_type="auth.refresh_reuse",
                         user_id=prior.user_id,
                     )
-            raise UnauthorizedException("Refresh token revoked or invalid")
+                    raise UnauthorizedException("Refresh token revoked or invalid")
+                else:
+                    raise UnauthorizedException("Refresh token revoked or invalid")
+            else:
+                raise UnauthorizedException("Refresh token revoked or invalid")
 
         user_id = UUID(payload["sub"])
         session_id = UUID(payload["session_id"])
@@ -641,7 +653,12 @@ class AuthService:
             token=new_refresh,
             expires_at=datetime.now(timezone.utc) + timedelta(days=refresh_days),
         )
-        self._sessions.revoke_refresh_token(stored, replaced_by=new_row.id)
+        # Race path: prior row is already revoked; still record replacement chain.
+        if concurrent_refresh_race and stored.revoked_at is not None:
+            stored.replaced_by = new_row.id
+            self._db.flush()
+        else:
+            self._sessions.revoke_refresh_token(stored, replaced_by=new_row.id)
 
         access = self._jwt.create_access_token(
             user_id=user_id,
@@ -649,7 +666,11 @@ class AuthService:
             user_type=session_user_type,
             session_id=session_id,
         )
-        # Keep Redis session alive alongside refreshed tokens.
+        # Sliding session: keep DB + Redis alive for as long as users keep refreshing.
+        session.expires_at = datetime.now(timezone.utc) + timedelta(
+            seconds=settings.session_ttl_seconds
+        )
+        self._db.flush()
         self._store.touch_session(session_id)
         return {
             "access_token": access,

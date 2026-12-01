@@ -249,13 +249,14 @@ class Settings(BaseSettings):
         alias="PII_ENCRYPTION_KEY",
     )
     jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
-    # Long-lived by default so local/demo sessions are not cut short mid-work.
-    # Override via env for production hardening.
+    # Long-lived by default so ESS mobile/PWA stay signed in (sliding refresh).
+    # Prod Coolify must NOT override these to short values (e.g. 30 min) or users
+    # appear to "randomly" log out when refresh races / UA bind fail.
     jwt_access_token_expire_minutes: int = Field(
-        default=10080, alias="JWT_ACCESS_TOKEN_EXPIRE_MINUTES"
-    )
-    jwt_refresh_token_expire_days: int = Field(default=30, alias="JWT_REFRESH_TOKEN_EXPIRE_DAYS")
-    session_ttl_seconds: int = Field(default=604800, alias="SESSION_TTL_SECONDS")
+        default=43200, alias="JWT_ACCESS_TOKEN_EXPIRE_MINUTES"
+    )  # 30 days
+    jwt_refresh_token_expire_days: int = Field(default=365, alias="JWT_REFRESH_TOKEN_EXPIRE_DAYS")
+    session_ttl_seconds: int = Field(default=31536000, alias="SESSION_TTL_SECONDS")  # 365 days
     login_rate_limit: int = Field(default=0, alias="LOGIN_RATE_LIMIT")
     login_rate_window_seconds: int = Field(default=900, alias="LOGIN_RATE_WINDOW_SECONDS")
     # Global API rate limit per client IP (0 disables). Keep 0 locally — home dashboard
@@ -282,18 +283,20 @@ class Settings(BaseSettings):
     jwt_privileged_access_token_expire_minutes: int = Field(
         default=15, alias="JWT_PRIVILEGED_ACCESS_TOKEN_EXPIRE_MINUTES"
     )
-    # Bind access tokens to the session's User-Agent / IP on every request.
-    access_bind_user_agent: bool = Field(default=True, alias="ACCESS_BIND_USER_AGENT")
+    # Bind access tokens to User-Agent / IP. Default off — Expo/PWA UA strings
+    # change across updates and were forcing mid-day re-login for employees.
+    access_bind_user_agent: bool = Field(default=False, alias="ACCESS_BIND_USER_AGENT")
     access_bind_ip: bool = Field(default=False, alias="ACCESS_BIND_IP")
     # Refresh-token reuse detection: presenting a revoked refresh kills the session family.
+    # Concurrent mobile refreshes use a short grace window in AuthService.refresh.
     refresh_reuse_detection: bool = Field(default=True, alias="REFRESH_REUSE_DETECTION")
     # Reject well-known demo passwords when false. Default true for local DX;
     # production / VAPT hosts must set ALLOW_DEMO_LOGIN=false.
     allow_demo_login: bool = Field(default=True, alias="ALLOW_DEMO_LOGIN")
     # Interactive OpenAPI /docs — off by default even in development (VAPT).
     enable_api_docs: bool = Field(default=False, alias="ENABLE_API_DOCS")
-    # Bind refresh tokens to User-Agent (and optionally IP) to reduce token replay (VAPT session hijack).
-    session_bind_user_agent: bool = Field(default=True, alias="SESSION_BIND_USER_AGENT")
+    # Bind refresh to User-Agent / IP. Default off for ESS mobile/PWA persistence.
+    session_bind_user_agent: bool = Field(default=False, alias="SESSION_BIND_USER_AGENT")
     session_bind_ip: bool = Field(default=False, alias="SESSION_BIND_IP")
     # Auth cookie names (HttpOnly) - preferred over localStorage.
     auth_cookie_access: str = Field(default="erp_access_token", alias="AUTH_COOKIE_ACCESS")

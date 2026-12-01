@@ -61,7 +61,8 @@ let refreshInFlight: Promise<RefreshSessionResult> | null = null;
 
 /**
  * Silent refresh using the persisted refresh token.
- * Prod access JWTs are short-lived (~30m); refresh tokens roll for days.
+ * Access JWTs are long-lived in ESS prod; refresh still runs proactively so
+ * sessions slide forward without bouncing users to login.
  */
 async function tryRefreshAccessToken(): Promise<RefreshSessionResult> {
   if (getAccessToken() && !isAccessTokenExpired()) {

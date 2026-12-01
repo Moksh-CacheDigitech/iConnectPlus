@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { AppState, type AppStateStatus } from "react-native";
 import { hydrateAuth, isAuthenticated } from "@/lib/auth";
 import { clearSessionUnlock, markSessionUnlocked } from "@/lib/biometric";
 import { prefetchEssSnapshots } from "@/lib/ess-snapshot-cache";
@@ -77,8 +78,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Ensure a usable access token before the first profile call.
       const refreshResult = await authService.refreshSession();
       if (cancelled) return;
+      // Only "rejected" means refresh token is dead. "unavailable" (network)
+      // must keep the persisted session so PWA/mobile do not bounce to login.
       if (refreshResult === "rejected" || !isAuthenticated()) {
-        await authService.logout();
+        clearSessionUnlock();
         setMe(null);
         setStatus("signedOut");
         return;
@@ -97,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Only force re-login when the server rejected auth and we no longer
         // hold a refresh token. Network blips keep the persisted session.
         if (authFailed && !isAuthenticated()) {
-          await authService.logout();
+          clearSessionUnlock();
           setMe(null);
           setStatus("signedOut");
           return;
@@ -110,6 +113,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, []);
+
+  // Silent refresh when app/PWA returns to foreground — avoids expired-access 401s.
+  useEffect(() => {
+    if (status !== "signedIn") return;
+    const onChange = (state: AppStateStatus) => {
+      if (state !== "active") return;
+      void (async () => {
+        const result = await authService.refreshSession();
+        if (result === "rejected") {
+          clearSessionUnlock();
+          setMe(null);
+          setStatus("signedOut");
+        }
+      })();
+    };
+    const sub = AppState.addEventListener("change", onChange);
+    return () => sub.remove();
+  }, [status]);
 
   const value = useMemo(
     () => ({ status, me, refreshMe, signOut, completeSignIn }),

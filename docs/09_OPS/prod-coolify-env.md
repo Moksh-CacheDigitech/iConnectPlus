@@ -54,9 +54,9 @@ Leave blank / compose defaults unless you intentionally override:
 - `RABBITMQ_USER=` (default `erp`)
 - `REDIS_URL=` / `CELERY_RESULT_BACKEND=` (in-compose redis)
 - `S3_REGION=` (default fine)
-- `JWT_*` expiry / algorithm defaults
+- `JWT_*` / session bind — use the long ESS values in the paste block below (do **not** set access to 30 minutes)
 - `ACCESS_CODE_*` — set prod codes if you do not want test codes live
-- `SESSION_TTL_SECONDS=86400`
+- `SESSION_TTL_SECONDS=31536000` (1 year sliding; was 86400 and logged people out overnight)
 - `ENVIRONMENT=` → prefer `production`
 - `DEBUG=` → prefer `false`
 - `ORG_EMAIL_DOMAIN=` if still `cachedigitech.com`
@@ -171,8 +171,14 @@ S3_REGION=ap-south-1
 AWS_SESSION_TOKEN=
 JWT_SECRET_KEY=-6LFZRxPRyR8Uu7MO3ITtkhswGceQfYks_nYRZCxU7Cuf1cPXzj88Day_wZAU-Kq
 JWT_ALGORITHM=HS256
-JWT_ACCESS_TOKEN_EXPIRE_MINUTES=30
-JWT_REFRESH_TOKEN_EXPIRE_DAYS=7
+# ESS mobile/PWA: stay signed in. Do NOT use 30-minute access tokens in prod.
+JWT_ACCESS_TOKEN_EXPIRE_MINUTES=43200
+JWT_REFRESH_TOKEN_EXPIRE_DAYS=365
+SESSION_TTL_SECONDS=31536000
+ACCESS_BIND_USER_AGENT=false
+ACCESS_BIND_IP=false
+SESSION_BIND_USER_AGENT=false
+SESSION_BIND_IP=false
 RABBITMQ_USER=erp
 RABBITMQ_PASSWORD=FrtoahQCAjTTdAJoN0ISd7Ums3iG1Lqs
 CELERY_BROKER_URL=amqp://erp:FrtoahQCAjTTdAJoN0ISd7Ums3iG1Lqs@rabbitmq:5672//
@@ -193,7 +199,6 @@ NEXT_PUBLIC_APP_NAME=iConnect Plus
 NEXT_PUBLIC_DEMO_EMAIL=
 NEXT_PUBLIC_DEMO_PASSWORD=
 NEXT_PUBLIC_ELEVENLABS_AGENT_ID=
-SESSION_TTL_SECONDS=86400
 ENVIRONMENT=production
 DEBUG=false
 LOG_LEVEL=INFO
