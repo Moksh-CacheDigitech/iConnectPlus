@@ -183,7 +183,7 @@ export function HrmsApiSettingsPage() {
     <WorkspacePage>
       <PageHeader
         title="HRMS API settings"
-        description="Connect remote HRMS to sync employees, leave balances, and biometric attendance into ERP/ESS."
+        description="Connect remote HRMS to sync employees, leave balances, and biometric attendance into ERP/ESS. Configured tenants also sync automatically every hour."
         backHref="/organization/users"
         backLabel="Users"
         actions={

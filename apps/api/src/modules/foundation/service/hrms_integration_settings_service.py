@@ -219,6 +219,23 @@ class HrmsIntegrationSettingsService:
         self._settings = SettingService(db)
         self._employees = EmployeeCommands(db)
 
+    @staticmethod
+    def list_configured_tenant_ids(db: Session) -> list[UUID]:
+        """Tenants with a non-empty HRMS API key (eligible for scheduled sync)."""
+        from modules.foundation.models.config import CfgSetting
+
+        rows = db.scalars(
+            select(CfgSetting.tenant_id)
+            .where(
+                CfgSetting.setting_key == KEY_API_KEY,
+                CfgSetting.is_deleted.is_(False),
+                CfgSetting.setting_value.is_not(None),
+                CfgSetting.setting_value != "",
+            )
+            .distinct()
+        ).all()
+        return list(rows)
+
     def get(self, tenant_id: UUID) -> HrmsIntegrationSettingsView:
         base = self._raw(tenant_id, KEY_BASE_URL) or DEFAULT_BASE_URL
         path = self._raw(tenant_id, KEY_EMPLOYEES_PATH) or DEFAULT_EMPLOYEES_PATH

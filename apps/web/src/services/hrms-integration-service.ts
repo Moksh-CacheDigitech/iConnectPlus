@@ -1,12 +1,15 @@
 import { apiClient } from "@/services/api-client";
-import { env } from "@/utils/env";
 
-/** Prefer direct API host for long sync so Next rewrite proxy cannot hang up (~30s). */
+/**
+ * Long HRMS sync must stay on same-origin `/api/v1`.
+ * That hits `app/api/v1/users/hrms-integration/sync/route.ts` (≈280s) instead of
+ * the default Next rewrite (~30s). Never use `apiUrlFallback` — it defaults to
+ * `http://127.0.0.1:8000/api/v1` and breaks production browsers (Test works,
+ * Sync shows "Cannot reach the API… port 8000").
+ */
 function longRunningApiBase(): string | undefined {
   if (typeof window === "undefined") return undefined;
-  const fallback = env.apiUrlFallback?.replace(/\/+$/, "");
-  if (fallback && /^https?:\/\//i.test(fallback)) return fallback;
-  return undefined;
+  return `${window.location.origin}/api/v1`;
 }
 
 export type HrmsIntegrationSettings = {

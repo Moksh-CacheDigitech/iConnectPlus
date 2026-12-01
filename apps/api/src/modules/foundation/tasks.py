@@ -7,6 +7,7 @@ from database.session import SessionLocal
 from modules.foundation.models.notification import NtfDelivery, NtfEvent
 from modules.foundation.repository.base import utcnow
 from modules.foundation.service.engines.email_delivery_engine import EmailDeliveryEngine
+from modules.platform.celery_idempotent import system_job
 from workers.celery_app import celery_app
 
 
@@ -242,3 +243,37 @@ def send_notification_task(
 def workflow_escalation_stub() -> dict:
     """Stub for SLA-based workflow escalation - full logic in Sprint 2+."""
     return {"status": "stub", "escalated": 0}
+
+
+@celery_app.task(name="foundation.hrms_integration_sync")
+@system_job("foundation.hrms_integration_sync", window="hour")
+def hrms_integration_sync() -> dict:
+    """Hourly pull: remote HRMS employees + attendance → ERP masters / logins / punches."""
+    from modules.foundation.service.hrms_integration_settings_service import (
+        HrmsIntegrationSettingsService,
+    )
+
+    db = SessionLocal()
+    try:
+        tenant_ids = HrmsIntegrationSettingsService.list_configured_tenant_ids(db)
+        synced = 0
+        errors: list[dict[str, str]] = []
+        for tenant_id in tenant_ids:
+            try:
+                HrmsIntegrationSettingsService(db).sync(
+                    tenant_id=tenant_id,
+                    actor_user_id=None,
+                )
+                db.commit()
+                synced += 1
+            except Exception as exc:  # noqa: BLE001 — continue other tenants
+                db.rollback()
+                errors.append({"tenant_id": str(tenant_id), "error": str(exc)})
+        return {
+            "status": "ok",
+            "tenants": len(tenant_ids),
+            "synced": synced,
+            "errors": errors,
+        }
+    finally:
+        db.close()
