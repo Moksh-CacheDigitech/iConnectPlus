@@ -101,19 +101,29 @@ export default function AttendanceScreen() {
   );
 
   const refresh = useCallback(
-    async (cursor = monthCursor) => {
+    async (cursor = monthCursor, opts?: { signalCancelled?: () => boolean }) => {
+      const cancelled = () => opts?.signalCancelled?.() === true;
       const bounds = monthBounds(cursor);
-      const needsSeparateToday =
-        todayStr < bounds.from || todayStr > bounds.to;
 
-      const [att, sum, pol, todayAtt] = await Promise.all([
-        essService.attendance(bounds.from, bounds.to),
-        essService.attendanceSummary(bounds.monthKey),
-        essService.punchPolicy(),
-        needsSeparateToday
-          ? essService.attendance(todayStr, todayStr)
-          : Promise.resolve(null),
-      ]);
+      // Today's punches first — paint as soon as that request returns.
+      const todayReq = essService.attendance(todayStr, todayStr);
+      const monthReq = essService.attendance(bounds.from, bounds.to);
+      const summaryReq = essService.attendanceSummary(bounds.monthKey);
+      const policyReq = essService.punchPolicy();
+
+      try {
+        const todayAtt = await todayReq;
+        if (!cancelled()) {
+          const row =
+            todayAtt.data?.find((r) => r.attendance_date === todayStr) ?? null;
+          setTodayRow(row);
+        }
+      } catch {
+        // Month fetch below still runs; surface error from the aggregate catch.
+      }
+
+      const [att, sum, pol] = await Promise.all([monthReq, summaryReq, policyReq]);
+      if (cancelled()) return;
 
       const monthAttendance = (att.data ?? []).filter(
         (row) =>
@@ -127,13 +137,10 @@ export default function AttendanceScreen() {
       const fromMonth = monthAttendance.find(
         (row) => row.attendance_date === todayStr,
       );
-      const fromTodayFetch = todayAtt?.data?.find(
-        (row) => row.attendance_date === todayStr,
-      );
-      setTodayRow(fromMonth ?? fromTodayFetch ?? null);
+      if (fromMonth) setTodayRow(fromMonth);
 
       const employeeId = me?.employee_id;
-      if (employeeId && !needsSeparateToday) {
+      if (employeeId) {
         void setAttendanceSnapshot(employeeId, {
           attendance: monthAttendance,
           summary: sum.data ?? null,
@@ -146,31 +153,14 @@ export default function AttendanceScreen() {
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
-      (async () => {
-        const employeeId = me?.employee_id;
-        if (employeeId) {
-          const cached = await getAttendanceSnapshot(employeeId);
-          if (!cancelled && cached) {
-            const bounds = monthBounds(monthCursor);
-            const filtered = cached.attendance.filter(
-              (row) =>
-                row.attendance_date >= bounds.from &&
-                row.attendance_date <= bounds.to,
-            );
-            if (filtered.length) setMonthRows(filtered);
-            setSummary(cached.summary);
-            const cachedToday = cached.attendance.find(
-              (row) => row.attendance_date === todayStr,
-            );
-            if (cachedToday) setTodayRow(cachedToday);
-          }
-        }
-        try {
-          if (!cancelled) {
-            await refresh(monthCursor);
-            if (!cancelled) setError(null);
-          }
-        } catch (err) {
+      const isCancelled = () => cancelled;
+
+      // Network starts immediately — do not wait on AsyncStorage snapshot.
+      void refresh(monthCursor, { signalCancelled: isCancelled })
+        .then(() => {
+          if (!cancelled) setError(null);
+        })
+        .catch((err) => {
           if (!cancelled) {
             setError(
               err instanceof ApiClientError
@@ -178,8 +168,30 @@ export default function AttendanceScreen() {
                 : "Failed to load attendance",
             );
           }
-        }
-      })();
+        });
+
+      // Cache only for instant paint; never blocks the punch fetch above.
+      const employeeId = me?.employee_id;
+      if (employeeId) {
+        void getAttendanceSnapshot(employeeId).then((cached) => {
+          if (cancelled || !cached) return;
+          const bounds = monthBounds(monthCursor);
+          const filtered = cached.attendance.filter(
+            (row) =>
+              row.attendance_date >= bounds.from &&
+              row.attendance_date <= bounds.to,
+          );
+          if (filtered.length) setMonthRows(filtered);
+          if (cached.summary) setSummary(cached.summary);
+          const cachedToday = cached.attendance.find(
+            (row) => row.attendance_date === todayStr,
+          );
+          if (cachedToday) {
+            setTodayRow((prev) => prev ?? cachedToday);
+          }
+        });
+      }
+
       return () => {
         cancelled = true;
       };
