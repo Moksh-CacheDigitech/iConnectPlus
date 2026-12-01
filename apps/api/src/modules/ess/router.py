@@ -74,6 +74,7 @@ from modules.ess.schemas import (
     EssCompoffCreate,
     EssCompoffResponse,
     EssDeviceTokenRegister,
+    EssWebPushVapidPublicKeyResponse,
     EssPayslipDetail,
     EssPayslipSummary,
     EssPerformanceItem,
@@ -454,6 +455,28 @@ def create_ess_compoff(
             requested_days=float(row.requested_days),
             reason=row.reason,
             status=row.status,
+        ),
+    )
+
+
+@ess_router.get(
+    "/push/vapid-public-key",
+    response_model=APIResponse[EssWebPushVapidPublicKeyResponse],
+)
+def ess_vapid_public_key(
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+):
+    """VAPID public key for ESS PWA PushManager.subscribe (same keys as foundation)."""
+    _ = ctx
+    from core.config import settings
+    from modules.foundation.service.web_push_client import is_web_push_configured
+
+    configured = is_web_push_configured()
+    return APIResponse(
+        message="VAPID public key",
+        data=EssWebPushVapidPublicKeyResponse(
+            public_key=(settings.vapid_public_key or "").strip() if configured else "",
+            configured=configured,
         ),
     )
 

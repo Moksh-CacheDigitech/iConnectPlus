@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -19,6 +20,8 @@ from modules.foundation.service.engines.email_delivery_engine import (
     render_template,
 )
 from modules.foundation.tasks import send_notification_task
+
+logger = logging.getLogger(__name__)
 
 
 class NotificationService:
@@ -165,10 +168,16 @@ class NotificationService:
         self._db.flush()
         self._dispatch(event.id, delivery.id)
 
-        # Fan-out push deliveries when the user has registered device tokens
+        # Fan-out push deliveries when the user has registered device tokens.
+        # ESS (and most modules) commit the request session *after* the handler
+        # returns. Celery / a fresh SessionLocal cannot see uncommitted rows, so
+        # push tasks used to no-op with status=not_found. Commit first, then send.
         if recipient_user_id is not None:
             try:
                 from modules.foundation.models.device_token import NtfDeviceToken
+                from modules.foundation.service.web_push_client import (
+                    is_web_push_subscription,
+                )
                 from sqlalchemy import select
 
                 tokens = list(
@@ -181,34 +190,67 @@ class NotificationService:
                         )
                     ).all()
                 )
+                if tokens:
+                    # Persist event + primary delivery so workers can load them.
+                    self._db.commit()
                 for tok in tokens:
                     push_delivery = self._repo.create_delivery(
                         tenant_id=tenant_id,
                         event_id=event.id,
                         channel="push",
                     )
+                    self._db.flush()
+                    # Web Push (PWA): send in-process after commit so lock-screen
+                    # alerts do not depend on Celery worker lag.
+                    # Native Expo/FCM: prefer queue, sync fallback.
                     try:
-                        send_notification_task.delay(
-                            str(event.id),
-                            str(push_delivery.id),
-                            tok.token,
-                            tok.platform,
-                        )
-                    except Exception as exc:  # noqa: BLE001 - broker optional in local
-                        # Fall back to in-process send so locked-device push still works
-                        # when Redis/Celery broker is briefly unavailable.
-                        try:
+                        if is_web_push_subscription(tok.token):
+                            self._db.commit()
                             send_notification_task(
                                 str(event.id),
                                 str(push_delivery.id),
                                 tok.token,
                                 tok.platform,
                             )
-                        except Exception:  # noqa: BLE001
+                        else:
+                            self._db.commit()
+                            try:
+                                send_notification_task.delay(
+                                    str(event.id),
+                                    str(push_delivery.id),
+                                    tok.token,
+                                    tok.platform,
+                                )
+                            except Exception as exc:  # noqa: BLE001
+                                logger.warning(
+                                    "push enqueue failed; sync fallback event=%s err=%s",
+                                    event.id,
+                                    exc,
+                                )
+                                send_notification_task(
+                                    str(event.id),
+                                    str(push_delivery.id),
+                                    tok.token,
+                                    tok.platform,
+                                )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.exception(
+                            "push send failed event=%s platform=%s",
+                            event.id,
+                            tok.platform,
+                        )
+                        try:
                             push_delivery.status = "failed"
                             push_delivery.provider_response = str(exc)[:500]
+                            self._db.commit()
+                        except Exception:  # noqa: BLE001
+                            self._db.rollback()
             except Exception:  # noqa: BLE001 - push fan-out must not break primary send
-                pass
+                logger.exception(
+                    "push fan-out failed event=%s recipient=%s",
+                    event.id,
+                    recipient_user_id,
+                )
 
         return event
 

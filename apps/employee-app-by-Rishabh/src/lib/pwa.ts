@@ -8,6 +8,8 @@ import { essService } from "@/services/ess-service";
 const FALLBACK_VAPID_PUBLIC_KEY =
   "BEfQDcHGGiHQVstj_nA4hXNk8GHwDN7oj-U-OJuI8YglXuQ9VNP1KBh4jPtrsR2sJUXmImPczmAg3_j_aU3z_Xg";
 
+const VAPID_CACHE_KEY = "ess.pwa.vapidPublicKey";
+
 function isBrowser(): boolean {
   return Platform.OS === "web" && typeof window !== "undefined";
 }
@@ -68,7 +70,11 @@ export async function registerEssServiceWorker(): Promise<ServiceWorkerRegistrat
   }
   ensurePwaHeadTags();
   try {
-    return await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    const registration = await navigator.serviceWorker.register("/sw.js", {
+      scope: "/",
+    });
+    await navigator.serviceWorker.ready;
+    return registration;
   } catch {
     return null;
   }
@@ -78,19 +84,27 @@ async function fetchVapidPublicKey(): Promise<string> {
   await authService.refreshSession();
   const token = getRequestAccessToken() ?? getAccessToken();
   if (!token) return FALLBACK_VAPID_PUBLIC_KEY;
-  try {
-    const res = await fetch(`${ESS_API_BASE}/notifications/push/vapid-public-key`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-    });
-    if (!res.ok) return FALLBACK_VAPID_PUBLIC_KEY;
-    const json = (await res.json()) as {
-      data?: { public_key?: string; configured?: boolean };
-    };
-    if (json.data?.configured && json.data.public_key) {
-      return json.data.public_key;
+
+  const paths = [
+    `${ESS_API_BASE}/ess/push/vapid-public-key`,
+    `${ESS_API_BASE}/notifications/push/vapid-public-key`,
+  ];
+
+  for (const url of paths) {
+    try {
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        data?: { public_key?: string; configured?: boolean };
+      };
+      if (json.data?.configured && json.data.public_key) {
+        return json.data.public_key;
+      }
+    } catch {
+      /* try next */
     }
-  } catch {
-    /* fall through */
   }
   return FALLBACK_VAPID_PUBLIC_KEY;
 }
@@ -105,19 +119,45 @@ export async function registerWebPushSubscription(
     Notification.permission === "granted"
       ? "granted"
       : await Notification.requestPermission();
-  if (permission !== "granted") return false;
+  if (permission !== "granted") {
+    console.warn("[pwa] notification permission not granted:", permission);
+    return false;
+  }
 
   const publicKey = await fetchVapidPublicKey();
   const keyBytes = urlBase64ToUint8Array(publicKey);
   const applicationServerKey = Uint8Array.from(keyBytes);
 
-  const existing = await registration.pushManager.getSubscription();
+  let existing = await registration.pushManager.getSubscription();
+  const prevKey =
+    typeof localStorage !== "undefined"
+      ? localStorage.getItem(VAPID_CACHE_KEY)
+      : null;
+
+  // If VAPID rotated, drop the old subscription or Chrome will keep a dead endpoint.
+  if (existing && prevKey && prevKey !== publicKey) {
+    try {
+      await existing.unsubscribe();
+    } catch {
+      /* ignore */
+    }
+    existing = null;
+  }
+
   const subscription =
     existing ??
     (await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey,
     }));
+
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(VAPID_CACHE_KEY, publicKey);
+    }
+  } catch {
+    /* private mode */
+  }
 
   await essService.registerDeviceToken({
     token: JSON.stringify(subscription.toJSON()),

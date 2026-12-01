@@ -445,6 +445,11 @@ class EssDeviceTokenRegister(BaseModel):
     platform: str = "web"
 
 
+class EssWebPushVapidPublicKeyResponse(BaseModel):
+    public_key: str = ""
+    configured: bool = False
+
+
 class EssFaceImageBody(BaseModel):
     image_base64: str = Field(min_length=32)
 
