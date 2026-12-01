@@ -26,6 +26,7 @@
     "expo-splash-screen": "~58.0.14",
     "expo-status-bar": "~58.0.5",
     "expo-symbols": "~58.0.5",
+    "expo-updates": "~58.0.23",
     "expo-video": "~58.0.14",
     "expo-web-browser": "~58.1.0",
     "react": "19.3.0",
@@ -62,7 +63,15 @@
     "export:web": "expo export --platform web",
     "build:web": "expo export --platform web",
     "doctor": "npx expo-doctor",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "eas:login": "npx eas-cli@latest login",
+    "release:ios": "npx eas-cli@latest build --profile production --platform ios --auto-submit --non-interactive",
+    "release:android": "npx eas-cli@latest build --profile production --platform android --auto-submit --non-interactive",
+    "release:store": "npx eas-cli@latest build --profile production --platform all --auto-submit --non-interactive",
+    "submit:ios": "npx eas-cli@latest submit --profile production --platform ios --latest --non-interactive",
+    "submit:android": "npx eas-cli@latest submit --profile production --platform android --latest --non-interactive",
+    "update:production": "npx eas-cli@latest update --channel production --non-interactive",
+    "update:preview": "npx eas-cli@latest update --channel preview --non-interactive"
   },
   "private": true
 }

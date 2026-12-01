@@ -7,6 +7,7 @@ import { ForceUpdateScreen } from "@/components/ForceUpdateScreen";
 import { SoftUpdateBanner } from "@/components/SoftUpdateBanner";
 import { WebDeviceFrame } from "@/components/WebDeviceFrame";
 import { AuthProvider, useAuth } from "@/context/auth-context";
+import { useEasUpdates } from "@/hooks/use-eas-updates";
 import { useForceUpdate } from "@/hooks/use-force-update";
 import { usePwa } from "@/hooks/use-pwa";
 import { usePushRegistration } from "@/hooks/use-push-registration";
@@ -21,6 +22,8 @@ function RootNavigator() {
   const { status } = useAuth();
   const signedIn = status === "signedIn";
   const forceUpdate = useForceUpdate();
+  // EAS Update (OTA) — JS/asset bundles after a production binary is installed.
+  useEasUpdates();
   // Native Expo push (iOS / Android builds).
   usePushRegistration(signedIn);
   // Web: service worker + Web Push for Android Chrome PWA.

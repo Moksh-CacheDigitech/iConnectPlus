@@ -53,20 +53,24 @@ password), approvals, notifications, announcements, documents, compliance,
 support, meeting rooms, assets (scan/report), training, performance,
 separation, timesheet, roster, onboarding, face verify, biometric lock, offline.
 
-## EAS / Google Play
+## EAS / App Store / Play / OTA
 
-Full Play Console checklist: [docs/PLAY_STORE_SUBMIT.md](./docs/PLAY_STORE_SUBMIT.md)  
-Force-update after a release: [docs/FORCE_UPDATE.md](./docs/FORCE_UPDATE.md)
+Release runbook (store review vs OTA): [docs/EAS_RELEASE.md](./docs/EAS_RELEASE.md)  
+Play Console checklist: [docs/PLAY_STORE_SUBMIT.md](./docs/PLAY_STORE_SUBMIT.md)  
+Force-update after a store release: [docs/FORCE_UPDATE.md](./docs/FORCE_UPDATE.md)
 
 ```bash
 npx eas-cli@latest login
 
+# App Store (build IPA + submit to ASC) — iConnect+
+npm run release:ios
+
+# Play (AAB + draft/internal submit)
+npm run release:android
+
+# JS/UI-only hot update (no store review; needs production binary with expo-updates)
+npm run update:production -- --message "describe the fix"
+
 # Internal QA APK
 npx eas-cli@latest build --profile preview --platform android
-
-# Play Store upload (AAB)
-npx eas-cli@latest build --profile production --platform android
-
-# After Play API service-account credentials are linked in EAS:
-npx eas-cli@latest submit --profile production --platform android --latest
 ```
