@@ -1,12 +1,12 @@
-import { useMemo, useState } from "react";
+import { createElement, useMemo, useState } from "react";
 import {
   Modal,
   Platform,
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
+  type ViewStyle,
 } from "react-native";
 import DateTimePicker, {
   type DateTimePickerEvent,
@@ -29,11 +29,139 @@ function formatDeadlineLabel(d: Date | null): string {
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} · ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function toLocalInputValue(d: Date): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function toDateInputValue(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** Calendar + clock deadline picker (native popup on iOS/Android; web datetime-local). */
+function toTimeInputValue(d: Date): string {
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const webFieldCss: Record<string, string | number> = {
+  width: "100%",
+  boxSizing: "border-box",
+  borderWidth: 1,
+  borderStyle: "solid",
+  borderColor: colors.outlineVariant,
+  borderRadius: 12,
+  paddingLeft: 12,
+  paddingRight: 12,
+  paddingTop: 12,
+  paddingBottom: 12,
+  fontSize: 16,
+  lineHeight: "22px",
+  color: colors.onSurface,
+  backgroundColor: colors.surfaceLowest,
+  fontFamily: "inherit",
+  minHeight: 48,
+  // Android Chrome PWA: make the native calendar/clock affordance obvious.
+  colorScheme: "light",
+};
+
+/**
+ * Real DOM date/time controls — RN-web TextInput ignores `type="datetime-local"`,
+ * so PWA users never get a calendar/clock. Separate date + time is the most
+ * reliable across Android Chrome and desktop browsers.
+ */
+function WebDateTimeFields({
+  value,
+  onChange,
+  minimumDate,
+  disabled,
+}: Props) {
+  const dateStr = value ? toDateInputValue(value) : "";
+  const timeStr = value ? toTimeInputValue(value) : "";
+  const minDateStr = minimumDate ? toDateInputValue(minimumDate) : undefined;
+
+  function emit(nextDate: string, nextTime: string) {
+    if (!nextDate.trim() && !nextTime.trim()) {
+      onChange(null);
+      return;
+    }
+
+    const base = value ?? minimumDate ?? new Date();
+    let y = base.getFullYear();
+    let m = base.getMonth();
+    let d = base.getDate();
+    let h = 18;
+    let min = 0;
+
+    if (nextDate.trim()) {
+      const [yy, mm, dd] = nextDate.split("-").map((p) => Number(p));
+      if (!Number.isFinite(yy) || !Number.isFinite(mm) || !Number.isFinite(dd)) {
+        return;
+      }
+      y = yy;
+      m = mm - 1;
+      d = dd;
+    } else {
+      // Time-only: clamp to today / minimumDate calendar day.
+      const day = minimumDate && minimumDate > new Date() ? minimumDate : new Date();
+      y = day.getFullYear();
+      m = day.getMonth();
+      d = day.getDate();
+    }
+
+    if (nextTime.trim()) {
+      const [hh, mi] = nextTime.split(":").map((p) => Number(p));
+      if (!Number.isFinite(hh) || !Number.isFinite(mi)) return;
+      h = hh;
+      min = mi;
+    } else if (value) {
+      h = value.getHours();
+      min = value.getMinutes();
+    }
+
+    const next = new Date(y, m, d, h, min, 0, 0);
+    if (Number.isNaN(next.getTime())) return;
+    onChange(next);
+  }
+
+  return (
+    <View style={styles.wrap}>
+      <View style={styles.webRow}>
+        <View style={styles.webCol}>
+          <Text style={styles.webLabel}>Date</Text>
+          {createElement("input", {
+            type: "date",
+            value: dateStr,
+            min: minDateStr,
+            disabled: Boolean(disabled),
+            onChange: (e: { target: { value: string } }) =>
+              emit(e.target.value, timeStr || "18:00"),
+            style: webFieldCss,
+            "aria-label": "Deadline date",
+          })}
+        </View>
+        <View style={styles.webCol}>
+          <Text style={styles.webLabel}>Time</Text>
+          {createElement("input", {
+            type: "time",
+            value: timeStr,
+            disabled: Boolean(disabled),
+            onChange: (e: { target: { value: string } }) =>
+              emit(dateStr || toDateInputValue(minimumDate ?? new Date()), e.target.value),
+            style: webFieldCss,
+            "aria-label": "Deadline time",
+          })}
+        </View>
+      </View>
+      {value ? (
+        <Pressable
+          onPress={() => onChange(null)}
+          disabled={disabled}
+          style={styles.clear}
+        >
+          <Text style={styles.clearText}>Clear</Text>
+        </Pressable>
+      ) : (
+        <Text style={styles.webHint}>Tap date / time to open the browser picker</Text>
+      )}
+    </View>
+  );
+}
+
+/** Calendar + clock deadline picker (native popup on iOS/Android; browser pickers on web/PWA). */
 export function DeadlineDateTimePicker({
   value,
   onChange,
@@ -78,33 +206,12 @@ export function DeadlineDateTimePicker({
 
   if (Platform.OS === "web") {
     return (
-      <View style={styles.wrap}>
-        <TextInput
-          value={value ? toLocalInputValue(value) : ""}
-          onChangeText={(text) => {
-            if (!text.trim()) {
-              onChange(null);
-              return;
-            }
-            const d = new Date(text);
-            if (!Number.isNaN(d.getTime())) onChange(d);
-          }}
-          placeholder="YYYY-MM-DDTHH:mm"
-          placeholderTextColor={colors.outline}
-          style={styles.input}
-          editable={!disabled}
-          {...({ type: "datetime-local" } as object)}
-        />
-        {value ? (
-          <Pressable
-            onPress={() => onChange(null)}
-            disabled={disabled}
-            style={styles.clear}
-          >
-            <Text style={styles.clearText}>Clear</Text>
-          </Pressable>
-        ) : null}
-      </View>
+      <WebDateTimeFields
+        value={value}
+        onChange={onChange}
+        minimumDate={minimumDate}
+        disabled={disabled}
+      />
     );
   }
 
@@ -165,7 +272,7 @@ export function DeadlineDateTimePicker({
                 display="spinner"
                 minimumDate={minimumDate}
                 onChange={onIosChange}
-                style={{ alignSelf: "center" }}
+                style={{ alignSelf: "center" } as ViewStyle}
               />
             </View>
           </View>
@@ -177,15 +284,24 @@ export function DeadlineDateTimePicker({
 
 const styles = StyleSheet.create({
   wrap: { gap: 6 },
-  input: {
-    borderWidth: 1,
-    borderColor: colors.outlineVariant,
-    borderRadius: radii.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: colors.onSurface,
-    backgroundColor: colors.surfaceLowest,
+  webRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  webCol: {
+    flex: 1,
+    gap: 6,
+    minWidth: 0,
+  },
+  webLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: colors.onSurfaceVariant,
+    letterSpacing: 0.2,
+  },
+  webHint: {
+    fontSize: 12,
+    color: colors.onSurfaceVariant,
   },
   field: {
     borderWidth: 1,
