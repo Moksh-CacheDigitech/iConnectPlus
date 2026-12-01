@@ -52,6 +52,7 @@ export type InventoryStockLedgerRow = {
   rowKey: string;
   productKey: string;
   productName: string;
+  itemCode: string;
   itemDescription: string;
   vendorName: string;
   invoiceNumber: string;
@@ -89,6 +90,23 @@ function pickMostCommon(values: string[]): string {
     }
   }
   return best;
+}
+
+/** Numeric ITM-### ascending; blank / non-ITM codes sort last. */
+export function compareInventoryItemCodes(a: string, b: string): number {
+  const parse = (raw: string): number | null => {
+    const match = /^ITM-(\d+)$/i.exec(String(raw || "").trim());
+    return match ? Number.parseInt(match[1]!, 10) : null;
+  };
+  const left = parse(a);
+  const right = parse(b);
+  if (left != null && right != null) return left - right;
+  if (left != null) return -1;
+  if (right != null) return 1;
+  return String(a || "").localeCompare(String(b || ""), undefined, {
+    sensitivity: "base",
+    numeric: true,
+  });
 }
 
 /** One row per product + vendor invoice (falls back to product + vendor + GRN). */
@@ -151,6 +169,10 @@ export function groupInventoryStockLedgerRows(
         rowKey,
         productKey: inventoryProductKey(lines[0]?.product_name),
         productName: productLabel(lines[0]!),
+        itemCode:
+          pickMostCommon(
+            lines.map((row) => (row.item_code || "").trim()).filter(Boolean),
+          ) || "-",
         itemDescription: pickMostCommon(descriptions) || productLabel(lines[0]!),
         vendorName,
         invoiceNumber:
@@ -185,8 +207,8 @@ export function groupInventoryStockLedgerRows(
     })
     .filter((row) => Math.abs(row.stockQty) > 1e-9)
     .sort((a, b) => {
-      const byDate = (b.invoiceDate || "").localeCompare(a.invoiceDate || "");
-      if (byDate !== 0) return byDate;
+      const byCode = compareInventoryItemCodes(a.itemCode, b.itemCode);
+      if (byCode !== 0) return byCode;
       return a.itemDescription.localeCompare(b.itemDescription, undefined, {
         sensitivity: "base",
       });

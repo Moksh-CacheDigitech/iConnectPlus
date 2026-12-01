@@ -312,6 +312,11 @@ class Settings(BaseSettings):
     smtp_user: str = Field(default="", alias="SMTP_USER")
     smtp_password: str = Field(default="", alias="SMTP_PASSWORD")
     smtp_from_address: str = Field(default="", alias="SMTP_FROM_ADDRESS")
+    # Procurement / SCM outbound From (falls back to SMTP_FROM_ADDRESS when empty)
+    smtp_procurement_from_address: str = Field(
+        default="",
+        alias="SMTP_PROCUREMENT_FROM_ADDRESS",
+    )
     smtp_use_tls: bool = Field(default=True, alias="SMTP_USE_TLS")
     # Minimum seconds between SMTP sends (rate-limit friendly; Hostinger etc.)
     smtp_send_delay_seconds: float = Field(default=2.0, alias="SMTP_SEND_DELAY_SECONDS")
@@ -543,6 +548,45 @@ class Settings(BaseSettings):
     def smtp_configured(self) -> bool:
         return bool(self.smtp_host and self.smtp_from_address)
 
+    def resolved_procurement_from_address(self) -> str:
+        """From address for procurement / SCM mail (SES allows any verified-domain From)."""
+        return (
+            self.smtp_procurement_from_address.strip()
+            or self.smtp_from_address.strip()
+        )
+
+    def resolve_smtp_from_address(
+        self,
+        *,
+        event_type: str | None = None,
+        payload: dict | None = None,
+    ) -> str:
+        """Pick From mailbox.
+
+        - Vendor / customer SCM & PO mail → SMTP_PROCUREMENT_FROM_ADDRESS
+        - Approvals / internal notify (still labeled iConnect Plus Procurement) → SMTP_FROM_ADDRESS
+        """
+        data = payload or {}
+        override = str(data.get("_from_address") or "").strip()
+        if override:
+            return override
+        from shared.email_utils import uses_procurement_mailbox
+
+        if uses_procurement_mailbox(event_type=event_type, payload=data):
+            return self.resolved_procurement_from_address()
+        return self.smtp_from_address.strip()
+
+    def resolve_smtp_from_display_name(
+        self,
+        *,
+        event_type: str | None = None,
+        payload: dict | None = None,
+    ) -> str:
+        """Outlook display name: ``iConnect Plus {Module}`` (CRM, HRMS, ERP, …)."""
+        from shared.email_utils import resolve_smtp_from_display_name
+
+        return resolve_smtp_from_display_name(event_type=event_type, payload=payload)
+
     @property
     def imap_configured(self) -> bool:
         return bool(self.imap_enabled and self.imap_host and self.imap_user and self.imap_password)
@@ -563,6 +607,7 @@ class Settings(BaseSettings):
             "use_tls": self.smtp_use_tls,
             "auth": bool(self.smtp_user.strip()),
             "from_email": self.smtp_from_address.strip() or None,
+            "procurement_from_email": self.resolved_procurement_from_address() or None,
             "send_delay_seconds": self.smtp_send_delay_seconds,
             "env_files_found": [p for p in _ENV_FILES if Path(p).is_file()],
             "hint": (

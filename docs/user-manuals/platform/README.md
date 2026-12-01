@@ -1,6 +1,6 @@
 # Platform (Whole ERP) User Manual
 
-Common orientation for iConnect Plus: Microsoft Entra sign-in, Home dashboard, My Jobs, Foundation / Organization / Master Data pillars, shell navigation, notifications, and the operations module catalog.
+Common orientation for iConnect Plus: local sign-in (email / employee code + password), Home dashboard, Admin panel, My Jobs, Foundation / Email / Voice, Organization / Master Data, shell navigation, and the operations module catalog (IT / Non-IT Assets; HRMS hidden).
 
 Detailed SOP manuals for CRM, Projects, Procurement, HRMS, Assets, Marketing, and Service live in sibling folders under `docs/user-manuals/`.
 
@@ -37,4 +37,4 @@ Copy-Item $pdfTemp "docs\user-manuals\platform\Platform-ERP-User-Manual.pdf" -Fo
 
 ## Audience
 
-Everyone who signs in to iConnect Plus. Sign in with Microsoft Entra SSO.
+Everyone who signs in to iConnect Plus. Sign in with local login (email / employee code + password).

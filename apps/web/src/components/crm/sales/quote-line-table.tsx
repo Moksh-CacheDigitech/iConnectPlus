@@ -21,6 +21,7 @@ const LINE_TYPES = ["hardware", "software", "services"];
 
 type Draft = {
   product_name: string;
+  item_code: string;
   hsn_sac: string;
   line_type: string;
   qty: string;
@@ -32,6 +33,7 @@ type Draft = {
 
 const EMPTY_DRAFT: Draft = {
   product_name: "",
+  item_code: "",
   hsn_sac: "",
   line_type: "hardware",
   qty: "1",
@@ -106,6 +108,7 @@ export function QuoteLineTable({
     try {
       await addQuoteLine(quoteId, {
         product_name: draft.product_name,
+        item_code: draft.item_code.trim() || null,
         hsn_sac: draft.hsn_sac || null,
         line_type: draft.line_type,
         qty: Number(draft.qty) || 1,
@@ -129,6 +132,7 @@ export function QuoteLineTable({
     const markup = quoteLineMarkupPct(line.unit_cost, line.unit_sell, line.margin_pct);
     setEditDraft({
       product_name: line.product_name,
+      item_code: line.item_code ?? "",
       hsn_sac: line.hsn_sac ?? "",
       line_type: line.line_type,
       qty: String(Math.round(Number(line.qty))),
@@ -146,6 +150,7 @@ export function QuoteLineTable({
     try {
       await updateQuoteLine(editingId, {
         product_name: editDraft.product_name,
+        item_code: editDraft.item_code.trim() || null,
         hsn_sac: editDraft.hsn_sac || null,
         line_type: editDraft.line_type,
         qty: Number(editDraft.qty) || 1,
@@ -194,11 +199,17 @@ export function QuoteLineTable({
 
       {adding ? (
         <div className="space-y-2 border-b border-border/70 bg-muted/20 px-4 py-3">
-          <div className="grid gap-2 sm:grid-cols-3">
+          <div className="grid gap-2 sm:grid-cols-4">
             <Input
               placeholder="Product name *"
               value={draft.product_name}
               onChange={(e) => setDraft((d) => ({ ...d, product_name: e.target.value }))}
+            />
+            <Input
+              placeholder="Item code (optional)"
+              className="font-mono text-xs"
+              value={draft.item_code}
+              onChange={(e) => setDraft((d) => ({ ...d, item_code: e.target.value }))}
             />
             <Input
               placeholder="HSN/SAC"
@@ -238,6 +249,7 @@ export function QuoteLineTable({
             <tr className={CRM_TABLE_HEAD_ROW}>
               <th className="px-3 py-2">#</th>
               <th className="px-3 py-2">Product</th>
+              <th className="px-3 py-2">Item Code</th>
               <th className="px-3 py-2">HSN</th>
               <th className="px-3 py-2">Type</th>
               <th className="px-3 py-2">Qty</th>
@@ -251,7 +263,7 @@ export function QuoteLineTable({
           <tbody>
             {lines.length === 0 ? (
               <tr>
-                <td colSpan={9} className="px-3 py-8 text-center text-muted-foreground">
+                <td colSpan={10} className="px-3 py-8 text-center text-muted-foreground">
                   No lines yet.
                 </td>
               </tr>
@@ -260,12 +272,18 @@ export function QuoteLineTable({
                 editingId === line.id ? (
                   <tr key={line.id} className="border-b border-border/50 bg-muted/20 align-top">
                     <td className="px-3 py-2 font-mono text-xs">{line.line_no}</td>
-                    <td className="px-3 py-2" colSpan={9}>
+                    <td className="px-3 py-2" colSpan={10}>
                       <div className="space-y-2">
-                        <div className="grid gap-2 sm:grid-cols-3">
+                        <div className="grid gap-2 sm:grid-cols-4">
                           <Input
                             value={editDraft.product_name}
                             onChange={(e) => setEditDraft((d) => ({ ...d, product_name: e.target.value }))}
+                          />
+                          <Input
+                            placeholder="Item code (optional)"
+                            className="font-mono text-xs"
+                            value={editDraft.item_code}
+                            onChange={(e) => setEditDraft((d) => ({ ...d, item_code: e.target.value }))}
                           />
                           <Input
                             placeholder="HSN/SAC"
@@ -315,6 +333,9 @@ export function QuoteLineTable({
                   <tr key={line.id} className="border-b border-border/50 last:border-0 hover:bg-accent/30">
                     <td className="px-3 py-2 font-mono text-xs">{line.line_no}</td>
                     <td className="px-3 py-2">{line.product_name}</td>
+                    <td className="px-3 py-2 font-mono text-xs text-muted-foreground">
+                      {line.item_code?.trim() || "-"}
+                    </td>
                     <td className="px-3 py-2 text-muted-foreground">{line.hsn_sac ?? "-"}</td>
                     <td className="px-3 py-2 capitalize text-muted-foreground">{line.line_type}</td>
                     <td className="px-3 py-2">{line.qty}</td>

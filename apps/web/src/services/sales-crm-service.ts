@@ -1066,6 +1066,7 @@ export type QuoteLine = {
   line_no: number;
   product_id: string | null;
   product_name: string;
+  item_code?: string | null;
   hsn_sac: string | null;
   description?: string | null;
   sub_product_category?: string | null;
@@ -1085,6 +1086,7 @@ export type QuoteLine = {
 export type QuoteLineFormInput = {
   product_id?: string | null;
   product_name: string;
+  item_code?: string | null;
   hsn_sac?: string | null;
   description?: string | null;
   sub_product_category?: string | null;
@@ -1424,6 +1426,7 @@ export type OvfLine = {
   side: string;
   line_no: number;
   product_name: string;
+  item_code?: string | null;
   description?: string | null;
   distributor_name?: string | null;
   contact_person?: string | null;
@@ -1440,6 +1443,7 @@ export type OvfLineFormInput = {
   side?: string;
   source_line_id?: string | null;
   product_name: string;
+  item_code?: string | null;
   description?: string | null;
   distributor_name?: string | null;
   contact_person?: string | null;

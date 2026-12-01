@@ -128,6 +128,9 @@ class ProcEmailNotificationService:
                 tenant_id, "proc.email.approver.action_required", created_by
             )
             enriched = dict(payload)
+            # Internal approver mail: connectplus@ with "iConnect Plus Procurement" name
+            enriched.setdefault("_mail_audience", "internal")
+            enriched.setdefault("_from_mailbox", "connectplus")
             if not enriched.get("_subject"):
                 enriched["_subject"] = (
                     render_template(tpl.subject_template, enriched)
@@ -218,6 +221,8 @@ class ProcEmailNotificationService:
                 "customer_reference": (customer_reference or "").strip() or "—",
                 "order_id": str(order_id) if order_id else None,
                 "kind": "vendor_po_issued",
+                "audience": "vendor",
+                "_mail_audience": "vendor",
             }
             subject = (
                 render_template(tpl.subject_template, payload)

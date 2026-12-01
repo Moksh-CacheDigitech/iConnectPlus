@@ -1,6 +1,6 @@
 # CRM Module User Manual
 
-End-to-end process walkthrough for Sales CRM (Company → Lead → BOQ/SOW → Opportunity → Vendor Quote → Quote → PO → OVF → Won), plus all 24 sidebar panes.
+End-to-end process walkthrough for Sales CRM (Company → Lead → BOQ/SOW → Opportunity → Vendor Quote → Quote → PO → OVF → Won). Slim left nav (Dashboard, Reports, My Jobs, Company, Leads, Opportunities, Timeline, Inventory, Users); deal docs live under Company / Opportunity workspace tabs.
 
 ## Outputs
 
@@ -9,7 +9,7 @@ End-to-end process walkthrough for Sales CRM (Company → Lead → BOQ/SOW → O
 | `crm-user-manual.html` | Print-ready HTML (ERP theme, matches Projects manual) |
 | `CRM-Module-User-Manual.pdf` | PDF printed from HTML via headless Chrome |
 | `assets/screenshots/process/` | Steps 01–31 from one live demo deal |
-| `assets/screenshots/sidebar/` | All 24 CRM workspace panes |
+| `assets/screenshots/sidebar/` | Slim rail + legacy deal-tab captures |
 | `assets/demo-files/` | Sample BOQ, SOW, OEM quote, customer PO PDFs |
 | `assets/demo-ids.txt` | Live IDs for the walkthrough deal |
 
@@ -43,4 +43,4 @@ Screenshots: use the locked browser session against the running app, then `_save
 
 ## Audience
 
-Module admins and assigned members. Sign in with Microsoft Entra SSO.
+Module admins and assigned members. Sign in with local login (email / employee code + password).

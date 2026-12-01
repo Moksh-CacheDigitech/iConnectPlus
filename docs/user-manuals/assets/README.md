@@ -48,4 +48,4 @@ Copy-Item $pdfTemp "$dir\Assets-Module-User-Manual.pdf" -Force
 
 ## Audience
 
-Asset admins and assigned IT / Non-IT domain members. Sign in with Microsoft Entra SSO.
+Asset admins and assigned IT / Non-IT domain members. Sign in with local login (email / employee code + password).

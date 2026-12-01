@@ -25,6 +25,9 @@ describe("notification-inbox module scope", () => {
     expect(resolveNotificationModuleScope("/hr/leave")).toBe("hr");
     expect(resolveNotificationModuleScope("/finance/journals")).toBe("finance");
     expect(resolveNotificationModuleScope("/procurement/orders")).toBe("procurement");
+    expect(resolveNotificationModuleScope("/service/service-slas")).toBe("service");
+    expect(resolveNotificationModuleScope("/crm/leads")).toBe("crm");
+    expect(resolveNotificationModuleScope("/projects/my-jobs")).toBe("projects");
   });
 
   it("filters finance notifications by href/kind", () => {
@@ -36,8 +39,24 @@ describe("notification-inbox module scope", () => {
     expect(filtered.map((r) => r.id)).toEqual(["1"]);
   });
 
+  it("matches service notifications explicitly and excludes them from hr", () => {
+    const rows = [
+      item({
+        id: "svc-1",
+        kind: "service.ticket_opened",
+        href: "/service/service-request-tickets/abc",
+      }),
+      item({ id: "svc-2", kind: "svc.roster_open_reminder", href: null }),
+      item({ id: "hr-1", kind: "leave", href: "/hr/ess-inbox" }),
+    ];
+    expect(filterInboxForModule(rows, "service").map((r) => r.id)).toEqual(["svc-1", "svc-2"]);
+    expect(filterInboxForModule(rows, "hr").map((r) => r.id)).toEqual(["hr-1"]);
+    expect(filterInboxForModule(rows, "all").map((r) => r.id)).toEqual(["svc-1", "svc-2", "hr-1"]);
+  });
+
   it("maps unknown kinds to home instead of HR", () => {
     expect(mapInboxHref(null, "info")).toBe("/home");
     expect(mapInboxHref("/finance/ar", "x")).toBe("/finance/ar");
+    expect(mapInboxHref(null, "service.ticket_assigned")).toBe("/service");
   });
 });

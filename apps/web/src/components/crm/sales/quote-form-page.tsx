@@ -101,6 +101,7 @@ type LineDraft = {
   key: string;
   serverId?: string;
   product_name: string;
+  item_code: string;
   hsn_sac: string;
   description: string;
   sub_product_category: string;
@@ -149,6 +150,7 @@ function newLine(lineType: string = "hardware"): LineDraft {
   return {
     key: crypto.randomUUID(),
     product_name: "",
+    item_code: "",
     hsn_sac: "",
     description: "",
     sub_product_category: "",
@@ -231,6 +233,7 @@ const LINE_TABLE_HEADERS = [
   "S.No",
   "Sub Product Type",
   "Product Name",
+  "Item Code",
   "HSN/SAC Code",
   "Item Description",
   "Quantity",
@@ -351,6 +354,7 @@ export function QuoteFormPage({
               key: line.id,
               serverId: line.id,
               product_name: line.product_name,
+              item_code: line.item_code ?? "",
               hsn_sac: line.hsn_sac ?? "",
               description: line.description ?? "",
               sub_product_category: line.sub_product_category ?? "",
@@ -681,6 +685,7 @@ export function QuoteFormPage({
     const marginPct = Number(line.margin_pct) || 0;
     return {
       product_name: line.product_name.trim(),
+      item_code: line.item_code.trim() || null,
       hsn_sac: line.hsn_sac || null,
       description: line.description || null,
       sub_product_category: isServiceLine(line)
@@ -1128,6 +1133,15 @@ export function QuoteFormPage({
                         </td>
                         <td className="px-2 py-2">
                           <Input
+                            className="w-24 min-w-[6rem] font-mono text-xs"
+                            placeholder="Optional"
+                            value={line.item_code}
+                            onChange={(e) => setLine(line.key, "item_code", e.target.value)}
+                            aria-label="Item code (optional)"
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <Input
                             className="w-24 min-w-[6rem]"
                             value={line.hsn_sac}
                             onChange={(e) => setLine(line.key, "hsn_sac", e.target.value)}
@@ -1268,6 +1282,15 @@ export function QuoteFormPage({
                             className="w-40 min-w-[9rem]"
                             value={line.product_name}
                             onChange={(e) => setLine(line.key, "product_name", e.target.value)}
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <Input
+                            className="w-24 min-w-[6rem] font-mono text-xs"
+                            placeholder="Optional"
+                            value={line.item_code}
+                            onChange={(e) => setLine(line.key, "item_code", e.target.value)}
+                            aria-label="Item code (optional)"
                           />
                         </td>
                         <td className="px-2 py-2">

@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   BarChart3,
+  Boxes,
   Building2,
   GitBranch,
   Handshake,
@@ -45,7 +46,7 @@ export const CRM_ADMIN_ONLY_HREFS = new Set([
 
 /**
  * Slim CRM left nav: Dashboard, Reports, My Jobs, Company, Leads,
- * Opportunities — plus Users for CRM/ERP admins.
+ * Opportunities, Inventory (read-only) — plus Users for CRM/ERP admins.
  * Deal docs (quotes, PO, OVF, etc.) live under Company / Opportunity workspaces.
  */
 export const CRM_NAV: readonly CrmNavItem[] = [
@@ -56,6 +57,7 @@ export const CRM_NAV: readonly CrmNavItem[] = [
   { title: "Leads", href: "/crm/leads", icon: UserPlus },
   { title: "Opportunities", href: "/crm/opportunities", icon: Target },
   { title: "Timeline", href: "/crm/timeline", icon: GitBranch },
+  { title: "Inventory", href: "/crm/inventory", icon: Boxes },
 ];
 
 export function isCrmAdminOnlyHref(href: string): boolean {

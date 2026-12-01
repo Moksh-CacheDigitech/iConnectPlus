@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from core.config import get_settings
 from modules.foundation.adapters.smtp_email_adapter import EmailAttachment, SmtpEmailAdapter
 from modules.foundation.models.notification import NtfDelivery, NtfEvent, NtfTemplate
 from modules.foundation.repository.base import utcnow
@@ -119,11 +120,22 @@ class EmailDeliveryEngine:
                     )
                 )
 
+        cfg = get_settings()
+        from_address = cfg.resolve_smtp_from_address(
+            event_type=event.event_type,
+            payload=payload,
+        )
+        from_name = cfg.resolve_smtp_from_display_name(
+            event_type=event.event_type,
+            payload=payload,
+        )
         result = self._adapter.send_mail(
             to_address=to_address,
             subject=subject or "(no subject)",
             body_html=body or "",
             attachments=mail_attachments or None,
+            from_address=from_address or None,
+            from_name=from_name or None,
         )
         delivery.provider_response = result.provider_response
         if result.ok:
@@ -135,7 +147,8 @@ class EmailDeliveryEngine:
                 "status": "delivered",
                 "event_id": str(event_id),
                 "to": to_address,
-                "from": self._adapter.from_email,
+                "from": from_address or self._adapter.from_email,
+                "from_name": from_name,
             }
 
         delivery.status = "failed"

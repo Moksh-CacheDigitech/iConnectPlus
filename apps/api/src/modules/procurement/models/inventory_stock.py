@@ -34,6 +34,8 @@ class ProcInventoryStockUnit(Base, *ProcTransactionMixin):
         index=True,
     )
     product_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Stable catalog code (ITM-001…) for the unique product_name within the company.
+    item_code: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     grn_number: Mapped[str] = mapped_column(String(80), nullable=False)
     receipt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     unit_index: Mapped[int] = mapped_column(Integer, nullable=False)

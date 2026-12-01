@@ -5,6 +5,7 @@ from modules.procurement.models.contract import ProcVendorContract, ProcVendorCo
 from modules.procurement.models.grn import ProcGrnHeader, ProcGrnLine
 from modules.procurement.models.inventory_adjustment import ProcInventoryStockAdjustment
 from modules.procurement.models.inventory_import import ProcInventoryImportLine
+from modules.procurement.models.inventory_item import ProcInventoryItem
 from modules.procurement.models.inventory_stock import ProcInventoryStockUnit
 from modules.procurement.models.inventory_transfer import ProcInventoryTransferRequest
 from modules.procurement.models.delivery_project import ProcDeliveryProject, ProcDeliveryProjectSite
@@ -43,6 +44,7 @@ __all__ = [
     "ProcGrnHeader",
     "ProcGrnLine",
     "ProcInventoryImportLine",
+    "ProcInventoryItem",
     "ProcInventoryStockAdjustment",
     "ProcInventoryStockUnit",
     "ProcInventoryTransferRequest",

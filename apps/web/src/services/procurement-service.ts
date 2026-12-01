@@ -312,6 +312,8 @@ export type ScmVendorLine = {
   line_id: string;
   line_no: number;
   product_name: string;
+  /** Optional CRM-entered catalog code (e.g. ITM-001). */
+  item_code?: string | null;
   description?: string | null;
   qty: number;
   unit_price: number;
@@ -1643,6 +1645,8 @@ export type ProcurementInventoryRow = {
   vendor_invoice_date?: string | null;
   product_name: string | null;
   part_no?: string | null;
+  /** Stable catalog code ITM-001… for the unique product. */
+  item_code?: string | null;
   customer_name?: string | null;
   sales_spoc?: string | null;
   line_number: number;
@@ -1713,6 +1717,20 @@ export async function listProcurementInventory(): Promise<ProcurementInventoryRo
     invalidateClientCache(PROCUREMENT_INVENTORY_CACHE_KEY);
   }
   return rows;
+}
+
+export type ProcurementInventoryItemCodeCatalog = {
+  codes_by_product: Record<string, string>;
+  next_code: string;
+  max_sequence: number;
+};
+
+/** Company ITM catalog + next code in series (read-only; does not allocate). */
+export async function getProcurementInventoryItemCodes(): Promise<ProcurementInventoryItemCodeCatalog> {
+  const res = await apiClient<ProcurementInventoryItemCodeCatalog>(
+    `${SCM_API}/inventory/item-codes`,
+  );
+  return unwrapData(res);
 }
 
 export async function updateInventoryStockSerial(

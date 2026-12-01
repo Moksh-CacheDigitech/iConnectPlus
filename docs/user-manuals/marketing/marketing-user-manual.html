@@ -107,7 +107,7 @@ table.data tr:nth-child(even) td{background:#f7fafb}
 <section class="cover">
   <div class="cover-kicker">iConnect Plus / CACHE Digitech</div>
   <h1>Marketing &amp; Social<br/>User Manual</h1>
-  <p class="subtitle">Campaigns, deliverables, AI Content Studio, approvals, calendar, analytics, and Microsoft 365 collaboration</p>
+  <p class="subtitle">Campaigns, My Work, Content Studio, Chat, Campaign workspace, approvals, calendar, and analytics</p>
   <div class="badge-row">
     <span class="badge">Module admins</span>
     <span class="badge">Creators</span>
@@ -141,9 +141,9 @@ table.data tr:nth-child(even) td{background:#f7fafb}
 
 <h2>Who this manual is for and access</h2>
 <p>This manual is for <strong>Marketing &amp; Social module admins</strong>, <strong>content creators</strong>, and <strong>approval heads</strong> who plan campaigns, produce deliverables, and publish across channels.</p>
-<div class="callout warn">Sign in with <strong>Microsoft Entra SSO</strong>. Passwords are not stored in iConnect Plus for Entra users. If Marketing &amp; Social is missing from your module hub, ask a module admin to assign you on Users.</div>
+<div class="callout warn">Sign in with your <strong>work email ID or employee code</strong> and password at <code>/login</code> (ERP admins may use <code>/admin-login</code>). Forgot password and optional MFA are available on the login screen. If Marketing &amp; Social is missing from Operations, ask a module admin to assign you on Users.</div>
 <ol class="steps">
-  <li>Open iConnect Plus and complete Entra sign-in.</li>
+  <li>Open iConnect Plus and sign in with your work email ID or employee code and password.</li>
   <li>Open Marketing &amp; Social from the ERP module hub.</li>
   <li>Use the left sidebar groups: Workspace, Content, Insights, Channels, and Admin.</li>
   <li>Set Brand kit before large Content Studio runs so drafts stay on-brand.</li>
@@ -305,10 +305,10 @@ table.data tr:nth-child(even) td{background:#f7fafb}
     </div>
 
     <div class="figure-group">
-      <h3>Step 13 - Microsoft 365</h3>
-      <p>Open <strong>Microsoft 365</strong> for campaign Teams workspaces, SharePoint libraries, and OneDrive draft registration. Graph provisions when Entra credentials are configured.</p>
+      <h3>Step 13 - Campaign workspace</h3>
+      <p>Open <strong>Campaign workspace</strong> (<code>/marketing/m365</code>) for campaign collaboration surfaces previously labeled Microsoft 365. Graph features apply when credentials are configured.</p>
       <figure class="screenshot">
-        <img src="assets/screenshots/process/process-13-microsoft-365.png" alt="Step 13 - Microsoft 365" />
+        <img src="assets/screenshots/process/process-13-microsoft-365.png" alt="Step 13 - Campaign workspace" />
         <figcaption>Figure A-13 - Campaign workspaces and OneDrive draft registration.</figcaption>
       </figure>
     </div>
@@ -332,6 +332,7 @@ table.data tr:nth-child(even) td{background:#f7fafb}
     </div>
 
 <h2>Part B - Sidebar reference</h2>
+<p>Groups: Workspace (Overview → Operations → My Work → Campaigns → Inbox → Tasks → Workload), Content (Content Studio → Requests → Calendar → Brand kit → <strong>Chat</strong>), Insights (Research → Trends → Competitors → Analytics), Channels (Social → <strong>Campaign workspace</strong>), Admin Users when allowed.</p>
 <p>Pane-by-pane glossary matching the Marketing &amp; Social left navigation (18 workspace panes including Admin Users).</p>
 
     <div class="figure-group">
@@ -434,6 +435,13 @@ table.data tr:nth-child(even) td{background:#f7fafb}
     </div>
 
     <div class="figure-group">
+      
+    <div class="figure-group">
+      <h3>B.11b Chat</h3>
+      <p>Team chat for Marketing &amp; Social collaboration (<code>/marketing/chat</code>).</p>
+      <div class="callout">Screenshot refresh pending — open Chat from the Content group on the left rail.</div>
+    </div>
+
       <h3>B.12 Research</h3>
       <p>Topic research reports.</p>
       <figure class="screenshot">
@@ -479,17 +487,17 @@ table.data tr:nth-child(even) td{background:#f7fafb}
     </div>
 
     <div class="figure-group">
-      <h3>B.17 Microsoft 365</h3>
+      <h3>B.17 Campaign workspace</h3>
       <p>Teams, SharePoint, and OneDrive collaboration.</p>
       <figure class="screenshot">
-        <img src="assets/screenshots/sidebar/17-microsoft-365.png" alt="Marketing sidebar - Microsoft 365" />
-        <figcaption>Figure B-17 - Microsoft 365 pane.</figcaption>
+        <img src="assets/screenshots/sidebar/17-microsoft-365.png" alt="Marketing sidebar - Campaign workspace" />
+        <figcaption>Figure B-17 - Campaign workspace pane.</figcaption>
       </figure>
     </div>
 
     <div class="figure-group">
       <h3>B.18 Users</h3>
-      <p>Assign Entra users as module admin or user.</p>
+      <p>Assign users as module admin or user.</p>
       <figure class="screenshot">
         <img src="assets/screenshots/sidebar/18-users.png" alt="Marketing sidebar - Users" />
         <figcaption>Figure B-18 - Users pane.</figcaption>
@@ -504,7 +512,7 @@ table.data tr:nth-child(even) td{background:#f7fafb}
       <li>Create campaigns and assign Users</li>
       <li>Own Brand kit and Social connections</li>
       <li>Monitor Operations and Workload</li>
-      <li>Configure Microsoft 365 collaboration</li>
+      <li>Configure Campaign workspace collaboration</li>
     </ul>
   </div>
   <div class="role-card">
@@ -533,7 +541,7 @@ table.data tr:nth-child(even) td{background:#f7fafb}
       <table class="data">
 
         <tr><th>Stage</th><th>Owner</th><th>Action in UI</th></tr>
-        <tr><td>Access</td><td>Module admin</td><td>Users - assign Entra users as admin or user</td></tr>
+        <tr><td>Access</td><td>Module admin</td><td>Users - assign users as admin or user</td></tr>
         <tr><td>Brand</td><td>Module admin</td><td>Brand kit - logo, colors, fonts, voice</td></tr>
         <tr><td>Campaign</td><td>Marketing head</td><td>Campaigns - Create campaign - Add deliverable</td></tr>
         <tr><td>Produce</td><td>Creator</td><td>Content Studio / My Work - submit link</td></tr>

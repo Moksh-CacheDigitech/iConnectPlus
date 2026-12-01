@@ -8,6 +8,7 @@ import {
   FinanceTextarea,
 } from "@/components/finance/journals/finance-form-field";
 import { Input } from "@/components/ui/input";
+import { getProcurementInventoryItemCodes } from "@/services/procurement-service";
 
 export type ManualInventoryStockDraft = {
   product_name: string;
@@ -31,9 +32,20 @@ type ProcurementInventoryAddStockDialogProps = {
   open: boolean;
   busy?: boolean;
   error?: string | null;
+  /** Lowercased product name → existing ITM-### from current inventory. */
+  itemCodeByProduct?: Record<string, string>;
   onClose: () => void;
   onConfirm: (lines: ManualInventoryStockDraft[]) => void;
 };
+
+function nextItemCode(existingCodes: Iterable<string>): string {
+  let highest = 0;
+  for (const code of existingCodes) {
+    const match = /^ITM-(\d+)$/i.exec(String(code || "").trim());
+    if (match) highest = Math.max(highest, Number.parseInt(match[1], 10) || 0);
+  }
+  return `ITM-${String(highest + 1).padStart(3, "0")}`;
+}
 
 function resizeSerials(prev: string[], qty: number): string[] {
   if (qty < 1) return [""];
@@ -73,6 +85,7 @@ export function ProcurementInventoryAddStockDialog({
   open,
   busy,
   error,
+  itemCodeByProduct = {},
   onClose,
   onConfirm,
 }: ProcurementInventoryAddStockDialogProps) {
@@ -90,6 +103,8 @@ export function ProcurementInventoryAddStockDialog({
   const [serials, setSerials] = useState<string[]>([""]);
   const [warrantyValidTill, setWarrantyValidTill] = useState(defaultWarrantyDate);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [catalogCodes, setCatalogCodes] = useState<Record<string, string>>({});
+  const [catalogNextCode, setCatalogNextCode] = useState("");
 
   const qty = useMemo(() => {
     const n = Number.parseInt(quantity, 10);
@@ -102,6 +117,43 @@ export function ProcurementInventoryAddStockDialog({
     return Math.round(qty * unitPriceValue * 100) / 100;
   }, [qty, unitPriceValue]);
   const ageingDays = useMemo(() => ageingFromInvoiceDate(invoiceDate), [invoiceDate]);
+
+  const codeLookup = useMemo(() => {
+    // Prefer full company catalog; fall back to on-hand map from the list page.
+    return { ...itemCodeByProduct, ...catalogCodes };
+  }, [itemCodeByProduct, catalogCodes]);
+
+  const seriesNextCode = useMemo(() => {
+    const fromCatalog = (catalogNextCode || "").trim();
+    if (fromCatalog && fromCatalog.toUpperCase() !== "ITM-001") {
+      return fromCatalog;
+    }
+    const fromMap = nextItemCode(Object.values(codeLookup));
+    // Prefer map-derived next when catalog still reports the default first code
+    // but inventory already has higher ITM codes (stale/empty catalog response).
+    if (fromCatalog === "ITM-001" && fromMap !== "ITM-001") {
+      return fromMap;
+    }
+    return fromCatalog || fromMap;
+  }, [catalogNextCode, codeLookup]);
+
+  const itemCodePreview = useMemo(() => {
+    const key = itemDescription.trim().toLowerCase();
+    if (!key) return seriesNextCode;
+    const existing = (codeLookup[key] || "").trim();
+    if (existing) return existing;
+    return seriesNextCode;
+  }, [itemDescription, codeLookup, seriesNextCode]);
+
+  const itemCodeHint = useMemo(() => {
+    const key = itemDescription.trim().toLowerCase();
+    if (!key) {
+      return `Next in inventory series: ${seriesNextCode}`;
+    }
+    const existing = (codeLookup[key] || "").trim();
+    if (existing) return "Existing product — reuses this code";
+    return `New product — continues inventory series (${seriesNextCode} on save)`;
+  }, [itemDescription, codeLookup, seriesNextCode]);
 
   useEffect(() => {
     if (!open) {
@@ -119,8 +171,46 @@ export function ProcurementInventoryAddStockDialog({
       setSerials([""]);
       setWarrantyValidTill(defaultWarrantyDate());
       setLocalError(null);
+      setCatalogCodes({});
+      setCatalogNextCode("");
+      return;
     }
-  }, [open]);
+
+    // Optimistic next from list-page map until catalog API responds.
+    setCatalogNextCode(nextItemCode(Object.values(itemCodeByProduct)));
+    setItemDescription("");
+    setVendorName("");
+    setInvoiceNo("");
+    setInvoiceDate("");
+    setPartNo("");
+    setQuantity("1");
+    setUnitPrice("");
+    setCustomerName("");
+    setSalesSpoc("");
+    setPaymentTerms("");
+    setPaymentDueDate("");
+    setSerials([""]);
+    setWarrantyValidTill(defaultWarrantyDate());
+    setLocalError(null);
+
+    let cancelled = false;
+    void getProcurementInventoryItemCodes()
+      .then((catalog) => {
+        if (cancelled) return;
+        setCatalogCodes(catalog.codes_by_product || {});
+        setCatalogNextCode(
+          (catalog.next_code || "").trim() ||
+          nextItemCode(Object.values(catalog.codes_by_product || {})),
+        );
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCatalogNextCode(nextItemCode(Object.values(itemCodeByProduct)));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, itemCodeByProduct]);
 
   useEffect(() => {
     if (!open) return;
@@ -221,6 +311,18 @@ export function ProcurementInventoryAddStockDialog({
             />
           </FinanceField>
 
+          <FinanceField label="Item Code" className="sm:col-span-2">
+            <Input
+              value={itemCodePreview}
+              className="h-9 bg-muted/40 font-mono text-xs tabular-nums"
+              readOnly
+              tabIndex={-1}
+              placeholder={seriesNextCode || "ITM-…"}
+              disabled={busy}
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">{itemCodeHint}</p>
+          </FinanceField>
+
           <FinanceField label="Vendor Name">
             <Input
               value={vendorName}
@@ -295,9 +397,9 @@ export function ProcurementInventoryAddStockDialog({
                 amountValue == null
                   ? ""
                   : amountValue.toLocaleString("en-IN", {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })
               }
               className="h-9 bg-muted/40"
               readOnly

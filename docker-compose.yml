@@ -1,8 +1,15 @@
+# Keep infra + app on the same network as docker-compose.app.yml (erp-net).
+networks:
+  erp-net:
+    name: erp-net
+    external: true
+
 services:
   postgres:
     image: postgres:16-alpine
     container_name: erp-postgres
     restart: unless-stopped
+    networks: [erp-net]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-erp-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-erp-postgres}
@@ -22,6 +29,7 @@ services:
     image: redis:7-alpine
     container_name: erp-redis
     restart: unless-stopped
+    networks: [erp-net]
     ports:
       - "${REDIS_PORT:-6379}:6379"
     volumes:
@@ -36,6 +44,7 @@ services:
     image: rabbitmq:3-management-alpine
     container_name: erp-rabbitmq
     restart: unless-stopped
+    networks: [erp-net]
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-erp}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-erp_dev_password}
@@ -54,6 +63,7 @@ services:
     image: opensearchproject/opensearch:2
     container_name: erp-opensearch
     restart: unless-stopped
+    networks: [erp-net]
     environment:
       discovery.type: single-node
       DISABLE_SECURITY_PLUGIN: "true"
@@ -69,6 +79,7 @@ services:
       retries: 10
 
   api:
+    networks: [erp-net]
     build:
       context: ./apps/api
       dockerfile: Dockerfile
@@ -122,6 +133,7 @@ services:
       retries: 8
 
   celery-worker:
+    networks: [erp-net]
     build:
       context: ./apps/api
       dockerfile: Dockerfile
@@ -161,6 +173,7 @@ services:
         condition: service_healthy
 
   web:
+    networks: [erp-net]
     build:
       context: ./apps/web
       dockerfile: Dockerfile
@@ -181,6 +194,7 @@ services:
         condition: service_healthy
 
   nginx:
+    networks: [erp-net]
     image: nginx:1.27-alpine
     container_name: erp-nginx
     restart: unless-stopped

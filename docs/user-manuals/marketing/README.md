@@ -37,4 +37,4 @@ Copy-Item $pdfTemp "docs\user-manuals\marketing\Marketing-Module-User-Manual.pdf
 
 ## Audience
 
-Marketing admins, creators, and approval heads. Sign in with Microsoft Entra SSO.
+Marketing admins, creators, and approval heads. Sign in with local login (email / employee code + password).
