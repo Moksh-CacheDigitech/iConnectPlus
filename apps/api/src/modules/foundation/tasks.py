@@ -277,3 +277,51 @@ def hrms_integration_sync() -> dict:
         }
     finally:
         db.close()
+
+
+@celery_app.task(
+    name="foundation.hrms_attendance_sync",
+    expires=12,
+    soft_time_limit=45,
+    time_limit=60,
+)
+def hrms_attendance_sync() -> dict:
+    """Near-realtime biometric attendance pull (every ~15s via Celery beat).
+
+    Idempotent upserts by employee+date. No hour window — must run each tick.
+    """
+    from modules.foundation.service.hrms_integration_settings_service import (
+        HrmsIntegrationSettingsService,
+    )
+
+    db = SessionLocal()
+    try:
+        tenant_ids = HrmsIntegrationSettingsService.list_configured_tenant_ids(db)
+        synced = 0
+        fetched = upserted = skipped = 0
+        errors: list[dict[str, str]] = []
+        for tenant_id in tenant_ids:
+            try:
+                f, u, s = HrmsIntegrationSettingsService(db).sync_attendance_only(
+                    tenant_id=tenant_id,
+                    actor_user_id=None,
+                )
+                db.commit()
+                synced += 1
+                fetched += f
+                upserted += u
+                skipped += s
+            except Exception as exc:  # noqa: BLE001 — continue other tenants
+                db.rollback()
+                errors.append({"tenant_id": str(tenant_id), "error": str(exc)})
+        return {
+            "status": "ok",
+            "tenants": len(tenant_ids),
+            "synced": synced,
+            "fetched": fetched,
+            "upserted": upserted,
+            "skipped": skipped,
+            "errors": errors,
+        }
+    finally:
+        db.close()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 from urllib.parse import urljoin, urlparse
@@ -438,6 +438,18 @@ class HrmsIntegrationSettingsService:
             attendance_fetched=attendance_fetched,
             attendance_upserted=attendance_upserted,
             attendance_skipped=attendance_skipped,
+        )
+
+    def sync_attendance_only(
+        self, *, tenant_id: UUID, actor_user_id: UUID | None = None
+    ) -> tuple[int, int, int]:
+        """Incremental biometric/day attendance pull (for near-realtime Celery poll)."""
+        company_id, branch_id, _ = self._default_org_scope(tenant_id)
+        return self._sync_attendance(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            default_branch_id=branch_id,
+            actor_user_id=actor_user_id,
         )
 
     def find_employee_by_code(
@@ -912,7 +924,12 @@ class HrmsIntegrationSettingsService:
         view = self.get(tenant_id)
         # Larger pages = fewer round-trips (sync must finish before web proxies reset).
         page_size = max(view.page_size, 200)
+        # Overlap watermark so punches written during the previous poll are not skipped.
         updated_since = self._raw(tenant_id, KEY_LAST_ATTENDANCE_SYNC_AT)
+        if updated_since:
+            parsed = _parse_datetime(updated_since)
+            if parsed is not None:
+                updated_since = (parsed - timedelta(minutes=2)).isoformat()
         first, total, _ = self._fetch_resource_page(
             tenant_id,
             path=view.attendance_path,

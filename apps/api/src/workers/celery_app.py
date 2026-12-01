@@ -87,10 +87,15 @@ celery_app.conf.update(
             "task": "ess.task_deadline_reminders",
             "schedule": 3600.0,
         },
-        # Remote HRMS → ERP employees + biometric attendance (idempotent per hour).
+        # Remote HRMS → ERP employees + attendance (full, idempotent per hour).
         "foundation.hrms_integration_sync": {
             "task": "foundation.hrms_integration_sync",
             "schedule": 3600.0,
+        },
+        # Biometric punches HRMS → ERP within ~seconds (incremental updated_since).
+        "foundation.hrms_attendance_sync": {
+            "task": "foundation.hrms_attendance_sync",
+            "schedule": 15.0,
         },
     },
 )
