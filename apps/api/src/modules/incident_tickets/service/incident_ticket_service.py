@@ -35,6 +35,22 @@ ALLOWED_PRIORITIES = frozenset({"low", "medium", "high", "urgent"})
 ALLOWED_STATUSES = frozenset({"open", "in_progress", "resolved", "closed"})
 ALLOWED_CATEGORIES = frozenset({"login", "system", "data", "ui", "module", "other"})
 
+# Incident Tickets assign dropdown — fixed ops team (not full HRMS roster).
+INCIDENT_ASSIGNEE_EMAILS = frozenset(
+    {
+        "akshay@vyuha.ai",
+        "rishabh.gaur@vyuha.ai",
+        "shreya@vyuha.ai",
+        "anuja@vyuha.ai",
+        "singhdivyanshu61545@gmail.com",  # Divyanshu Singh (HRMS)
+        "kapil.budhlakoti@vyuha.ai",
+        "anil2@vyuha.ai",
+        "moksh@vyuha.ai",
+        "jaideep@vyuha.ai",
+        "vanshdeep@vyuha.ai",
+    }
+)
+
 # Fixed Excel headers (aliases accepted after normalize)
 _HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "source_id": ("id", "source id", "ticket id", "feedback id"),
@@ -216,54 +232,35 @@ class IncidentTicketService:
             raise ForbiddenException("You can only view tickets assigned to you")
         return row
 
+    @staticmethod
+    def _is_incident_assignee_email(email: str | None) -> bool:
+        return (email or "").strip().lower() in INCIDENT_ASSIGNEE_EMAILS
+
+    def _filter_incident_assignees(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out = [row for row in rows if self._is_incident_assignee_email(str(row.get("email") or ""))]
+        out.sort(key=lambda item: str(item.get("display_name") or "").lower())
+        return out
+
     def list_assignees(self, ctx: TenantContext) -> list[dict[str, Any]]:
-        """Prefer live HRMS API employees; fallback to linked master employees."""
+        """Only the fixed Incident Tickets ops team (10 people)."""
         self.require_module_access(ctx)
 
         remote = self._assignees_from_remote_hrms(ctx)
         if remote:
-            return remote
+            filtered = self._filter_incident_assignees(remote)
+            if filtered:
+                return filtered
 
-        from modules.foundation.service.hrms_user_directory import HrmsUserDirectory
+        from sqlalchemy import func
 
-        links = HrmsUserDirectory(self._db).links_by_user(ctx.tenant_id)
-        valid_ids = {uid for uid, link in links.items() if link.valid}
-
-        if valid_ids:
-            stmt = (
-                select(SecUser)
-                .where(
-                    SecUser.tenant_id == ctx.tenant_id,
-                    SecUser.id.in_(valid_ids),
-                    SecUser.is_deleted.is_(False),
-                    SecUser.status != "inactive",
-                )
-                .order_by(SecUser.display_name.asc())
-            )
-            users = list(self._db.scalars(stmt).all())
-            out: list[dict[str, Any]] = []
-            for u in users:
-                email = (u.email or "").strip()
-                if not email:
-                    continue
-                link = links.get(u.id)
-                out.append(
-                    {
-                        "id": u.id,
-                        "display_name": (u.display_name or "").strip() or email,
-                        "email": email,
-                        "employee_code": link.employee_code if link else None,
-                    }
-                )
-            if out:
-                return out
-
+        # Ensure allowlisted emails exist as ERP logins (create via remote path if missing).
         stmt = (
             select(SecUser)
             .where(
                 SecUser.tenant_id == ctx.tenant_id,
                 SecUser.is_deleted.is_(False),
-                SecUser.status == "active",
+                SecUser.status != "inactive",
+                func.lower(SecUser.email).in_(tuple(INCIDENT_ASSIGNEE_EMAILS)),
             )
             .order_by(SecUser.display_name.asc())
         )
@@ -272,7 +269,7 @@ class IncidentTicketService:
             {
                 "id": u.id,
                 "display_name": (u.display_name or "").strip() or u.email,
-                "email": u.email,
+                "email": (u.email or "").strip(),
                 "employee_code": None,
             }
             for u in users
@@ -560,6 +557,10 @@ class IncidentTicketService:
         email = (user.email or "").strip()
         if not email:
             raise ValidationException("Selected user has no email address")
+        if not self._is_incident_assignee_email(email):
+            raise ValidationException(
+                "Assignee must be one of the Incident Tickets ops team members"
+            )
 
         # Ensure assignee can open Incident Tickets in ERP after mail is sent.
         self._ensure_module_membership(ctx, user)
