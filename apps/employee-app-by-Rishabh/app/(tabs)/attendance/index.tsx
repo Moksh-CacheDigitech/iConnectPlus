@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
-import * as ImagePicker from "expo-image-picker";
 import Svg, { Circle, G } from "react-native-svg";
 import { AppHeader } from "@/components/AppHeader";
 import { buildMonthGridMondayFirst } from "@/components/MonthRangeCalendar";
@@ -17,17 +26,33 @@ import {
   IconLogin,
   IconLogout,
 } from "@/components/icons";
-import { AlertBox, Button, Card, EmptyState, ErrorBox, Screen } from "@/components/ui";
+import { FaceMatchLab } from "@/components/profile/FaceMatchLab";
+import {
+  SelfieCaptureModal,
+  type SelfieCapturePayload,
+} from "@/components/profile/SelfieCaptureModal";
+import {
+  AppModal,
+  AlertBox,
+  Button,
+  Card,
+  EmptyState,
+  ErrorBox,
+  Screen,
+} from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
 import {
   getAttendanceSnapshot,
   setAttendanceSnapshot,
 } from "@/lib/ess-snapshot-cache";
+import { formatFaceMatchError } from "@/lib/face-match-copy";
+import { isReviewDemoUser } from "@/lib/review-demo";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type {
   EssAttendance,
   EssAttendanceSummary,
+  EssPunchEvent,
   EssPunchPolicy,
 } from "@/types/api";
 import { colors } from "@/theme/colors";
@@ -65,6 +90,27 @@ function punchEvents(row: EssAttendance) {
   return events;
 }
 
+function platformLabel(value?: string | null): string {
+  switch ((value || "").toLowerCase()) {
+    case "ios":
+      return "iOS";
+    case "android":
+      return "Android";
+    case "web":
+      return "Web / PWA";
+    default:
+      return value ? value : "Unknown device";
+  }
+}
+
+function formatCoords(
+  lat?: number | null,
+  lng?: number | null,
+): string | null {
+  if (lat == null || lng == null) return null;
+  return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+}
+
 function dayDotColor(row: EssAttendance | undefined) {
   if (!row) return undefined;
   const state = (row.attendance_status ?? "").toLowerCase();
@@ -85,13 +131,14 @@ export default function AttendanceScreen() {
   const [todayRow, setTodayRow] = useState<EssAttendance | null>(null);
   const [summary, setSummary] = useState<EssAttendanceSummary | null>(null);
   const [policy, setPolicy] = useState<EssPunchPolicy | null>(null);
+  const [punchEventLog, setPunchEventLog] = useState<EssPunchEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [timer, setTimer] = useState("00:00:00");
   const [showSuccess, setShowSuccess] = useState(false);
   const [punchSheet, setPunchSheet] = useState<"in" | "out" | null>(null);
-  const [selfie, setSelfie] = useState<string | null>(null);
+  const [selfie, setSelfie] = useState<SelfieCapturePayload | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
   const todayStr = todayLocalDate();
@@ -110,6 +157,7 @@ export default function AttendanceScreen() {
       const monthReq = essService.attendance(bounds.from, bounds.to);
       const summaryReq = essService.attendanceSummary(bounds.monthKey);
       const policyReq = essService.punchPolicy();
+      const punchEventsReq = essService.punchEvents(bounds.from, bounds.to);
 
       try {
         const todayAtt = await todayReq;
@@ -122,7 +170,12 @@ export default function AttendanceScreen() {
         // Month fetch below still runs; surface error from the aggregate catch.
       }
 
-      const [att, sum, pol] = await Promise.all([monthReq, summaryReq, policyReq]);
+      const [att, sum, pol, punchEv] = await Promise.all([
+        monthReq,
+        summaryReq,
+        policyReq,
+        punchEventsReq.catch(() => ({ data: [] as EssPunchEvent[] })),
+      ]);
       if (cancelled()) return;
 
       const monthAttendance = (att.data ?? []).filter(
@@ -133,6 +186,7 @@ export default function AttendanceScreen() {
       setMonthRows(monthAttendance);
       setSummary(sum.data);
       setPolicy(pol.data);
+      setPunchEventLog(punchEv.data ?? []);
 
       const fromMonth = monthAttendance.find(
         (row) => row.attendance_date === todayStr,
@@ -218,12 +272,24 @@ export default function AttendanceScreen() {
     return () => clearInterval(id);
   }, [today?.check_in_at, today?.check_out_at, today?.total_hours]);
 
-  async function runPunch(imageBase64: string | null) {
+  async function runPunch(capture: SelfieCapturePayload | null) {
     setLoading(true);
     setError(null);
     setMessage(null);
     try {
-      const res = await essService.punch({ image_base64: imageBase64 });
+      const res = await essService.punch(
+        capture
+          ? {
+              image_base64: capture.base64,
+              ...(capture.base64Prev
+                ? { image_base64_prev: capture.base64Prev }
+                : {}),
+              challenge_id: capture.challengeId,
+              nonce: capture.nonce,
+              session_token: capture.sessionToken,
+            }
+          : undefined,
+      );
       const action = res.data?.action;
       const hours = res.data?.attendance?.total_hours;
       if (action === "check_in") {
@@ -240,7 +306,14 @@ export default function AttendanceScreen() {
       setSelfie(null);
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Punch failed");
+      // Challenge is one-time — force a fresh secure capture on retry.
+      setSelfie(null);
+      const raw =
+        err instanceof ApiClientError ? err.message : "Punch failed";
+      const msg = formatFaceMatchError(raw);
+      setError(msg);
+      // Show reject inside the camera sheet (not only on the punch sheet behind it).
+      if (capture) setSelfieCameraOpen(true);
     } finally {
       setLoading(false);
     }
@@ -249,30 +322,11 @@ export default function AttendanceScreen() {
   const needsSelfie = Boolean(
     policy?.selfie_required || policy?.face_at_punch_required,
   );
+  const faceEnrolled = Boolean(policy?.face_enrolled);
+  const [selfieCameraOpen, setSelfieCameraOpen] = useState(false);
 
-  async function captureSelfie() {
-    setError(null);
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) {
-      setError("Camera permission is required to capture a selfie.");
-      return;
-    }
-    const result = await ImagePicker.launchCameraAsync({
-      base64: true,
-      quality: 0.6,
-      allowsEditing: true,
-      aspect: [1, 1],
-      cameraType: ImagePicker.CameraType.front,
-    });
-    if (!result.canceled && result.assets[0]?.base64) {
-      setSelfie(result.assets[0].base64);
-    }
-  }
-
-  const reviewRepunchAllowed =
-    done &&
-    (me?.email || "").toLowerCase().startsWith("review.") &&
-    (me?.email || "").toLowerCase().endsWith("@iconnectplus.in");
+  const reviewDemo = isReviewDemoUser(me?.email);
+  const reviewRepunchAllowed = done && reviewDemo;
 
   function openPunchSheet(kind: "in" | "out") {
     if (
@@ -281,8 +335,16 @@ export default function AttendanceScreen() {
     ) {
       return;
     }
+    setError(null);
     setSelfie(null);
     setPunchSheet(kind);
+    // Check-in and check-out both require a live face match when enrolled.
+    if (
+      Boolean(policy?.selfie_required || policy?.face_at_punch_required) &&
+      Boolean(policy?.face_enrolled)
+    ) {
+      setSelfieCameraOpen(true);
+    }
   }
 
   const worked =
@@ -306,7 +368,28 @@ export default function AttendanceScreen() {
         : null,
     [monthRows, selectedDate],
   );
-  const selectedEvents = selectedRow ? punchEvents(selectedRow) : [];
+  const selectedEvents = useMemo(() => {
+    if (!selectedDate) return [] as EssPunchEvent[];
+    const fromLog = punchEventLog.filter((ev) => {
+      const day = (ev.punched_at || "").slice(0, 10);
+      return day === selectedDate;
+    });
+    if (fromLog.length > 0) return fromLog;
+    // Fallback before events API / for older days without event rows.
+    if (!selectedRow) return [];
+    return punchEvents(selectedRow).map(
+      (ev, idx): EssPunchEvent => ({
+        id: `${selectedRow.id}-${ev.kind}-${idx}`,
+        attendance_id: selectedRow.id,
+        punch_action: ev.kind === "in" ? "check_in" : "check_out",
+        punched_at: ev.at,
+        source: selectedRow.source,
+        employee_id: me?.employee_id ?? "",
+        client_channel: "ess_app",
+        capture_mode: "none",
+      }),
+    );
+  }, [selectedDate, selectedRow, punchEventLog, me?.employee_id]);
 
   const historyPreview = useMemo(() => {
     return [...monthRows]
@@ -369,6 +452,16 @@ export default function AttendanceScreen() {
             icon={<IconChevronRight size={18} color="#ffffff" />}
             onPress={() => setShowSuccess(false)}
             style={{ width: "100%", marginTop: 8 }}
+          />
+          <Button
+            title="Check out with face match"
+            variant="secondary"
+            icon={<IconLogout size={18} color={colors.primary} />}
+            onPress={() => {
+              setShowSuccess(false);
+              openPunchSheet("out");
+            }}
+            style={{ width: "100%" }}
           />
         </View>
       </Screen>
@@ -451,7 +544,9 @@ export default function AttendanceScreen() {
         ) : null}
       </Card>
 
-      <Modal
+      {reviewDemo ? <FaceMatchLab context="attendance" /> : null}
+
+      <AppModal
         visible={punchSheet !== null}
         transparent
         animationType="slide"
@@ -464,23 +559,53 @@ export default function AttendanceScreen() {
             </Text>
             <Text style={styles.punchCopy}>
               {needsSelfie
-                ? policy?.face_at_punch_required
-                  ? "Capture your face to verify identity."
-                  : "Take a selfie for attendance."
+                ? faceEnrolled
+                  ? `${punchSheet === "out" ? "Check-out" : "Check-in"}: open the camera and capture a selfie. It must match your enrolled profile selfie by at least ${Math.round((policy?.face_match_threshold ?? 0.65) * 100)}%.`
+                  : policy?.enrollment_required_message ||
+                    "Complete selfie enrollment first. Then check-in / check-out will match your live face against that selfie."
                 : `Confirm punch${policy?.geofence_required ? " at your work location" : ""}.`}
             </Text>
-            {needsSelfie ? (
+            {needsSelfie && !faceEnrolled ? (
               <Button
-                title={selfie ? "Selfie captured" : "Take selfie"}
+                title="Complete selfie enrollment"
                 variant="secondary"
-                onPress={() => void captureSelfie()}
+                onPress={() => {
+                  setPunchSheet(null);
+                  router.push({
+                    pathname: "/face-verify",
+                    params: {
+                      mode: "enroll",
+                      next: "/(tabs)/attendance",
+                    },
+                  });
+                }}
+              />
+            ) : null}
+            {needsSelfie && faceEnrolled ? (
+              <Button
+                title={
+                  selfie
+                    ? "Selfie ready — retake"
+                    : punchSheet === "out"
+                      ? "Open camera for check-out"
+                      : "Open camera for check-in"
+                }
+                variant="secondary"
+                onPress={() => {
+                  setError(null);
+                  setSelfie(null);
+                  setSelfieCameraOpen(true);
+                }}
               />
             ) : null}
             <View style={styles.punchActions}>
               <Button
                 title="Cancel"
                 variant="secondary"
-                onPress={() => setPunchSheet(null)}
+                onPress={() => {
+                  setPunchSheet(null);
+                  setSelfieCameraOpen(false);
+                }}
                 style={{ flex: 1 }}
               />
               <Button
@@ -488,16 +613,37 @@ export default function AttendanceScreen() {
                   punchSheet === "in" ? "Confirm check in" : "Confirm check out"
                 }
                 loading={loading}
-                disabled={needsSelfie && !selfie}
+                disabled={
+                  (needsSelfie && !faceEnrolled) ||
+                  (needsSelfie && faceEnrolled && !selfie)
+                }
                 onPress={() => void runPunch(needsSelfie ? selfie : null)}
                 style={{ flex: 1 }}
               />
             </View>
           </View>
         </View>
-      </Modal>
+      </AppModal>
 
-      <Modal
+      <SelfieCaptureModal
+        visible={selfieCameraOpen}
+        busy={loading}
+        purpose="punch"
+        submitError={selfieCameraOpen ? error : null}
+        onClose={() => {
+          setSelfieCameraOpen(false);
+          // Keep punch sheet open so user can retry camera / cancel.
+        }}
+        onCaptured={(payload) => {
+          setError(null);
+          setSelfie(payload);
+          setSelfieCameraOpen(false);
+          // Auto-submit so check-in and check-out both punch with this live face.
+          void runPunch(payload);
+        }}
+      />
+
+      <AppModal
         visible={selectedDate !== null}
         transparent
         animationType="slide"
@@ -543,23 +689,49 @@ export default function AttendanceScreen() {
                   {selectedEvents.length} punch event
                   {selectedEvents.length === 1 ? "" : "s"}
                 </Text>
-                {selectedEvents.map((event) => (
-                  <View key={`${event.kind}-${event.at}`} style={styles.eventRow}>
-                    <View style={styles.eventIcon}>
-                      {event.kind === "in" ? (
-                        <IconLogin size={18} color={colors.primary} />
-                      ) : (
-                        <IconLogout size={18} color={colors.primary} />
-                      )}
+                {selectedEvents.map((event) => {
+                  const isIn = event.punch_action === "check_in";
+                  const coords = formatCoords(event.latitude, event.longitude);
+                  const score =
+                    event.face_match_score != null
+                      ? `${Math.round(Number(event.face_match_score) * 100)}% match`
+                      : null;
+                  return (
+                    <View key={event.id} style={styles.eventRow}>
+                      <View style={styles.eventIcon}>
+                        {isIn ? (
+                          <IconLogin size={18} color={colors.primary} />
+                        ) : (
+                          <IconLogout size={18} color={colors.primary} />
+                        )}
+                      </View>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={styles.eventTitle}>
+                          {isIn ? "Check in" : "Check out"}
+                        </Text>
+                        <Text style={styles.eventMeta}>
+                          {formatTime(event.punched_at)} ·{" "}
+                          {platformLabel(event.client_platform)}
+                        </Text>
+                        {coords ? (
+                          <Text style={styles.eventMeta}>
+                            Location {coords}
+                          </Text>
+                        ) : (
+                          <Text style={styles.eventMeta}>
+                            Location not captured
+                          </Text>
+                        )}
+                        {event.capture_mode === "face_match" || score ? (
+                          <Text style={styles.eventMeta}>
+                            Face verification
+                            {score ? ` · ${score}` : ""}
+                          </Text>
+                        ) : null}
+                      </View>
                     </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.eventTitle}>
-                        {event.kind === "in" ? "Check in" : "Check out"}
-                      </Text>
-                      <Text style={styles.eventMeta}>{formatTime(event.at)}</Text>
-                    </View>
-                  </View>
-                ))}
+                  );
+                })}
                 <Pressable
                   onPress={() => {
                     const date = selectedDate;
@@ -576,7 +748,7 @@ export default function AttendanceScreen() {
             )}
           </View>
         </View>
-      </Modal>
+      </AppModal>
 
       <View style={styles.statGrid}>
         <Metric

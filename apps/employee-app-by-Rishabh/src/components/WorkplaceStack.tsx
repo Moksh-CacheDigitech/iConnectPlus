@@ -1,5 +1,5 @@
-import { Stack } from "expo-router";
-import { colors } from "@/theme/colors";
+import { Stack } from "@/components/nav/Stack";
+import { stackScreenOptions } from "@/navigation/screenOptions";
 
 export function WorkplaceStack({
   screens,
@@ -7,12 +7,7 @@ export function WorkplaceStack({
   screens: { name: string; title?: string; headerShown?: boolean }[];
 }) {
   return (
-    <Stack
-      screenOptions={{
-        headerShown: false,
-        contentStyle: { backgroundColor: colors.background },
-      }}
-    >
+    <Stack screenOptions={stackScreenOptions}>
       {screens.map((s) => (
         <Stack.Screen key={s.name} name={s.name} />
       ))}

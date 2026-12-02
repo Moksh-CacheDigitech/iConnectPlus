@@ -180,6 +180,80 @@ class Settings(BaseSettings):
             "App Store / Play reviewers can exercise attendance from anywhere."
         ),
     )
+    ess_face_match_threshold: float = Field(
+        default=0.65,
+        alias="ESS_FACE_MATCH_THRESHOLD",
+        description=(
+            "Minimum cosine similarity (0–1) between enrolled profile selfie "
+            "and attendance capture. Product rule: accept at ≥ 65% match."
+        ),
+    )
+    ess_face_model_root: str = Field(
+        default="",
+        alias="ESS_FACE_MODEL_ROOT",
+        description=(
+            "OpenCV YuNet/SFace model root (default: apps/api/var/face-models). "
+            "Run scripts/bootstrap_face_models.py once per environment."
+        ),
+    )
+    ess_face_capture_security: bool = Field(
+        default=False,
+        alias="ESS_FACE_CAPTURE_SECURITY",
+        description=(
+            "When true, require pose/motion challenge + replay binding. "
+            "Product default is false: enroll selfie once, then attendance is "
+            "camera capture matched ≥ threshold against the enrolled selfie."
+        ),
+    )
+    ess_face_challenge_ttl_seconds: int = Field(
+        default=90,
+        alias="ESS_FACE_CHALLENGE_TTL_SECONDS",
+        description="TTL for a face capture challenge (seconds).",
+    )
+    ess_face_replay_ttl_seconds: int = Field(
+        default=86_400,
+        alias="ESS_FACE_REPLAY_TTL_SECONDS",
+        description="How long a punch/enroll selfie fingerprint is blocked from reuse.",
+    )
+    ess_face_min_live_probes: int = Field(
+        default=0,
+        alias="ESS_FACE_MIN_LIVE_PROBES",
+        description=(
+            "Minimum advisory face-check probes that must be stamped on the "
+            "challenge session before submit (0 = skip probe loop for faster capture)."
+        ),
+    )
+    ess_face_pose_yaw_threshold: float = Field(
+        default=0.05,
+        alias="ESS_FACE_POSE_YAW_THRESHOLD",
+        description="Min |yaw| for look_left / look_right challenge (0–1 scale).",
+    )
+    ess_face_pose_pitch_threshold: float = Field(
+        default=0.04,
+        alias="ESS_FACE_POSE_PITCH_THRESHOLD",
+        description="Min upward pitch for look_up challenge (0–1 scale).",
+    )
+    ess_face_motion_min_center_delta: float = Field(
+        default=0.008,
+        alias="ESS_FACE_MOTION_MIN_CENTER_DELTA",
+        description=(
+            "Min normalized face-center movement between the two capture frames "
+            "(liveness — rejects frozen stills)."
+        ),
+    )
+    ess_face_motion_min_hamming: int = Field(
+        default=2,
+        alias="ESS_FACE_MOTION_MIN_HAMMING",
+        description="Min aHash Hamming distance between the two capture frames.",
+    )
+    ess_face_enrolled_fp_max_hamming: int = Field(
+        default=10,
+        alias="ESS_FACE_ENROLLED_FP_MAX_HAMMING",
+        description=(
+            "Reject punch selfies whose fingerprint is this close to the enrolled "
+            "profile photo (blocks replaying the saved selfie file)."
+        ),
+    )
     # Employee mobile/PWA force-update policy (public GET /ess/app-version).
     # Empty min version = do not force. Semver strings, e.g. "1.0.1".
     ess_min_app_version: str = Field(

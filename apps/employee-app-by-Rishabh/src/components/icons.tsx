@@ -102,6 +102,36 @@ export function IconUser({ size = 22, color = "#004ac6" }: IconProps) {
   );
 }
 
+/** Envelope — email / contact. */
+export function IconMail({ size = 22, color = "#004ac6" }: IconProps) {
+  return (
+    <Svg {...useBase(size, color)}>
+      <Path d="M4 6.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V8A1.5 1.5 0 0 1 4 6.5z" />
+      <Path d="m3.5 8 8.5 6 8.5-6" />
+    </Svg>
+  );
+}
+
+/** Handset — phone / mobile. */
+export function IconPhone({ size = 22, color = "#004ac6" }: IconProps) {
+  return (
+    <Svg {...useBase(size, color)}>
+      <Path d="M7.2 3.8c.5-.5 1.3-.6 1.9-.3l1.8 1c.5.3.8.8.7 1.4l-.3 1.9c-.1.5.1 1 .5 1.3l1.7 1.7c.3.4.8.6 1.3.5l1.9-.3c.6-.1 1.1.2 1.4.7l1 1.8c.3.6.2 1.4-.3 1.9l-1.1 1.1c-.6.6-1.5.9-2.3.7-2.1-.4-4.6-1.9-6.8-4.1S5.5 10.4 5.1 8.3c-.2-.8.1-1.7.7-2.3z" />
+    </Svg>
+  );
+}
+
+/** Briefcase — designation / role. */
+export function IconBriefcase({ size = 22, color = "#004ac6" }: IconProps) {
+  return (
+    <Svg {...useBase(size, color)}>
+      <Path d="M8 7V5.5A1.5 1.5 0 0 1 9.5 4h5A1.5 1.5 0 0 1 16 5.5V7" />
+      <Path d="M4.5 9.5h15A1.5 1.5 0 0 1 21 11v7.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5V11a1.5 1.5 0 0 1 1.5-1.5z" />
+      <Path d="M3 13.5h18" />
+    </Svg>
+  );
+}
+
 /** Lucide-style file-text — documents / policies. */
 export function IconFileText({ size = 22, color = "#004ac6" }: IconProps) {
   return (

@@ -3,6 +3,7 @@
 from modules.hr.models.appraisal import HrAppraisal
 from modules.hr.models.attendance import HrAttendance
 from modules.hr.models.attendance_correction import HrAttendanceCorrection
+from modules.hr.models.attendance_punch_event import HrAttendancePunchEvent
 from modules.hr.models.attendance_rule import HrAttendanceRule
 from modules.hr.models.department_assignment import HrDepartmentAssignment
 from modules.hr.models.designation import HrDesignation
@@ -40,8 +41,12 @@ from modules.hr.models.ess_feed import (
     HrEssFeedPost,
 )
 from modules.hr.models.ess_mobile_feature_flag import HrEssMobileFeatureFlag
-from modules.hr.models.ess_story import (
+from modules.hr.models.ess_face_settings import HrEssFaceSettings
+from modules.hr.models.ess_credential import HrEssCredential
+from modules.hr.models.ess_story import (  # noqa: I001 — keep story exports grouped
     HrEssStory,
+    HrEssStoryHighlight,
+    HrEssStoryHighlightItem,
     HrEssStoryLike,
     HrEssStoryMention,
     HrEssStoryView,
@@ -82,6 +87,7 @@ __all__ = [
     "HrLeaveAdjustEvent",
     "HrAttendance",
     "HrAttendanceCorrection",
+    "HrAttendancePunchEvent",
     "HrAttendanceRule",
     "HrWeeklyOffPolicy",
     "HrOnDutyRequest",
@@ -92,10 +98,13 @@ __all__ = [
     "HrEssFeedMedia",
     "HrEssFeedLike",
     "HrEssFeedComment",
+    "HrEssCredential",
     "HrEssStory",
     "HrEssStoryView",
     "HrEssStoryLike",
     "HrEssStoryMention",
+    "HrEssStoryHighlight",
+    "HrEssStoryHighlightItem",
     "HrWorkplaceTask",
     "HrWorkplaceTaskAssignee",
     "HrWorkplaceTaskEvent",
@@ -123,4 +132,5 @@ __all__ = [
     "HrGrade",
     "HrRosterEntry",
     "HrEssMobileFeatureFlag",
+    "HrEssFaceSettings",
 ]

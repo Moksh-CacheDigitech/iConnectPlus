@@ -47,6 +47,7 @@ class EssFeedRepository:
         company_id: UUID,
         limit: int = 20,
         before: datetime | None = None,
+        author_employee_id: UUID | None = None,
     ) -> list[HrEssFeedPost]:
         stmt = (
             select(HrEssFeedPost)
@@ -59,9 +60,33 @@ class EssFeedRepository:
             .order_by(HrEssFeedPost.published_at.desc().nullslast(), HrEssFeedPost.created_at.desc())
             .limit(min(max(limit, 1), 50))
         )
+        if author_employee_id is not None:
+            stmt = stmt.where(HrEssFeedPost.author_employee_id == author_employee_id)
         if before is not None:
             stmt = stmt.where(HrEssFeedPost.published_at < before)
         return list(self._db.scalars(stmt).all())
+
+    def count_posts_by_author(
+        self,
+        ctx: TenantContext,
+        *,
+        company_id: UUID,
+        author_employee_id: UUID,
+    ) -> int:
+        return int(
+            self._db.scalar(
+                select(func.count())
+                .select_from(HrEssFeedPost)
+                .where(
+                    HrEssFeedPost.tenant_id == ctx.tenant_id,
+                    HrEssFeedPost.company_id == company_id,
+                    HrEssFeedPost.author_employee_id == author_employee_id,
+                    HrEssFeedPost.is_deleted.is_(False),
+                    HrEssFeedPost.status.in_(("published", "processing")),
+                )
+            )
+            or 0
+        )
 
     def list_media_for_posts(self, post_ids: list[UUID]) -> list[HrEssFeedMedia]:
         if not post_ids:
@@ -133,6 +158,19 @@ class EssFeedRepository:
         row.deleted_by = None
         row.updated_by = updated_by
         self._db.flush()
+
+    def list_likes(self, post_id: UUID, *, limit: int = 100) -> list[HrEssFeedLike]:
+        return list(
+            self._db.scalars(
+                select(HrEssFeedLike)
+                .where(
+                    HrEssFeedLike.post_id == post_id,
+                    HrEssFeedLike.is_deleted.is_(False),
+                )
+                .order_by(HrEssFeedLike.created_at.desc())
+                .limit(min(max(limit, 1), 200))
+            ).all()
+        )
 
     def list_comments(self, post_id: UUID, *, limit: int = 50) -> list[HrEssFeedComment]:
         return list(

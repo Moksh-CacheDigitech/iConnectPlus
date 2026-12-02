@@ -58,6 +58,17 @@ def test_validate_json_entries_allows_large_file_data_url() -> None:
     validate_json_entries(payload)
 
 
+def test_validate_json_entries_allows_image_base64_prev() -> None:
+    """ESS liveness secondary frame is named *_prev — still a base64 payload."""
+    validate_json_entries(
+        {
+            "image_base64": "A" * 80_000,
+            "image_base64_prev": "B" * 80_000,
+            "challenge_id": "chal-12345678",
+        }
+    )
+
+
 def test_validate_json_entries_allows_email_body_template() -> None:
     validate_json_entries(
         {

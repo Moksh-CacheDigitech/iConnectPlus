@@ -24,6 +24,10 @@ class FeatureFlagsPutBody(BaseModel):
     flags: dict[str, bool] = Field(default_factory=dict)
 
 
+class FaceSettingsPutBody(BaseModel):
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+
 def require_employee_app_admin() -> Any:
     def _checker(
         ctx: Annotated[TenantContext, Depends(get_tenant_context)],
@@ -119,6 +123,18 @@ def admin_feed_posts(
     )
 
 
+@ess_admin_router.get("/feed/posts/{post_id}/likes", response_model=APIResponse[list])
+def admin_feed_post_likes(
+    post_id: UUID,
+    ctx: AdminCtx,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return APIResponse(
+        message="OK",
+        data=EssAdminService(db).list_feed_post_likes(ctx, post_id),
+    )
+
+
 @ess_admin_router.post("/feed/posts/{post_id}/hide", response_model=APIResponse[dict])
 def admin_hide_feed_post(
     post_id: UUID,
@@ -170,6 +186,23 @@ def admin_put_flags(
     return APIResponse(
         message="Feature flags updated",
         data=EssAdminService(db).put_feature_flags(ctx, body.flags),
+    )
+
+
+@ess_admin_router.get("/face-settings", response_model=APIResponse[dict])
+def admin_get_face_settings(ctx: AdminCtx, db: Annotated[Session, Depends(get_db)]):
+    return APIResponse(message="OK", data=EssAdminService(db).get_face_settings(ctx))
+
+
+@ess_admin_router.put("/face-settings", response_model=APIResponse[dict])
+def admin_put_face_settings(
+    body: FaceSettingsPutBody,
+    ctx: AdminCtx,
+    db: Annotated[Session, Depends(get_db)],
+):
+    return APIResponse(
+        message="Face settings updated",
+        data=EssAdminService(db).put_face_settings(ctx, body.settings),
     )
 
 

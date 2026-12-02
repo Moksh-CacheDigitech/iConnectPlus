@@ -47,7 +47,8 @@ def _is_large_binary_field(key_lower: str) -> bool:
     """True for base64 / data-URL payload fields that exceed normal text limits."""
     if key_lower in _EXEMPT_MARKUP_KEYS:
         return True
-    if key_lower.endswith("_base64") or key_lower.endswith("base64"):
+    # image_base64, image_base64_prev, file_base64, content_base64, …
+    if "base64" in key_lower:
         return True
     if key_lower.endswith("dataurl") or key_lower.endswith("_data_url"):
         return True

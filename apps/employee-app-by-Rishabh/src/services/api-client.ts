@@ -8,7 +8,7 @@ import {
 } from "@/lib/auth";
 import { clearFaceVerified } from "@/lib/face-auth";
 import { essUnreachableMessage, warmEssApi } from "@/lib/api-warmup";
-import { fetchWithRetry } from "@/lib/fetch-retry";
+import { FETCH_TIMEOUT_MS, fetchWithRetry } from "@/lib/fetch-retry";
 import { mockApi } from "@/data/mock-ess";
 import type {
   ApiResponse,
@@ -76,6 +76,8 @@ async function tryRefreshAccessToken(): Promise<RefreshSessionResult> {
 
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
       try {
         const response = await fetch(buildUrl("/auth/refresh"), {
           method: "POST",
@@ -84,6 +86,7 @@ async function tryRefreshAccessToken(): Promise<RefreshSessionResult> {
             Accept: "application/json",
           },
           body: JSON.stringify({ refresh_token: refreshToken }),
+          signal: controller.signal,
         });
         const text = await response.text();
         let payload: ApiResponse<TokenData> | ErrorResponse;
@@ -116,6 +119,7 @@ async function tryRefreshAccessToken(): Promise<RefreshSessionResult> {
       } catch {
         return "unavailable";
       } finally {
+        clearTimeout(timer);
         refreshInFlight = null;
       }
     })();
@@ -153,7 +157,7 @@ export async function apiClient<T>(
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
-    await warmEssApi();
+    void warmEssApi();
     throw new ApiClientError(essUnreachableMessage(), 0);
   }
 
@@ -210,7 +214,7 @@ export async function apiClientBytes(
       },
     });
   } catch {
-    await warmEssApi();
+    void warmEssApi();
     throw new ApiClientError(essUnreachableMessage(), 0);
   }
 
@@ -293,6 +297,52 @@ export const authService = {
       }
       return res;
     }),
+
+  /** ESS mobile only — request email OTP (does not change ERP password). */
+  essForgotPassword: async (body: {
+    company_code: string;
+    email: string;
+  }) => {
+    if (env.useMock) {
+      try {
+        return await mockApi.essForgotPassword(body.email);
+      } catch (err) {
+        throw new ApiClientError(
+          err instanceof Error ? err.message : "Could not send reset code",
+          400,
+        );
+      }
+    }
+    return apiClient<null>("/auth/ess/password/forgot", {
+      method: "POST",
+      auth: false,
+      body,
+    });
+  },
+
+  /** ESS mobile only — verify OTP and set new app password. */
+  essResetPassword: async (body: {
+    company_code: string;
+    email: string;
+    otp: string;
+    new_password: string;
+  }) => {
+    if (env.useMock) {
+      try {
+        return await mockApi.essResetPassword(body);
+      } catch (err) {
+        throw new ApiClientError(
+          err instanceof Error ? err.message : "Could not reset password",
+          400,
+        );
+      }
+    }
+    return apiClient<null>("/auth/ess/password/reset", {
+      method: "POST",
+      auth: false,
+      body,
+    });
+  },
 
   me: () =>
     env.useMock ? mockApi.meProfile() : apiClient<UserProfile>("/auth/me"),

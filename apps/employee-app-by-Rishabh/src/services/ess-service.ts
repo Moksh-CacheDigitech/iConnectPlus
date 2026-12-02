@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { mockApi } from "@/data/mock-ess";
 import { readGeolocation } from "@/lib/geolocation";
 import { ApiClientError, apiClient, apiClientBytes } from "@/services/api-client";
@@ -8,20 +9,25 @@ import type {
   EssAssetDetail,
   EssAttendance,
   EssAttendanceSummary,
+  EssPunchEvent,
   EssBank,
   EssDocument,
   EssEducationSkills,
   EssEmergencyContact,
   EssFaceStatus,
   EssFaceVerifyResult,
+  EssFeedAuthorProfile,
   EssFeedComment,
+  EssFeedLike,
   EssFeedPost,
   EssFeedPostCreate,
   EssHolidayCalendar,
   EssStoryCreate,
+  EssStoryHighlight,
   EssStoryItem,
   EssStoryMentionSearchHit,
   EssStoryTrayAuthor,
+  EssStoryViewer,
   EssDepartmentDirectoryItem,
   EssEmployeeDirectoryItem,
   EssTaskCompleteBody,
@@ -43,6 +49,7 @@ import type {
   EssPolicyItem,
   EssPolicyWalkthrough,
   EssPunch,
+  EssFaceCaptureChallenge,
   EssPunchPolicy,
   EssSeparationItem,
   EssSupportTicket,
@@ -84,6 +91,67 @@ function essMe() {
 
 export const essService = {
   me: essMe,
+
+  uploadProfilePhoto: (body: {
+    image_base64: string;
+    file_name?: string;
+    challenge_id?: string;
+    nonce?: string;
+    session_token?: string;
+    image_base64_prev?: string;
+  }) =>
+    env.useMock
+      ? wrapMock(() => mockApi.uploadProfilePhoto(body))
+      : apiClient<EssMe>("/ess/me/photo", {
+          method: "POST",
+          body,
+        }),
+
+  /** One-time live camera challenge (nonce + pose + session binding). */
+  faceCaptureChallenge: (purpose: "enroll" | "punch" | "verify") =>
+    env.useMock
+      ? wrapMock(async () => ({
+          success: true as const,
+          message: "ok",
+          data: {
+            challenge_id: "mock-challenge",
+            nonce: "mock-nonce-mock-nonce",
+            session_token: "mock-session-mock-session",
+            purpose,
+            instruction: "look_straight",
+            instruction_text: "Look straight at the camera, then capture",
+            expires_in_seconds: 90,
+            min_live_probes: 0,
+            capture_security_enabled: false,
+          },
+        }))
+      : apiClient<EssFaceCaptureChallenge>("/ess/me/photo/capture-challenge", {
+          method: "POST",
+          body: { purpose },
+        }),
+
+  /** Live selfie ring — detect face only; stamps challenge session when bound. */
+  faceCheck: (
+    image_base64: string,
+    opts?: { challengeId?: string; sessionToken?: string },
+  ) =>
+    env.useMock
+      ? wrapMock(async () => ({
+          success: true as const,
+          message: "ok",
+          data: { face_found: true, live_probe_count: 1 },
+        }))
+      : apiClient<{ face_found: boolean; live_probe_count?: number | null }>(
+          "/ess/me/photo/face-check",
+          {
+            method: "POST",
+            body: {
+              image_base64,
+              challenge_id: opts?.challengeId,
+              session_token: opts?.sessionToken,
+            },
+          },
+        ),
 
   hrmsProfile: () =>
     env.useMock
@@ -159,16 +227,47 @@ export const essService = {
       ? wrapMock(() => mockApi.punchPolicy())
       : apiClient<EssPunchPolicy>("/ess/attendance/punch-policy"),
 
-  punch: async (opts?: { image_base64?: string | null }) => {
+  punch: async (opts?: {
+    image_base64?: string | null;
+    image_base64_prev?: string | null;
+    challenge_id?: string | null;
+    nonce?: string | null;
+    session_token?: string | null;
+  }) => {
     if (env.useMock) return wrapMock(() => mockApi.punch());
     const coords = await readGeolocation();
-    const body: Record<string, unknown> = { ...coords };
+    const platform =
+      Platform.OS === "ios" || Platform.OS === "android" || Platform.OS === "web"
+        ? Platform.OS
+        : "web";
+    const body: Record<string, unknown> = {
+      ...coords,
+      client_platform: platform,
+    };
     if (opts?.image_base64) body.image_base64 = opts.image_base64;
+    if (opts?.image_base64_prev) body.image_base64_prev = opts.image_base64_prev;
+    if (opts?.challenge_id) body.challenge_id = opts.challenge_id;
+    if (opts?.nonce) body.nonce = opts.nonce;
+    if (opts?.session_token) body.session_token = opts.session_token;
     return apiClient<EssPunch>("/ess/attendance/punch", {
       method: "POST",
       body,
     });
   },
+
+  punchEvents: (fromDate?: string, toDate?: string) =>
+    env.useMock
+      ? wrapMock(async () => ({
+          success: true as const,
+          message: "ok",
+          data: [] as EssPunchEvent[],
+        }))
+      : apiClient<EssPunchEvent[]>("/ess/attendance/punch-events", {
+          query: {
+            from_date: fromDate,
+            to_date: toDate,
+          },
+        }),
 
   payslips: () =>
     env.useMock
@@ -239,7 +338,13 @@ export const essService = {
       ? wrapMock(() => mockApi.faceStatus())
       : apiClient<EssFaceStatus>("/ess/security/face/status"),
 
-  faceVerify: (image_base64: string) =>
+  faceVerify: (body: {
+    image_base64: string;
+    image_base64_prev?: string;
+    challenge_id?: string;
+    nonce?: string;
+    session_token?: string;
+  }) =>
     env.useMock
       ? wrapMock(async () => ({
           success: true,
@@ -248,7 +353,7 @@ export const essService = {
         }))
       : apiClient<EssFaceVerifyResult>("/ess/security/face/verify", {
           method: "POST",
-          body: { image_base64 },
+          body,
         }),
 
   changePassword: (body: {
@@ -628,6 +733,14 @@ export const essService = {
           },
         }),
 
+  feedAuthorProfile: (employeeId: string, opts?: { limit?: number }) =>
+    env.useMock
+      ? wrapMock(() => mockApi.feedAuthorProfile(employeeId, opts))
+      : apiClient<EssFeedAuthorProfile>(
+          `/ess/feed/profiles/${employeeId}`,
+          { query: { limit: opts?.limit ?? 48 } },
+        ),
+
   createFeedPost: (body: EssFeedPostCreate) =>
     env.useMock
       ? wrapMock(() => mockApi.createFeedPost(body))
@@ -642,6 +755,11 @@ export const essService = {
       : apiClient<EssFeedPost>(`/ess/feed/posts/${postId}/like`, {
           method: "POST",
         }),
+
+  feedLikes: (postId: string) =>
+    env.useMock
+      ? wrapMock(() => mockApi.feedLikes(postId))
+      : apiClient<EssFeedLike[]>(`/ess/feed/posts/${postId}/likes`),
 
   feedComments: (postId: string) =>
     env.useMock
@@ -692,6 +810,46 @@ export const essService = {
           `/ess/stories/mention-search?q=${encodeURIComponent(q)}`,
         ),
 
+  storyViewers: (storyId: string) =>
+    env.useMock
+      ? wrapMock(() => mockApi.storyViewers(storyId))
+      : apiClient<EssStoryViewer[]>(`/ess/stories/${storyId}/viewers`),
+
+  highlightsByAuthor: (ownerEmployeeId: string) =>
+    env.useMock
+      ? wrapMock(() => mockApi.highlightsByAuthor(ownerEmployeeId))
+      : apiClient<EssStoryHighlight[]>(
+          `/ess/highlights/by-author/${ownerEmployeeId}`,
+        ),
+
+  highlightItems: (highlightId: string) =>
+    env.useMock
+      ? wrapMock(() => mockApi.highlightItems(highlightId))
+      : apiClient<EssStoryItem[]>(`/ess/highlights/${highlightId}/items`),
+
+  createHighlight: (body: { title: string; story_id: string }) =>
+    env.useMock
+      ? wrapMock(() => mockApi.createHighlight(body))
+      : apiClient<EssStoryHighlight>("/ess/highlights", {
+          method: "POST",
+          body,
+        }),
+
+  addStoryToHighlight: (highlightId: string, storyId: string) =>
+    env.useMock
+      ? wrapMock(() => mockApi.addStoryToHighlight(highlightId, storyId))
+      : apiClient<EssStoryHighlight>(`/ess/highlights/${highlightId}/items`, {
+          method: "POST",
+          body: { story_id: storyId },
+        }),
+
+  deleteHighlight: (highlightId: string) =>
+    env.useMock
+      ? wrapMock(() => mockApi.deleteHighlight(highlightId))
+      : apiClient<null>(`/ess/highlights/${highlightId}/delete`, {
+          method: "POST",
+        }),
+
   searchEmployees: (q: string, opts?: { departmentId?: string; limit?: number }) => {
     const params = new URLSearchParams();
     if (q) params.set("q", q);
@@ -712,7 +870,9 @@ export const essService = {
           `/ess/departments${q ? `?q=${encodeURIComponent(q)}` : ""}`,
         ),
 
-  listTasks: (scope: "all" | "assigned" | "created" = "all") =>
+  listTasks: (
+    scope: "all" | "assigned" | "created" | "transferred" = "all",
+  ) =>
     env.useMock
       ? wrapMock(() => mockApi.listTasks(scope))
       : apiClient<EssTaskItem[]>(`/ess/tasks?scope=${scope}&limit=50`),
@@ -732,10 +892,20 @@ export const essService = {
       ? wrapMock(() => mockApi.acceptTask(taskId))
       : apiClient<EssTaskItem>(`/ess/tasks/${taskId}/accept`, { method: "POST" }),
 
-  declineTask: (taskId: string) =>
+  startTask: (taskId: string) =>
     env.useMock
-      ? wrapMock(() => mockApi.declineTask(taskId))
-      : apiClient<EssTaskItem>(`/ess/tasks/${taskId}/decline`, { method: "POST" }),
+      ? wrapMock(async () => {
+          throw new Error("Mock start not implemented");
+        })
+      : apiClient<EssTaskItem>(`/ess/tasks/${taskId}/start`, { method: "POST" }),
+
+  declineTask: (taskId: string, body: { reason: string }) =>
+    env.useMock
+      ? wrapMock(() => mockApi.declineTask(taskId, body))
+      : apiClient<EssTaskItem>(`/ess/tasks/${taskId}/decline`, {
+          method: "POST",
+          body,
+        }),
 
   completeTask: (taskId: string, body: EssTaskCompleteBody) =>
     env.useMock

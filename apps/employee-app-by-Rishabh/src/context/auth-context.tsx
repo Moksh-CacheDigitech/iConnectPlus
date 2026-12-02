@@ -10,7 +10,10 @@ import {
 import { AppState, type AppStateStatus } from "react-native";
 import { hydrateAuth, isAuthenticated } from "@/lib/auth";
 import { clearSessionUnlock, markSessionUnlocked } from "@/lib/biometric";
-import { prefetchEssSnapshots } from "@/lib/ess-snapshot-cache";
+import {
+  clearEssSnapshots,
+  prefetchEssSnapshots,
+} from "@/lib/ess-snapshot-cache";
 import { hydrateFaceAuth } from "@/lib/face-auth";
 import { ApiClientError, authService } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
@@ -59,54 +62,76 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refreshMe]);
 
   const signOut = useCallback(async () => {
+    const employeeId = me?.employee_id;
     await authService.logout();
     clearSessionUnlock();
+    if (employeeId) {
+      void clearEssSnapshots(employeeId);
+    }
     setMe(null);
     setStatus("signedOut");
-  }, []);
+  }, [me?.employee_id]);
 
   useEffect(() => {
     let cancelled = false;
+    const BOOT_DEADLINE_MS = 10_000;
+
     (async () => {
-      await hydrateAuth();
-      await hydrateFaceAuth();
-      if (cancelled) return;
-      if (!isAuthenticated()) {
-        setStatus("signedOut");
-        return;
-      }
-      // Ensure a usable access token before the first profile call.
-      const refreshResult = await authService.refreshSession();
-      if (cancelled) return;
-      // Only "rejected" means refresh token is dead. "unavailable" (network)
-      // must keep the persisted session so PWA/mobile do not bounce to login.
-      if (refreshResult === "rejected" || !isAuthenticated()) {
-        clearSessionUnlock();
-        setMe(null);
-        setStatus("signedOut");
-        return;
-      }
-      try {
-        const res = await essService.me();
+      const boot = (async () => {
+        await hydrateAuth();
+        await hydrateFaceAuth();
         if (cancelled) return;
-        setMe(res.data);
-        setStatus("signedIn");
-        warmSnapshots(res.data);
-      } catch (err) {
+        if (!isAuthenticated()) {
+          setStatus("signedOut");
+          return;
+        }
+        // Ensure a usable access token before the first profile call.
+        const refreshResult = await authService.refreshSession();
         if (cancelled) return;
-        const authFailed =
-          err instanceof ApiClientError &&
-          (err.status === 401 || err.status === 403);
-        // Only force re-login when the server rejected auth and we no longer
-        // hold a refresh token. Network blips keep the persisted session.
-        if (authFailed && !isAuthenticated()) {
+        // Only "rejected" means refresh token is dead. "unavailable" (network)
+        // must keep the persisted session so PWA/mobile do not bounce to login.
+        if (refreshResult === "rejected" || !isAuthenticated()) {
           clearSessionUnlock();
           setMe(null);
           setStatus("signedOut");
           return;
         }
-        setMe(null);
-        setStatus("signedIn");
+        try {
+          const res = await essService.me();
+          if (cancelled) return;
+          setMe(res.data);
+          setStatus("signedIn");
+          warmSnapshots(res.data);
+        } catch (err) {
+          if (cancelled) return;
+          const authFailed =
+            err instanceof ApiClientError &&
+            (err.status === 401 || err.status === 403);
+          // Only force re-login when the server rejected auth and we no longer
+          // hold a refresh token. Network blips keep the persisted session.
+          if (authFailed && !isAuthenticated()) {
+            clearSessionUnlock();
+            setMe(null);
+            setStatus("signedOut");
+            return;
+          }
+          setMe(null);
+          setStatus("signedIn");
+        }
+      })();
+
+      // Hard ceiling so a hung LAN/API fetch cannot leave Hub on a spinner.
+      const timedOut = await Promise.race([
+        boot.then(() => false),
+        new Promise<boolean>((resolve) =>
+          setTimeout(() => resolve(true), BOOT_DEADLINE_MS),
+        ),
+      ]);
+      if (cancelled || !timedOut) return;
+      if (isAuthenticated()) {
+        setStatus((prev) => (prev === "loading" ? "signedIn" : prev));
+      } else {
+        setStatus((prev) => (prev === "loading" ? "signedOut" : prev));
       }
     })();
     return () => {

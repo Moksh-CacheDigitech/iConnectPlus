@@ -986,6 +986,13 @@ export const erpModules: ErpModule[] = [
         listable: false,
       },
       {
+        key: "face-settings",
+        title: "Face settings",
+        description: "Attendance face match, liveness, and replay controls",
+        apiPath: "/ess/admin/face-settings",
+        listable: false,
+      },
+      {
         key: "device-tokens",
         title: "Device tokens",
         description: "Registered push tokens",

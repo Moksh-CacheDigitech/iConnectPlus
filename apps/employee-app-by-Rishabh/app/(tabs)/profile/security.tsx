@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
-import { Platform, StyleSheet, Switch, Text, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Switch, Text, View } from "react-native";
+import { useRouter } from "expo-router";
 import { SubHeader } from "@/components/AppHeader";
+import { IconFingerprint } from "@/components/icons";
 import { Card, ErrorBox, ListRow, Screen } from "@/components/ui";
+import { useAuth } from "@/context/auth-context";
 import {
   authenticateWithBiometrics,
   getBiometricCapability,
@@ -11,9 +14,11 @@ import {
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type { EssFaceStatus, EssKyc } from "@/types/api";
-import { colors } from "@/theme/colors";
+import { colors, radii } from "@/theme/colors";
 
 export default function SecurityScreen() {
+  const router = useRouter();
+  const { me } = useAuth();
   const [kyc, setKyc] = useState<EssKyc | null>(null);
   const [face, setFace] = useState<EssFaceStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,28 +80,79 @@ export default function SecurityScreen() {
   }
 
   return (
-    <Screen scroll tabClearance header={<SubHeader title="Security & KYC" />} contentStyle={styles.content}>
+    <Screen
+      scroll
+      tabClearance
+      header={<SubHeader title="Security & KYC" />}
+      contentStyle={styles.content}
+    >
       {error ? <ErrorBox>{error}</ErrorBox> : null}
 
       <Text style={styles.section}>App unlock</Text>
       <Card style={styles.toggleCard}>
         <View style={styles.toggleRow}>
+          <View style={[styles.bioIcon, bioEnabled ? styles.bioIconOn : null]}>
+            <IconFingerprint
+              size={20}
+              color={bioEnabled ? colors.primary : colors.onSurfaceVariant}
+            />
+          </View>
           <View style={styles.toggleCopy}>
             <Text style={styles.toggleTitle}>Unlock with {bioLabel}</Text>
             <Text style={styles.toggleHint}>
               {bioAvailable
                 ? "Require fingerprint, Face ID, or screen lock when reopening the app"
-                : "Set up biometrics or a screen lock in system settings"}
+                : Platform.OS === "web"
+                  ? "Available on the iOS / Android app only"
+                  : "Set up biometrics or a screen lock in system settings"}
             </Text>
           </View>
           <Switch
             value={bioEnabled}
             disabled={bioBusy || (!bioAvailable && !bioEnabled)}
             onValueChange={(v) => void onToggleBiometric(v)}
-            trackColor={{ false: colors.outlineVariant, true: colors.primaryFixed }}
-            thumbColor={bioEnabled ? colors.primary : "#f4f4f5"}
+            trackColor={{
+              false: colors.outlineVariant,
+              true: colors.primary,
+            }}
+            thumbColor="#ffffff"
+            ios_backgroundColor={colors.outlineVariant}
           />
         </View>
+      </Card>
+
+      <Text style={styles.section}>App password</Text>
+      <Card style={styles.linkCard}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push("/(tabs)/profile/change-password")}
+          style={({ pressed }) => [
+            styles.linkRow,
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <Text style={styles.linkTitle}>Change password</Text>
+          <Text style={styles.linkHint}>Update while signed in</Text>
+        </Pressable>
+        <View style={styles.linkDivider} />
+        <Pressable
+          accessibilityRole="button"
+          onPress={() =>
+            router.push({
+              pathname: "/forgot-password",
+              params: me?.email ? { email: me.email } : undefined,
+            })
+          }
+          style={({ pressed }) => [
+            styles.linkRow,
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <Text style={styles.linkTitle}>Forgot / reset with email OTP</Text>
+          <Text style={styles.linkHint}>
+            Secure code by email — app password only
+          </Text>
+        </Pressable>
       </Card>
 
       <Text style={styles.section}>KYC</Text>
@@ -107,14 +163,8 @@ export default function SecurityScreen() {
       </Card>
       <Text style={styles.section}>Face unlock</Text>
       <Card style={{ paddingHorizontal: 0, paddingVertical: 0 }}>
-        <ListRow
-          title="Enrolled"
-          subtitle={face?.enrolled ? "Yes" : "No"}
-        />
-        <ListRow
-          title="Enabled"
-          subtitle={face?.enabled ? "Yes" : "No"}
-        />
+        <ListRow title="Enrolled" subtitle={face?.enrolled ? "Yes" : "No"} />
+        <ListRow title="Enabled" subtitle={face?.enabled ? "Yes" : "No"} />
         <ListRow
           title="Required at login"
           subtitle={face?.verification_required ? "Yes" : "No"}
@@ -138,7 +188,26 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
   },
+  bioIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.full,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.surfaceLow,
+  },
+  bioIconOn: { backgroundColor: colors.primaryMuted },
   toggleCopy: { flex: 1, gap: 2 },
   toggleTitle: { fontSize: 15, fontWeight: "600", color: colors.onSurface },
-  toggleHint: { fontSize: 12, color: colors.onSurfaceVariant },
+  toggleHint: { fontSize: 12, lineHeight: 16, color: colors.onSurfaceVariant },
+  linkCard: { paddingHorizontal: 0, paddingVertical: 0 },
+  linkRow: { paddingHorizontal: 16, paddingVertical: 14, gap: 2 },
+  linkDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: "rgba(200,206,220,0.55)",
+    marginHorizontal: 16,
+  },
+  linkTitle: { fontSize: 15, fontWeight: "600", color: colors.onSurface },
+  linkHint: { fontSize: 12, color: colors.onSurfaceVariant },
+  pressed: { opacity: 0.72 },
 });

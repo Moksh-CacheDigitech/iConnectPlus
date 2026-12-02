@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Redirect, useRouter } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   Alert,
@@ -24,8 +24,11 @@ import {
 } from "@/lib/biometric";
 import { warmEssApi } from "@/lib/api-warmup";
 import { clearFaceVerified } from "@/lib/face-auth";
+import {
+  hrefForPostAuthDecision,
+  resolvePostAuthRouteAsync,
+} from "@/lib/post-auth-route";
 import { ApiClientError, authService } from "@/services/api-client";
-import { essService } from "@/services/ess-service";
 import { colors, radii } from "@/theme/colors";
 import { elevation } from "@/theme/elevation";
 import { GUTTER, gradients } from "@/theme/tokens";
@@ -42,12 +45,23 @@ type Remembered = {
 
 export default function LoginScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ reset?: string | string[] }>();
   const { status, completeSignIn } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const resetFlag = Array.isArray(params.reset)
+      ? params.reset[0]
+      : params.reset;
+    if (resetFlag === "1") {
+      setInfo("App password updated. Sign in with your new password.");
+    }
+  }, [params.reset]);
 
   useEffect(() => {
     // Wake staging API / tunnel before the reviewer taps Sign In.
@@ -66,7 +80,8 @@ export default function LoginScreen() {
   }, []);
 
   if (status === "signedIn") {
-    return <Redirect href="/(tabs)/feed" />;
+    // Session already live — splash / gate will send enroll or feed.
+    return <Redirect href="/splash" />;
   }
 
   async function afterLogin(mustChange?: boolean) {
@@ -76,22 +91,10 @@ export default function LoginScreen() {
 
     const forceChange =
       mustChange === true || profile?.must_change_password === true;
-    if (forceChange) {
-      router.replace("/force-change-password");
-      return;
-    }
-
-    if (!env.useMock) {
-      const face = await essService.faceStatus();
-      if (face.data?.verification_required) {
-        router.replace({
-          pathname: "/face-verify",
-          params: { next: "/(tabs)/feed" },
-        });
-        return;
-      }
-    }
-    router.replace("/(tabs)/feed");
+    const decision = await resolvePostAuthRouteAsync({
+      mustChangePassword: forceChange,
+    });
+    router.replace(hrefForPostAuthDecision(decision));
   }
 
   async function offerDeviceUnlockIfNeeded() {
@@ -222,12 +225,6 @@ export default function LoginScreen() {
             <View style={styles.formCard} collapsable={false}>
               <View style={styles.form} collapsable={false}>
                 <TextField
-                  label="Company code"
-                  value={ESS_COMPANY_CODE}
-                  editable={false}
-                  selectTextOnFocus={false}
-                />
-                <TextField
                   label="Work email"
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -280,8 +277,29 @@ export default function LoginScreen() {
                     </View>
                     <Text style={styles.rememberLabel}>Remember me</Text>
                   </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      router.push({
+                        pathname: "/forgot-password",
+                        params: email.trim()
+                          ? { email: email.trim() }
+                          : undefined,
+                      });
+                    }}
+                    style={styles.forgot}
+                    accessibilityRole="button"
+                    accessibilityLabel="Forgot password"
+                  >
+                    <Text style={styles.forgotLabel}>Forgot password?</Text>
+                  </Pressable>
                 </View>
 
+                {info ? (
+                  <View style={styles.infoBox}>
+                    <Text style={styles.infoText}>{info}</Text>
+                  </View>
+                ) : null}
                 {error ? <ErrorBox>{error}</ErrorBox> : null}
                 <Button
                   title="Sign In"
@@ -427,6 +445,22 @@ const styles = StyleSheet.create({
       default: {},
     }),
   },
+  forgot: {
+    paddingVertical: 2,
+    ...Platform.select({
+      web: { cursor: "pointer" } as object,
+      default: {},
+    }),
+  },
+  forgotLabel: { fontSize: 14, fontWeight: "600", color: colors.primary },
+  infoBox: {
+    backgroundColor: "#ecfdf5",
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: "rgba(0,125,85,0.2)",
+  },
+  infoText: { color: "#007d55", fontWeight: "600", fontSize: 13, lineHeight: 18 },
   checkbox: {
     width: 22,
     height: 22,

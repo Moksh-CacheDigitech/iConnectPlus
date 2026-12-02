@@ -1,14 +1,9 @@
-import { Stack } from "expo-router";
-import { colors } from "@/theme/colors";
+import { Stack } from "@/components/nav/Stack";
+import { stackScreenOptions } from "@/navigation/screenOptions";
 
 export default function AttendanceLayout() {
   return (
-    <Stack
-      screenOptions={{
-        headerShown: false,
-        contentStyle: { backgroundColor: colors.background },
-      }}
-    >
+    <Stack screenOptions={stackScreenOptions}>
       <Stack.Screen name="index" />
       <Stack.Screen name="history" />
       <Stack.Screen name="correction" />

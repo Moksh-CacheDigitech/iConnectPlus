@@ -8,6 +8,7 @@ import {
   KeyRound,
   MessageSquare,
   RefreshCw,
+  ScanFace,
   Smartphone,
 } from "lucide-react";
 
@@ -24,6 +25,7 @@ const LINKS = [
   { href: "/employee-app/attendance", label: "Attendance & Leave", icon: CalendarDays },
   { href: "/employee-app/feed", label: "Feed moderation", icon: MessageSquare },
   { href: "/employee-app/feature-flags", label: "Feature flags", icon: Flag },
+  { href: "/employee-app/face-settings", label: "Face settings", icon: ScanFace },
   { href: "/employee-app/device-tokens", label: "Device tokens", icon: Smartphone },
   { href: "/employee-app/integration", label: "Integration key", icon: KeyRound },
 ] as const;

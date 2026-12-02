@@ -12,14 +12,18 @@ import type {
   EssEducationSkills,
   EssEmergencyContact,
   EssFaceStatus,
+  EssFeedAuthorProfile,
   EssFeedComment,
+  EssFeedLike,
   EssFeedPost,
   EssFeedPostCreate,
   EssHolidayCalendar,
   EssStoryCreate,
+  EssStoryHighlight,
   EssStoryItem,
   EssStoryMentionSearchHit,
   EssStoryTrayAuthor,
+  EssStoryViewer,
   EssKyc,
   EssLeaveBalance,
   EssLeaveRequest,
@@ -106,6 +110,8 @@ export const mockMe: EssMe = {
   can_approve_team_leave: true,
   pending_approvals_count: 2,
   role_codes: ["HR_EMPLOYEE", "HR_MANAGER"],
+  has_profile_photo: false,
+  profile_photo_updated_at: null,
 };
 
 export const mockHrmsProfile: HrmsProfile = {
@@ -734,6 +740,7 @@ export const mockPayslips: EssPayslip[] = [
 
 let mockFeedPosts: EssFeedPost[] = [];
 let mockFeedComments: EssFeedComment[] = [];
+let mockFeedLikes: EssFeedLike[] = [];
 let mockStories: EssStoryItem[] = [];
 
 export const mockApi = {
@@ -841,9 +848,11 @@ export const mockApi = {
     delay(
       ok<EssPunchPolicy>({
         geofence_required: false,
-        selfie_required: false,
-        face_at_punch_required: false,
-        face_enrolled: false,
+        selfie_required: true,
+        face_at_punch_required: true,
+        face_enrolled: true,
+        face_match_threshold: 0.8,
+        enrollment_required_message: null,
       }),
     ),
 
@@ -944,6 +953,36 @@ export const mockApi = {
     delay(ok({ id: "mock-token", platform: "ios", is_active: true })),
 
   changePassword: () => delay(ok({ ok: true })),
+
+  uploadProfilePhoto(_body: { image_base64: string; file_name?: string }) {
+    mockMe.has_profile_photo = true;
+    mockMe.profile_photo_updated_at = new Date().toISOString();
+    return delay(ok({ ...mockMe }));
+  },
+
+  async essForgotPassword(_email: string) {
+    return delay(
+      ok(
+        null,
+        "If an employee account matches that email, a one-time reset code has been sent. Check your inbox (and spam). The code expires in 10 minutes.",
+      ),
+    );
+  },
+
+  async essResetPassword(body: {
+    email: string;
+    otp: string;
+    new_password: string;
+  }) {
+    await delay(null, 200);
+    if (!/^\d{6}$/.test(body.otp.trim()) || body.otp.trim() !== "123456") {
+      throw new Error("Invalid or expired reset code");
+    }
+    if (body.new_password.length < 8) {
+      throw new Error("New password must be at least 8 characters");
+    }
+    return ok(null, "App password updated. Sign in with your new password.");
+  },
 
   listWfh: () => delay(ok([...mockWfh])),
 
@@ -1380,6 +1419,23 @@ export const mockApi = {
     return delay(ok(row, "Resignation request created"));
   },
 
+  feedAuthorProfile(employeeId: string, _opts?: { limit?: number }) {
+    const posts = mockFeedPosts.filter((p) => p.author_employee_id === employeeId);
+    const isMe = employeeId === mockMe.employee_id;
+    const sample = posts[0];
+    const row: EssFeedAuthorProfile = {
+      employee_id: employeeId,
+      display_name: sample?.author_name ?? mockMe.display_name,
+      employee_code: sample?.author_employee_code ?? mockMe.employee_code,
+      designation: mockMe.designation,
+      department_name: mockMe.department_name ?? null,
+      is_me: isMe,
+      post_count: posts.length,
+      posts,
+    };
+    return delay(ok(row));
+  },
+
   feedPosts(_opts?: { limit?: number; before?: string }) {
     return delay(ok([...mockFeedPosts]));
   },
@@ -1425,7 +1481,29 @@ export const mockApi = {
     });
     const row = mockFeedPosts.find((p) => p.id === postId);
     if (!row) throw new Error("Post not found");
+    const existing = mockFeedLikes.find(
+      (l) => l.post_id === postId && l.employee_id === mockMe.employee_id,
+    );
+    if (row.liked_by_me && !existing) {
+      mockFeedLikes = [
+        {
+          id: `fl-${Date.now()}`,
+          post_id: postId,
+          employee_id: mockMe.employee_id,
+          employee_name: mockMe.display_name,
+          employee_code: mockMe.employee_code ?? "",
+          created_at: new Date().toISOString(),
+        },
+        ...mockFeedLikes,
+      ];
+    } else if (!row.liked_by_me && existing) {
+      mockFeedLikes = mockFeedLikes.filter((l) => l.id !== existing.id);
+    }
     return delay(ok(row));
+  },
+
+  feedLikes(postId: string) {
+    return delay(ok(mockFeedLikes.filter((l) => l.post_id === postId)));
   },
 
   feedComments(postId: string) {
@@ -1500,10 +1578,55 @@ export const mockApi = {
       viewed_by_me: false,
       liked_by_me: false,
       like_count: 0,
+      view_count: 0,
       url: "",
     };
     mockStories = [...mockStories, row];
     return delay(ok(row, "Story published"));
+  },
+
+  storyViewers(_storyId: string) {
+    return delay(ok([] as EssStoryViewer[]));
+  },
+
+  highlightsByAuthor(_ownerEmployeeId: string) {
+    return delay(ok([] as EssStoryHighlight[]));
+  },
+
+  highlightItems(_highlightId: string) {
+    return delay(ok([] as EssStoryItem[]));
+  },
+
+  createHighlight(body: { title: string; story_id: string }) {
+    const row: EssStoryHighlight = {
+      id: `hl-${Date.now()}`,
+      owner_employee_id: mockMe.employee_id,
+      title: body.title,
+      cover_story_id: body.story_id,
+      cover_url: null,
+      item_count: 1,
+      sort_order: 0,
+      created_at: new Date().toISOString(),
+    };
+    return delay(ok(row, "Highlight created"));
+  },
+
+  addStoryToHighlight(highlightId: string, _storyId: string) {
+    const row: EssStoryHighlight = {
+      id: highlightId,
+      owner_employee_id: mockMe.employee_id,
+      title: "Highlight",
+      cover_story_id: _storyId,
+      cover_url: null,
+      item_count: 2,
+      sort_order: 0,
+      created_at: new Date().toISOString(),
+    };
+    return delay(ok(row, "Added to highlight"));
+  },
+
+  deleteHighlight(_highlightId: string) {
+    return delay(ok(null, "Highlight removed"));
   },
 
   markStoryViewed(storyId: string) {
@@ -1601,7 +1724,10 @@ export const mockApi = {
   acceptTask(_taskId: string) {
     throw new Error("Mock accept not implemented");
   },
-  declineTask(_taskId: string) {
+  declineTask(
+    _taskId: string,
+    _body: import("@/types/api").EssTaskDeclineBody,
+  ) {
     throw new Error("Mock decline not implemented");
   },
   completeTask(

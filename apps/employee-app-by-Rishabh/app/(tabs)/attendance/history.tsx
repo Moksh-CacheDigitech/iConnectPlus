@@ -18,7 +18,7 @@ import {
 } from "@/lib/ess-snapshot-cache";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
-import type { EssAttendance } from "@/types/api";
+import type { EssAttendance, EssPunchEvent } from "@/types/api";
 import { colors } from "@/theme/colors";
 import {
   formatDisplayDateDDMMYYYY,
@@ -28,17 +28,62 @@ import {
 
 const FILTERS = ["All", "Present", "Absent", "Late", "Overtime"];
 
-function punchEvents(row: EssAttendance) {
+function punchEventsFromRow(row: EssAttendance) {
   const events: { kind: "in" | "out"; at: string }[] = [];
   if (row.check_in_at) events.push({ kind: "in", at: row.check_in_at });
   if (row.check_out_at) events.push({ kind: "out", at: row.check_out_at });
   return events;
 }
 
+function platformLabel(value?: string | null): string {
+  switch ((value || "").toLowerCase()) {
+    case "ios":
+      return "iOS";
+    case "android":
+      return "Android";
+    case "web":
+      return "Web / PWA";
+    default:
+      return value ? value : "Unknown device";
+  }
+}
+
+function formatCoords(
+  lat?: number | null,
+  lng?: number | null,
+): string | null {
+  if (lat == null || lng == null) return null;
+  return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+}
+
+function eventsForDay(
+  row: EssAttendance,
+  log: EssPunchEvent[],
+  employeeId?: string | null,
+): EssPunchEvent[] {
+  const fromLog = log.filter(
+    (ev) => (ev.punched_at || "").slice(0, 10) === row.attendance_date,
+  );
+  if (fromLog.length > 0) return fromLog;
+  return punchEventsFromRow(row).map(
+    (ev, idx): EssPunchEvent => ({
+      id: `${row.id}-${ev.kind}-${idx}`,
+      attendance_id: row.id,
+      punch_action: ev.kind === "in" ? "check_in" : "check_out",
+      punched_at: ev.at,
+      source: row.source,
+      employee_id: employeeId ?? "",
+      client_channel: "ess_app",
+      capture_mode: "none",
+    }),
+  );
+}
+
 export default function AttendanceHistoryScreen() {
   const router = useRouter();
   const { me } = useAuth();
   const [rows, setRows] = useState<EssAttendance[]>([]);
+  const [punchEventLog, setPunchEventLog] = useState<EssPunchEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
@@ -55,10 +100,14 @@ export default function AttendanceHistoryScreen() {
         }
       }
       try {
-        const res = await essService.attendance();
+        const [res, punchEv] = await Promise.all([
+          essService.attendance(),
+          essService.punchEvents().catch(() => ({ data: [] as EssPunchEvent[] })),
+        ]);
         if (cancelled) return;
         const attendance = res.data ?? [];
         setRows(attendance);
+        setPunchEventLog(punchEv.data ?? []);
         setError(null);
         if (employeeId) {
           const prev = await getAttendanceSnapshot(employeeId);
@@ -158,7 +207,7 @@ export default function AttendanceHistoryScreen() {
             const hours = Number(row.total_hours) || 0;
             const overtime = hours > 8;
             const late = isLate(row);
-            const events = punchEvents(row);
+            const events = eventsForDay(row, punchEventLog, me?.employee_id);
             const expanded = expandedId === row.id;
             return (
               <Card key={row.id} style={styles.row}>
@@ -201,26 +250,48 @@ export default function AttendanceHistoryScreen() {
                     {events.length === 0 ? (
                       <Text style={styles.meta}>No punch times recorded.</Text>
                     ) : (
-                      events.map((event) => (
-                        <View
-                          key={`${event.kind}-${event.at}`}
-                          style={styles.eventRow}
-                        >
-                          <View style={styles.eventIcon}>
-                            {event.kind === "in" ? (
-                              <IconLogin size={16} color={colors.primary} />
-                            ) : (
-                              <IconLogout size={16} color={colors.primary} />
-                            )}
+                      events.map((event) => {
+                        const isIn = event.punch_action === "check_in";
+                        const coords = formatCoords(
+                          event.latitude,
+                          event.longitude,
+                        );
+                        const score =
+                          event.face_match_score != null
+                            ? `${Math.round(Number(event.face_match_score) * 100)}% match`
+                            : null;
+                        return (
+                          <View key={event.id} style={styles.eventRow}>
+                            <View style={styles.eventIcon}>
+                              {isIn ? (
+                                <IconLogin size={16} color={colors.primary} />
+                              ) : (
+                                <IconLogout size={16} color={colors.primary} />
+                              )}
+                            </View>
+                            <View style={{ flex: 1, gap: 2 }}>
+                              <Text style={styles.eventLabel}>
+                                {isIn ? "Check in" : "Check out"}
+                              </Text>
+                              <Text style={styles.eventDetail}>
+                                {formatTime(event.punched_at)} ·{" "}
+                                {platformLabel(event.client_platform)}
+                              </Text>
+                              <Text style={styles.eventDetail}>
+                                {coords
+                                  ? `Location ${coords}`
+                                  : "Location not captured"}
+                              </Text>
+                              {event.capture_mode === "face_match" || score ? (
+                                <Text style={styles.eventDetail}>
+                                  Face verification
+                                  {score ? ` · ${score}` : ""}
+                                </Text>
+                              ) : null}
+                            </View>
                           </View>
-                          <Text style={styles.eventLabel}>
-                            {event.kind === "in" ? "Check in" : "Check out"}
-                          </Text>
-                          <Text style={styles.eventTime}>
-                            {formatTime(event.at)}
-                          </Text>
-                        </View>
-                      ))
+                        );
+                      })
                     )}
                   </View>
                 ) : null}
@@ -318,7 +389,7 @@ const styles = StyleSheet.create({
   },
   eventRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: 10,
   },
   eventIcon: {
@@ -329,8 +400,12 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: colors.primaryMuted,
   },
-  eventLabel: { flex: 1, fontSize: 13, fontWeight: "600", color: colors.onSurface },
-  eventTime: { fontSize: 13, color: colors.onSurfaceVariant, fontVariant: ["tabular-nums"] },
+  eventLabel: { fontSize: 13, fontWeight: "600", color: colors.onSurface },
+  eventDetail: {
+    fontSize: 12,
+    color: colors.onSurfaceVariant,
+    fontVariant: ["tabular-nums"],
+  },
   rowFooter: {
     flexDirection: "row",
     alignItems: "center",

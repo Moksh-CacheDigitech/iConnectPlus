@@ -38,6 +38,58 @@ class EssMeResponse(BaseModel):
     pending_policy_count: int = 0
     is_ess_admin: bool = False
     admin_use_web_portal: bool = False
+    has_profile_photo: bool = False
+    profile_photo_updated_at: datetime | None = None
+
+
+class EssFaceCaptureProof(BaseModel):
+    """One-time live camera challenge proof (issued by capture-challenge)."""
+
+    challenge_id: str = Field(min_length=8, max_length=80)
+    nonce: str = Field(min_length=16, max_length=128)
+    session_token: str = Field(min_length=16, max_length=128)
+    # Secondary frame from the same live session (~300–700ms before primary).
+    image_base64_prev: str = Field(min_length=32)
+
+
+class EssProfilePhotoUploadBody(BaseModel):
+    """Front-camera selfie used as the employee profile photo."""
+
+    image_base64: str = Field(min_length=32)
+    file_name: str | None = Field(default="selfie.jpg", max_length=200)
+    challenge_id: str | None = Field(default=None, max_length=80)
+    nonce: str | None = Field(default=None, max_length=128)
+    session_token: str | None = Field(default=None, max_length=128)
+    image_base64_prev: str | None = Field(default=None, min_length=32)
+
+
+class EssFaceCheckBody(BaseModel):
+    """Low-res camera probe for live selfie UX (not stored)."""
+
+    image_base64: str = Field(min_length=32)
+    challenge_id: str | None = Field(default=None, max_length=80)
+    session_token: str | None = Field(default=None, max_length=128)
+
+
+class EssFaceCheckResponse(BaseModel):
+    face_found: bool
+    live_probe_count: int | None = None
+
+
+class EssFaceCaptureChallengeBody(BaseModel):
+    purpose: str = Field(description="enroll | punch | verify")
+
+
+class EssFaceCaptureChallengeResponse(BaseModel):
+    challenge_id: str
+    nonce: str
+    session_token: str
+    purpose: str
+    instruction: str
+    instruction_text: str
+    expires_in_seconds: int
+    min_live_probes: int
+    capture_security_enabled: bool = True
 
 
 class EssAppVersionPolicy(BaseModel):
@@ -127,17 +179,41 @@ class EssPunchPolicyResponse(BaseModel):
     selfie_required: bool = False
     face_at_punch_required: bool = False
     face_enrolled: bool = False
+    face_match_threshold: float = 0.80
+    enrollment_required_message: str | None = None
+    capture_security_enabled: bool = True
 
 
 class EssPunchRequest(BaseModel):
     latitude: float | None = None
     longitude: float | None = None
     image_base64: str | None = Field(default=None, min_length=32)
+    challenge_id: str | None = Field(default=None, max_length=80)
+    nonce: str | None = Field(default=None, max_length=128)
+    session_token: str | None = Field(default=None, max_length=128)
+    image_base64_prev: str | None = Field(default=None, min_length=32)
+    # ios | android | web — from Expo Platform.OS (web covers PWA).
+    client_platform: str | None = Field(default=None, max_length=20)
 
 
 class EssPunchResponse(BaseModel):
     action: str
     attendance: EssAttendanceResponse
+
+
+class EssPunchEventResponse(BaseModel):
+    id: UUID
+    attendance_id: UUID | None = None
+    punch_action: str
+    punched_at: datetime
+    latitude: float | None = None
+    longitude: float | None = None
+    client_platform: str | None = None
+    client_channel: str = "ess_app"
+    capture_mode: str = "none"
+    face_match_score: float | None = None
+    source: str
+    employee_id: UUID
 
 
 class EssBankResponse(BaseModel):
@@ -452,6 +528,10 @@ class EssWebPushVapidPublicKeyResponse(BaseModel):
 
 class EssFaceImageBody(BaseModel):
     image_base64: str = Field(min_length=32)
+    challenge_id: str | None = Field(default=None, max_length=80)
+    nonce: str | None = Field(default=None, max_length=128)
+    session_token: str | None = Field(default=None, max_length=128)
+    image_base64_prev: str | None = Field(default=None, min_length=32)
 
 
 class EssFaceStatusResponse(BaseModel):
@@ -657,6 +737,30 @@ class EssFeedCommentItem(BaseModel):
     created_at: datetime
 
 
+class EssFeedLikeItem(BaseModel):
+    """Who liked a feed post (Instagram-style likers list)."""
+
+    id: UUID
+    post_id: UUID
+    employee_id: UUID
+    employee_name: str
+    employee_code: str = ""
+    created_at: datetime
+
+
+class EssFeedAuthorProfile(BaseModel):
+    """Instagram-style public ESS profile (posts only for now)."""
+
+    employee_id: UUID
+    display_name: str
+    employee_code: str = ""
+    designation: str = ""
+    department_name: str | None = None
+    is_me: bool = False
+    post_count: int = 0
+    posts: list[EssFeedPostItem] = Field(default_factory=list)
+
+
 # --- ESS Instagram Stories ---------------------------------------------------
 
 
@@ -714,7 +818,19 @@ class EssStoryItem(BaseModel):
     viewed_by_me: bool
     liked_by_me: bool = False
     like_count: int = 0
+    view_count: int = 0
     url: str
+
+
+class EssStoryViewerItem(BaseModel):
+    """Who viewed a story (author-only)."""
+
+    id: UUID
+    story_id: UUID
+    employee_id: UUID
+    employee_name: str
+    employee_code: str = ""
+    viewed_at: datetime
 
 
 class EssStoryTrayAuthor(BaseModel):
@@ -733,6 +849,26 @@ class EssStoryMentionSearchHit(BaseModel):
     email: str
     employee_code: str
     name_is_duplicate: bool = False
+
+
+class EssStoryHighlightCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=40)
+    story_id: UUID
+
+
+class EssStoryHighlightAddStory(BaseModel):
+    story_id: UUID
+
+
+class EssStoryHighlightItem(BaseModel):
+    id: UUID
+    owner_employee_id: UUID
+    title: str
+    cover_story_id: UUID | None = None
+    cover_url: str | None = None
+    item_count: int = 0
+    sort_order: int = 0
+    created_at: datetime
 
 
 class EssEmployeeDirectoryItem(BaseModel):
@@ -797,6 +933,10 @@ class EssTaskRequestRedoBody(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     description: str | None = None
     deadline: datetime | None = None
+
+
+class EssTaskDeclineBody(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=2000)
 
 
 class EssTaskMilestone(BaseModel):

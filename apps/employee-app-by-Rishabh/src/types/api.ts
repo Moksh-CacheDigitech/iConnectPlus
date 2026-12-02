@@ -66,6 +66,8 @@ export type EssMe = {
   pending_policy_count?: number;
   is_ess_admin?: boolean;
   admin_use_web_portal?: boolean;
+  has_profile_photo?: boolean;
+  profile_photo_updated_at?: string | null;
 };
 
 export type EssLeaveType = {
@@ -181,6 +183,43 @@ export type EssPunchPolicy = {
   selfie_required: boolean;
   face_at_punch_required: boolean;
   face_enrolled: boolean;
+  face_match_threshold?: number;
+  enrollment_required_message?: string | null;
+  capture_security_enabled?: boolean;
+};
+
+export type EssPunchEvent = {
+  id: string;
+  attendance_id?: string | null;
+  punch_action: "check_in" | "check_out" | string;
+  punched_at: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  client_platform?: "ios" | "android" | "web" | string | null;
+  client_channel?: string;
+  capture_mode?: "face_match" | "none" | string;
+  face_match_score?: number | null;
+  source: string;
+  employee_id: string;
+};
+
+export type EssFaceCaptureChallenge = {
+  challenge_id: string;
+  nonce: string;
+  session_token: string;
+  purpose: string;
+  instruction: string;
+  instruction_text: string;
+  expires_in_seconds: number;
+  min_live_probes: number;
+  capture_security_enabled?: boolean;
+};
+
+export type EssFaceCaptureProof = {
+  challenge_id: string;
+  nonce: string;
+  session_token: string;
+  image_base64_prev: string;
 };
 
 export type EssWfhRequest = {
@@ -489,6 +528,26 @@ export type EssFeedComment = {
   created_at: string;
 };
 
+export type EssFeedLike = {
+  id: string;
+  post_id: string;
+  employee_id: string;
+  employee_name: string;
+  employee_code: string;
+  created_at: string;
+};
+
+export type EssFeedAuthorProfile = {
+  employee_id: string;
+  display_name: string;
+  employee_code: string;
+  designation: string;
+  department_name: string | null;
+  is_me: boolean;
+  post_count: number;
+  posts: EssFeedPost[];
+};
+
 export type EssFeedMediaUpload = {
   media_type: "image" | "video";
   file_name: string;
@@ -558,7 +617,28 @@ export type EssStoryItem = {
   viewed_by_me: boolean;
   liked_by_me?: boolean;
   like_count?: number;
+  view_count?: number;
   url: string;
+};
+
+export type EssStoryViewer = {
+  id: string;
+  story_id: string;
+  employee_id: string;
+  employee_name: string;
+  employee_code: string;
+  viewed_at: string;
+};
+
+export type EssStoryHighlight = {
+  id: string;
+  owner_employee_id: string;
+  title: string;
+  cover_story_id: string | null;
+  cover_url: string | null;
+  item_count: number;
+  sort_order: number;
+  created_at: string;
 };
 
 export type EssStoryCreate = {
@@ -700,4 +780,8 @@ export type EssTaskRequestRedoBody = {
   title?: string | null;
   description?: string | null;
   deadline?: string | null;
+};
+
+export type EssTaskDeclineBody = {
+  reason: string;
 };

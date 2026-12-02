@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   Animated,
   Dimensions,
   Easing,
   Image,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
@@ -13,8 +17,12 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { Avatar } from "@/components/ui";
-import { IconClose, IconHeart } from "@/components/icons";
+import {
+  AppModal,
+  Avatar,
+} from "@/components/ui";
+import { StoryViewersSheet } from "@/components/feed/StoryViewersSheet";
+import { IconClose, IconEye, IconHeart, IconPlus } from "@/components/icons";
 import { resolveFeedMediaUri } from "@/lib/feed-media";
 import { essService } from "@/services/ess-service";
 import { formatRelativeShort } from "@/utils/datetime";
@@ -22,15 +30,30 @@ import type { EssStoryItem, EssStoryTrayAuthor } from "@/types/api";
 
 type Props = {
   author: EssStoryTrayAuthor | null;
+  /** When set (e.g. highlights), skip by-author fetch and play these items. */
+  items?: EssStoryItem[] | null;
+  headerTitle?: string;
   visible: boolean;
   onClose: () => void;
   onFinishedAuthor?: () => void;
+  onRequestHighlight?: (storyId: string) => void;
+  /** Pause auto-advance while an overlay sheet (e.g. highlight picker) is open. */
+  externalPaused?: boolean;
 };
 
 const IMAGE_MS = 5000;
 
 /** Full-screen Instagram Stories player with flip advance + likes. */
-export function StoryViewer({ author, visible, onClose, onFinishedAuthor }: Props) {
+export function StoryViewer({
+  author,
+  items,
+  headerTitle,
+  visible,
+  onClose,
+  onFinishedAuthor,
+  onRequestHighlight,
+  externalPaused = false,
+}: Props) {
   const insets = useSafeAreaInsets();
   const [stories, setStories] = useState<EssStoryItem[]>([]);
   const [index, setIndex] = useState(0);
@@ -39,11 +62,14 @@ export function StoryViewer({ author, visible, onClose, onFinishedAuthor }: Prop
   const [progress, setProgress] = useState(0);
   const [liking, setLiking] = useState(false);
   const [heartBurst, setHeartBurst] = useState(false);
+  const [viewersOpen, setViewersOpen] = useState(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startRef = useRef(0);
   const pausedRef = useRef(false);
   const flip = useRef(new Animated.Value(0)).current;
   const lastTap = useRef(0);
+  const isOwn = Boolean(author?.is_me);
+  const displayName = headerTitle || author?.author_name || "Story";
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
@@ -76,11 +102,24 @@ export function StoryViewer({ author, visible, onClose, onFinishedAuthor }: Prop
   );
 
   useEffect(() => {
-    if (!visible || !author) {
+    if (!visible) {
       setStories([]);
       setIndex(0);
       setUri(null);
       setProgress(0);
+      setViewersOpen(false);
+      clearTimer();
+      return;
+    }
+    if (items && items.length) {
+      setStories(items);
+      setIndex(0);
+      setLoading(false);
+      return;
+    }
+    if (!author) {
+      setStories([]);
+      setIndex(0);
       clearTimer();
       return;
     }
@@ -105,7 +144,11 @@ export function StoryViewer({ author, visible, onClose, onFinishedAuthor }: Prop
       cancelled = true;
       clearTimer();
     };
-  }, [visible, author?.author_employee_id, clearTimer]);
+  }, [visible, author?.author_employee_id, items, clearTimer]);
+
+  useEffect(() => {
+    pausedRef.current = viewersOpen || externalPaused;
+  }, [viewersOpen, externalPaused]);
 
   const current = stories[index] ?? null;
 
@@ -244,7 +287,7 @@ export function StoryViewer({ author, visible, onClose, onFinishedAuthor }: Prop
   });
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       animationType="fade"
       presentationStyle="fullScreen"
@@ -272,10 +315,10 @@ export function StoryViewer({ author, visible, onClose, onFinishedAuthor }: Prop
         </View>
 
         <View style={styles.topBar}>
-          <Avatar name={author?.author_name ?? "?"} size="sm" />
+          <Avatar name={author?.author_name ?? displayName} size="sm" />
           <View style={styles.topText}>
             <Text style={styles.name} numberOfLines={1}>
-              {author?.author_name}
+              {displayName}
             </Text>
             <Text style={styles.meta}>
               {current ? formatRelativeShort(current.published_at) : ""}
@@ -365,19 +408,46 @@ export function StoryViewer({ author, visible, onClose, onFinishedAuthor }: Prop
         <View
           style={[styles.actions, { paddingBottom: insets.bottom + 12 }]}
         >
-          <Pressable
-            onPress={() => void toggleLike()}
-            style={styles.likeBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Like story"
-          >
-            <IconHeart
-              size={28}
-              color={current?.liked_by_me ? "#ff2d55" : "#fff"}
-              filled={Boolean(current?.liked_by_me)}
-            />
-            <Text style={styles.likeCount}>{current?.like_count ?? 0}</Text>
-          </Pressable>
+          {isOwn && current ? (
+            <Pressable
+              onPress={() => setViewersOpen(true)}
+              style={styles.metaBtn}
+              accessibilityRole="button"
+              accessibilityLabel="View story viewers"
+            >
+              <IconEye size={22} color="#fff" />
+              <Text style={styles.likeCount}>{current.view_count ?? 0}</Text>
+            </Pressable>
+          ) : (
+            <View style={styles.metaBtnSpacer} />
+          )}
+
+          <View style={styles.actionsRight}>
+            {isOwn && current && onRequestHighlight ? (
+              <Pressable
+                onPress={() => onRequestHighlight(current.id)}
+                style={styles.highlightBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Add to highlight"
+              >
+                <IconPlus size={16} color="#fff" />
+                <Text style={styles.highlightText}>Highlight</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={() => void toggleLike()}
+              style={styles.likeBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Like story"
+            >
+              <IconHeart
+                size={28}
+                color={current?.liked_by_me ? "#ff2d55" : "#fff"}
+                filled={Boolean(current?.liked_by_me)}
+              />
+              <Text style={styles.likeCount}>{current?.like_count ?? 0}</Text>
+            </Pressable>
+          </View>
         </View>
 
         <View style={styles.tapRow} pointerEvents="box-none">
@@ -388,7 +458,7 @@ export function StoryViewer({ author, visible, onClose, onFinishedAuthor }: Prop
               pausedRef.current = true;
             }}
             onPressOut={() => {
-              pausedRef.current = false;
+              if (!viewersOpen) pausedRef.current = false;
             }}
           />
           <Pressable
@@ -398,12 +468,18 @@ export function StoryViewer({ author, visible, onClose, onFinishedAuthor }: Prop
               pausedRef.current = true;
             }}
             onPressOut={() => {
-              pausedRef.current = false;
+              if (!viewersOpen) pausedRef.current = false;
             }}
           />
         </View>
       </View>
-    </Modal>
+
+      <StoryViewersSheet
+        storyId={current?.id ?? null}
+        visible={viewersOpen}
+        onClose={() => setViewersOpen(false)}
+      />
+    </AppModal>
   );
 }
 
@@ -535,9 +611,37 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: "row",
-    justifyContent: "flex-end",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
     paddingHorizontal: 18,
     zIndex: 3,
+    gap: 12,
+  },
+  actionsRight: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: 14,
+  },
+  metaBtn: {
+    alignItems: "center",
+    gap: 2,
+    minWidth: 44,
+  },
+  metaBtnSpacer: { minWidth: 44 },
+  highlightBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: "rgba(255,255,255,0.16)",
+    marginBottom: 2,
+  },
+  highlightText: {
+    color: "#fff",
+    fontSize: 12,
+    fontWeight: "700",
   },
   likeBtn: {
     alignItems: "center",

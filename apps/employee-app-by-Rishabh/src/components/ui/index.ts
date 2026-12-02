@@ -1,4 +1,5 @@
 export { AlertBox, FieldRow } from "./AlertBox";
+export { AppModal, DEVICE_MODAL_HOST_ID } from "./AppModal";
 export { Avatar } from "./Avatar";
 export { Button } from "./Button";
 export { Card, GradientCard } from "./Card";

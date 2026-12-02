@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -17,8 +18,10 @@ from modules.ess.feed_storage import (
     save_feed_media_bytes,
 )
 from modules.ess.schemas import (
+    EssFeedAuthorProfile,
     EssFeedCommentCreate,
     EssFeedCommentItem,
+    EssFeedLikeItem,
     EssFeedMediaItem,
     EssFeedPostCreate,
     EssFeedPostItem,
@@ -31,6 +34,8 @@ from modules.hr.models.ess_feed import (
     HrEssFeedPost,
 )
 from modules.hr.repository.ess_feed_repository import EssFeedRepository
+
+logger = logging.getLogger(__name__)
 
 ASPECT_RATIOS = frozenset({"1:1", "3:4", "4:3"})
 
@@ -133,6 +138,65 @@ class EssFeedService:
         authors = self._author_map({post.author_employee_id})
         return self._to_post_item(post, media, liked=liked, authors=authors)
 
+    def get_author_profile(
+        self, ctx: TenantContext, employee_id: UUID, *, limit: int = 48
+    ) -> EssFeedAuthorProfile:
+        from modules.ess.service import EssService
+        from modules.master_data.models.employee import MasterEmployee
+        from modules.organization.models.hierarchy import OrgDepartment
+
+        me = EssService(self._db).resolve_employee(ctx)
+        author = self._db.get(MasterEmployee, employee_id)
+        if (
+            author is None
+            or author.is_deleted
+            or author.tenant_id != ctx.tenant_id
+            or author.company_id != me.company_id
+        ):
+            raise NotFoundException("Profile not found")
+
+        posts = self._feed.list_posts(
+            ctx,
+            company_id=me.company_id,
+            author_employee_id=author.id,
+            limit=limit,
+        )
+        post_ids = [p.id for p in posts]
+        media_rows = self._feed.list_media_for_posts(post_ids)
+        by_post: dict[UUID, list[HrEssFeedMedia]] = {pid: [] for pid in post_ids}
+        for m in media_rows:
+            by_post.setdefault(m.post_id, []).append(m)
+        liked = self._feed.liked_post_ids(employee_id=me.id, post_ids=post_ids)
+        authors = self._author_map({author.id})
+        items = [
+            self._to_post_item(
+                p,
+                by_post.get(p.id, []),
+                liked=p.id in liked,
+                authors=authors,
+            )
+            for p in posts
+        ]
+        post_count = self._feed.count_posts_by_author(
+            ctx, company_id=me.company_id, author_employee_id=author.id
+        )
+        dept_name = None
+        if author.department_id:
+            dept = self._db.get(OrgDepartment, author.department_id)
+            if dept is not None:
+                dept_name = getattr(dept, "department_name", None)
+        display = authors.get(author.id, ("Employee", ""))[0]
+        return EssFeedAuthorProfile(
+            employee_id=author.id,
+            display_name=display,
+            employee_code=author.employee_code or "",
+            designation=author.designation or "",
+            department_name=dept_name,
+            is_me=author.id == me.id,
+            post_count=post_count,
+            posts=items,
+        )
+
     def create_post(self, ctx: TenantContext, body: EssFeedPostCreate) -> EssFeedPostItem:
         from modules.ess.service import EssService
 
@@ -226,6 +290,21 @@ class EssFeedService:
             self._enqueue_video_compress([m.id for m in saved_media if m.media_type == "video"])
 
         authors = self._author_map({emp.id})
+        author_name = authors.get(emp.id, ("Employee", ""))[0]
+        try:
+            from modules.ess.feed_notify import notify_feed_activity
+
+            notify_feed_activity(
+                self._db,
+                ctx,
+                company_id=emp.company_id,
+                kind="post",
+                author_name=author_name,
+                author_employee_id=emp.id,
+                entity_id=post.id,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("post broadcast notify failed post_id=%s", post.id)
         return self._to_post_item(post, saved_media, liked=False, authors=authors)
 
     def toggle_like(self, ctx: TenantContext, post_id: UUID) -> EssFeedPostItem:
@@ -264,6 +343,27 @@ class EssFeedService:
         media = self._feed.list_media_for_posts([post.id])
         authors = self._author_map({post.author_employee_id})
         return self._to_post_item(post, media, liked=liked, authors=authors)
+
+    def list_likes(self, ctx: TenantContext, post_id: UUID) -> list[EssFeedLikeItem]:
+        from modules.ess.service import EssService
+
+        emp = EssService(self._db).resolve_employee(ctx)
+        post = self._feed.get_post(ctx, post_id)
+        if post is None or post.company_id != emp.company_id:
+            raise NotFoundException("Post not found")
+        rows = self._feed.list_likes(post.id)
+        authors = self._author_map({r.employee_id for r in rows})
+        return [
+            EssFeedLikeItem(
+                id=r.id,
+                post_id=r.post_id,
+                employee_id=r.employee_id,
+                employee_name=authors.get(r.employee_id, ("Employee", ""))[0],
+                employee_code=authors.get(r.employee_id, ("", ""))[1],
+                created_at=r.created_at,
+            )
+            for r in rows
+        ]
 
     def list_comments(self, ctx: TenantContext, post_id: UUID) -> list[EssFeedCommentItem]:
         from modules.ess.service import EssService

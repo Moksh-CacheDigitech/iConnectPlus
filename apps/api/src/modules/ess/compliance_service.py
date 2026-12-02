@@ -14,10 +14,8 @@ from modules.ess.schemas import (
     EssPolicyWalkthrough,
 )
 from modules.foundation.domain.value_objects import TenantContext
-from modules.foundation.models.security import SecUser
 from modules.hr.service.ess_policy_ack_service import EssPolicyAckService
 from modules.platform.compat.audit_facade import PlatformAuditFacade
-from security.password import PasswordHasher
 
 
 def _split_policy_steps(content: str) -> list[EssPolicyStep]:
@@ -62,8 +60,10 @@ class EssComplianceService:
         self._policies = EssPolicyAckService(db)
 
     def user_must_change_password(self, ctx: TenantContext) -> bool:
-        user = self._db.get(SecUser, ctx.user_id)
-        return bool(user and getattr(user, "must_change_password", False))
+        from modules.ess.ess_credential_service import EssCredentialService
+
+        emp = self._ess.resolve_employee(ctx)
+        return EssCredentialService(self._db).must_change_password(emp.id)
 
     def pending_policy_count(self, ctx: TenantContext) -> int:
         return len(self._pending_policies(ctx))
@@ -120,17 +120,21 @@ class EssComplianceService:
         )
 
     def change_password(self, ctx: TenantContext, body: EssChangePasswordBody) -> None:
-        user = self._db.get(SecUser, ctx.user_id)
-        if user is None or user.tenant_id != ctx.tenant_id:
-            raise NotFoundException("User not found")
-        current_ok = PasswordHasher.verify_password(body.current_password, user.password_hash)
-        # First-login path: allow default ESS password (employee code + DOB) as "current".
-        if not current_ok and bool(getattr(user, "must_change_password", False)):
-            emp = self._ess.resolve_employee(ctx)
-            from modules.hr.models import HrEmployeeProfile
-            from security.ess_default_password import verify_ess_dob_password
-            from sqlalchemy import select
+        """Change the ESS app password only — never touches ERP ``sec_user.password_hash``."""
+        from modules.ess.ess_credential_service import EssCredentialService
+        from modules.hr.models import HrEmployeeProfile
+        from security.ess_default_password import verify_ess_dob_password
+        from sqlalchemy import select
 
+        emp = self._ess.resolve_employee(ctx)
+        ess_creds = EssCredentialService(self._db)
+        cred = ess_creds.get_active(emp.id)
+        if cred is None:
+            raise NotFoundException("ESS login is not set up for this employee")
+
+        current_ok = ess_creds.verify(cred, body.current_password)
+        # First-login path: allow default ESS password (employee code + DOB) as "current".
+        if not current_ok and bool(cred.must_change_password):
             profile = self._db.scalar(
                 select(HrEmployeeProfile).where(
                     HrEmployeeProfile.employee_id == emp.id,
@@ -148,13 +152,17 @@ class EssComplianceService:
             raise AppException("New password must be at least 8 characters")
         if new_pw == body.current_password:
             raise AppException("New password must be different from the current password")
-        user.password_hash = PasswordHasher.hash_password(new_pw)
-        user.must_change_password = False
-        user.updated_by = ctx.user_id
+        ess_creds.set_password(
+            employee_id=emp.id,
+            new_password=new_pw,
+            updated_by=ctx.user_id,
+            must_change_password=False,
+        )
         self._audit.log_security_event(
             tenant_id=ctx.tenant_id,
-            event_type="auth.password_change",
+            event_type="auth.ess_password_change",
             user_id=ctx.user_id,
+            details_json={"employee_id": str(emp.id)},
         )
 
     def _pending_policies(self, ctx: TenantContext) -> list[Any]:

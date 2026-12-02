@@ -1,7 +1,24 @@
 /**
- * Single public ESS backend — no local / Render / alternate hosts.
+ * ESS API base — override via EXPO_PUBLIC_API_URL / EXPO_PUBLIC_API_URL_WEB.
+ * Store / EAS builds bake production; local .env can point at LAN / localhost.
+ *
+ * Native (Expo Go / device): use EXPO_PUBLIC_API_URL (LAN IP — never 127.0.0.1).
+ * Web: prefer EXPO_PUBLIC_API_URL_WEB (127.0.0.1 is fine in the browser).
  */
-export const ESS_API_BASE = "https://ess-api.iconnectplus.in/api/v1";
+import { Platform } from "react-native";
+
+const PROD_ESS_API = "https://ess-api.iconnectplus.in/api/v1";
+
+function resolveApiBase(): string {
+  const lan = process.env.EXPO_PUBLIC_API_URL?.trim();
+  const web = process.env.EXPO_PUBLIC_API_URL_WEB?.trim();
+  const fromEnv =
+    Platform.OS === "web" ? web || lan : lan || web;
+  if (fromEnv) return fromEnv.replace(/\/$/, "");
+  return PROD_ESS_API;
+}
+
+export const ESS_API_BASE = resolveApiBase();
 export const ESS_API_HEALTH = `${ESS_API_BASE}/health`;
 
 export const env = {

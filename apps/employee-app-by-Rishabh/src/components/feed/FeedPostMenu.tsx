@@ -2,13 +2,13 @@ import { useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Modal,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { AppModal } from "@/components/ui/AppModal";
 import * as Sharing from "expo-sharing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { blockAuthor, reportPost } from "@/lib/feed-safety";
@@ -152,7 +152,7 @@ export function FeedPostMenu({
   }
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       animationType="slide"
       transparent
@@ -217,7 +217,7 @@ export function FeedPostMenu({
           </Pressable>
         </View>
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 

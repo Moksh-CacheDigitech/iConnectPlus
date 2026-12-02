@@ -2,6 +2,7 @@ import { Redirect, Tabs } from "expo-router";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { BottomNav } from "@/components/BottomNav";
 import { useAuth } from "@/context/auth-context";
+import { tabScreenOptions } from "@/navigation/screenOptions";
 import { colors } from "@/theme/colors";
 
 export default function TabsLayout() {
@@ -26,19 +27,7 @@ export default function TabsLayout() {
   return (
     <Tabs
       tabBar={(props) => <BottomNav {...props} />}
-      screenOptions={{
-        headerShown: false,
-        // Instant scene swap — pill spring handles the motion.
-        animation: "none",
-        lazy: false,
-        // Let scenes fill the viewport; BottomNav floats over content.
-        tabBarStyle: {
-          position: "absolute",
-          backgroundColor: "transparent",
-          borderTopWidth: 0,
-          elevation: 0,
-        },
-      }}
+      screenOptions={tabScreenOptions}
     >
       <Tabs.Screen name="feed" options={{ title: "Feed" }} />
       <Tabs.Screen name="task" options={{ title: "Task" }} />

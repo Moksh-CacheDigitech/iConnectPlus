@@ -8,6 +8,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { Avatar } from "@/components/ui";
 import { IconPlus } from "@/components/icons";
+import { useMyProfilePhotoUri } from "@/hooks/use-my-profile-photo";
 import { colors } from "@/theme/colors";
 import type { EssStoryTrayAuthor } from "@/types/api";
 
@@ -21,6 +22,7 @@ type Props = {
 export function StoriesTray({ authors, onOpenAuthor, onAddStory }: Props) {
   const mine = authors.find((a) => a.is_me);
   const others = authors.filter((a) => !a.is_me);
+  const myPhotoUri = useMyProfilePhotoUri();
 
   return (
     <View style={styles.wrap}>
@@ -34,6 +36,7 @@ export function StoriesTray({ authors, onOpenAuthor, onAddStory }: Props) {
           authorName={mine?.author_name ?? "You"}
           hasStory={Boolean(mine && mine.story_count > 0)}
           hasUnseen={Boolean(mine?.has_unseen)}
+          photoUri={myPhotoUri}
           isMe
           onPress={() => {
             if (mine && mine.story_count > 0) onOpenAuthor(mine);
@@ -61,6 +64,7 @@ function StoryRing({
   authorName,
   hasStory,
   hasUnseen,
+  photoUri,
   isMe,
   onPress,
   onAdd,
@@ -69,6 +73,7 @@ function StoryRing({
   authorName: string;
   hasStory: boolean;
   hasUnseen: boolean;
+  photoUri?: string | null;
   isMe?: boolean;
   onPress: () => void;
   onAdd?: () => void;
@@ -77,7 +82,7 @@ function StoryRing({
   // does not emit <button> inside <button>.
   const ringFace = (
     <View style={styles.avatarWrap}>
-      <Avatar name={authorName} size="md" />
+      <Avatar name={authorName} size="md" uri={photoUri} />
     </View>
   );
 

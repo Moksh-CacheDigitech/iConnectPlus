@@ -4,6 +4,7 @@ import {
   SafeAreaFrameContext,
   SafeAreaInsetsContext,
 } from "react-native-safe-area-context";
+import { DEVICE_MODAL_HOST_ID } from "@/components/ui/AppModal";
 
 /** iPhone 15/16 Pro logical screen size (points). */
 const SCREEN_W = 393;
@@ -71,6 +72,21 @@ export function WebDeviceFrame({ children }: { children: ReactNode }) {
           </View>
           <View style={styles.island} pointerEvents="none" />
           <View style={styles.homeIndicator} pointerEvents="none" />
+
+          {/* Portal target for AppModal — last so popups cover chrome, still clipped to screen. */}
+          {Platform.OS === "web" ? (
+            <div
+              id={DEVICE_MODAL_HOST_ID}
+              style={{
+                position: "absolute",
+                inset: 0,
+                zIndex: 20000,
+                pointerEvents: "none",
+                overflow: "hidden",
+                borderRadius: 52,
+              }}
+            />
+          ) : null}
         </View>
       </View>
     </View>

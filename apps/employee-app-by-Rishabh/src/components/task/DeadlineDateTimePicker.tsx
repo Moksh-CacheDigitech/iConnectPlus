@@ -1,6 +1,9 @@
-import { createElement, useMemo, useState } from "react";
 import {
-  Modal,
+  createElement,
+  useMemo,
+  useState,
+} from "react";
+import {
   Platform,
   Pressable,
   StyleSheet,
@@ -8,6 +11,7 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
+import { AppModal } from "@/components/ui/AppModal";
 import DateTimePicker, {
   type DateTimePickerEvent,
 } from "@react-native-community/datetimepicker";
@@ -248,7 +252,7 @@ export function DeadlineDateTimePicker({
       ) : null}
 
       {Platform.OS === "ios" ? (
-        <Modal visible={iosOpen} transparent animationType="slide">
+        <AppModal visible={iosOpen} transparent animationType="slide">
           <View style={styles.iosBackdrop}>
             <View style={styles.iosSheet}>
               <View style={styles.iosTop}>
@@ -276,7 +280,7 @@ export function DeadlineDateTimePicker({
               />
             </View>
           </View>
-        </Modal>
+        </AppModal>
       ) : null}
     </View>
   );

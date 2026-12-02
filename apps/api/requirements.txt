@@ -27,6 +27,7 @@ pyzk==0.9
 # Web Push (PWA desktop notifications on Windows / macOS browsers)
 pywebpush==2.0.3
 -r requirements-ocr.txt
+-r requirements-face.txt
 
 pytest==9.0.3
 pytest-asyncio==1.2.0

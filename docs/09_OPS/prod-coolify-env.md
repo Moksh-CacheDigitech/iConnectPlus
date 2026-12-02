@@ -218,6 +218,30 @@ When flipping to public HTTPS later, change only `FRONTEND_URL`, `NEXT_PUBLIC_AP
 
 ---
 
+## ESS face capture security (attendance + profile selfie)
+
+Enabled by default (`ESS_FACE_CAPTURE_SECURITY=true`). Store-review mode turns it off with the rest of punch gates.
+
+| Variable | Default | Notes |
+|----------|---------|--------|
+| `ESS_FACE_CAPTURE_SECURITY` | `true` | One-time challenge + pose/motion liveness + replay binding |
+| `ESS_FACE_CHALLENGE_TTL_SECONDS` | `90` | Challenge expiry |
+| `ESS_FACE_REPLAY_TTL_SECONDS` | `86400` | Block reused selfie fingerprints |
+| `ESS_FACE_MIN_LIVE_PROBES` | `1` | Camera session must stamp ≥N face-check probes before submit |
+| `ESS_FACE_MATCH_THRESHOLD` | `0.80` | Cosine match enroll↔punch (calibrate on real pairs) |
+| `ESS_FACE_POSE_YAW_THRESHOLD` | `0.10` | look_left / look_right sensitivity |
+| `ESS_FACE_POSE_PITCH_THRESHOLD` | `0.08` | look_up sensitivity |
+| `ESS_FACE_MOTION_MIN_CENTER_DELTA` | `0.018` | Dual-frame face-center motion |
+| `ESS_FACE_MOTION_MIN_HAMMING` | `4` | Dual-frame aHash distance |
+| `ESS_FACE_ENROLLED_FP_MAX_HAMMING` | `10` | Reject punch that is near the saved profile photo file |
+| `ESS_FACE_MODEL_ROOT` | *(empty)* | Defaults to `apps/api/var/face-models` |
+
+Requires Redis (challenge + replay keys) and OpenCV YuNet/SFace models on the API host.
+
+**Runtime overrides (no redeploy):** Employee App → **Face settings**
+(`GET/PUT /ess/admin/face-settings`). Tenant JSON overrides the env defaults above
+(match threshold, liveness, templates, near-miss floor, etc.).
+
 ## PWA + Web Push (Windows & Mac)
 
 ERP web is installable as a Progressive Web App. After sign-in, Chrome/Edge (Windows/macOS) and Safari (macOS, Add to Dock) can receive background notifications via Web Push.

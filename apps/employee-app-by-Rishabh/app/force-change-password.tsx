@@ -1,9 +1,13 @@
 import { Redirect, useRouter } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { BrandMark } from "@/components/brand-mark";
 import { Button, ErrorBox, Screen, TextField } from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
+import {
+  hrefForPostAuthDecision,
+  resolvePostAuthRouteAsync,
+} from "@/lib/post-auth-route";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import { colors } from "@/theme/colors";
@@ -20,12 +24,20 @@ export default function ForceChangePasswordScreen() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    if (status !== "signedIn" || me?.must_change_password === true) return;
+    let cancelled = false;
+    void (async () => {
+      const decision = await resolvePostAuthRouteAsync({});
+      if (!cancelled) router.replace(hrefForPostAuthDecision(decision));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [status, me?.must_change_password, router]);
+
   if (status === "signedOut") {
     return <Redirect href="/login" />;
-  }
-
-  if (status === "signedIn" && me && me.must_change_password !== true) {
-    return <Redirect href="/(tabs)/feed" />;
   }
 
   async function onSubmit() {
@@ -49,7 +61,8 @@ export default function ForceChangePasswordScreen() {
         new_password: next,
       });
       await refreshMe();
-      router.replace("/(tabs)/feed");
+      const decision = await resolvePostAuthRouteAsync({});
+      router.replace(hrefForPostAuthDecision(decision));
     } catch (err) {
       setError(
         err instanceof ApiClientError
@@ -67,8 +80,8 @@ export default function ForceChangePasswordScreen() {
         <BrandMark size={56} style={styles.logo} />
         <Text style={styles.title}>Create a new password</Text>
         <Text style={styles.subtitle}>
-          For security, you must replace the default password (employee code +
-          date of birth) before using the app.
+          Create an app password for iConnect+ mobile. This is separate from your
+          ERP web password and will not change when ERP credentials change.
         </Text>
       </View>
 

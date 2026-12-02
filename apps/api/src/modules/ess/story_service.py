@@ -4,20 +4,25 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from core.exceptions import AppException, NotFoundException
+from core.exceptions import AppException, ForbiddenException, NotFoundException
 from modules.ess.schemas import (
     EssStoryCreate,
+    EssStoryHighlightAddStory,
+    EssStoryHighlightCreate,
+    EssStoryHighlightItem,
     EssStoryItem,
     EssStoryMentionItem,
     EssStoryMentionSearchHit,
     EssStoryOverlay,
     EssStoryTrayAuthor,
+    EssStoryViewerItem,
 )
 from modules.ess.story_storage import (
     MAX_VIDEO_SECONDS,
@@ -27,13 +32,19 @@ from modules.ess.story_storage import (
 from modules.foundation.domain.value_objects import TenantContext
 from modules.hr.models.ess_story import (
     HrEssStory,
+    HrEssStoryHighlight,
+    HrEssStoryHighlightItem,
     HrEssStoryLike,
     HrEssStoryMention,
     HrEssStoryView,
 )
 from modules.hr.repository.ess_story_repository import EssStoryRepository
 
+logger = logging.getLogger(__name__)
+
 STORY_TTL = timedelta(hours=24)
+MAX_HIGHLIGHTS_PER_USER = 30
+MAX_ITEMS_PER_HIGHLIGHT = 40
 
 
 class EssStoryService:
@@ -91,6 +102,7 @@ class EssStoryService:
         authors: dict[UUID, tuple[str, str]],
         viewed: bool,
         liked: bool,
+        view_count: int = 0,
     ) -> EssStoryItem:
         author_name, author_code = authors.get(story.author_employee_id, ("Employee", ""))
         return EssStoryItem(
@@ -111,6 +123,7 @@ class EssStoryService:
             viewed_by_me=viewed,
             liked_by_me=liked,
             like_count=int(story.like_count or 0),
+            view_count=int(view_count or 0),
             url=f"/ess/stories/{story.id}/media/download",
         )
 
@@ -172,6 +185,11 @@ class EssStoryService:
             viewer_employee_id=emp.id, story_ids=story_ids
         )
         liked = self._stories.liked_story_ids(employee_id=emp.id, story_ids=story_ids)
+        view_counts = (
+            self._stories.count_viewers_map(story_ids=story_ids)
+            if author_employee_id == emp.id
+            else {}
+        )
         authors = self._author_map({author_employee_id})
         return [
             self._to_item(
@@ -179,6 +197,7 @@ class EssStoryService:
                 authors=authors,
                 viewed=s.id in viewed,
                 liked=s.id in liked,
+                view_count=view_counts.get(s.id, 0),
             )
             for s in stories
         ]
@@ -291,6 +310,24 @@ class EssStoryService:
             )
 
         authors = self._author_map({emp.id})
+        author_name = authors.get(
+            emp.id,
+            (f"{emp.first_name} {emp.last_name or ''}".strip(), ""),
+        )[0]
+        try:
+            from modules.ess.feed_notify import notify_feed_activity
+
+            notify_feed_activity(
+                self._db,
+                ctx,
+                company_id=emp.company_id,
+                kind="story",
+                author_name=author_name,
+                author_employee_id=emp.id,
+                entity_id=story.id,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("story broadcast notify failed story_id=%s", story.id)
         return self._to_item(story, authors=authors, viewed=False, liked=False)
 
     def toggle_like(self, ctx: TenantContext, story_id: UUID) -> EssStoryItem:
@@ -379,12 +416,264 @@ class EssStoryService:
 
         emp = EssService(self._db).resolve_employee(ctx)
         story = self._stories.get_story(ctx, story_id)
+        if story is None:
+            # Highlighted stories may be expired but kept readable.
+            story = self._stories.get_story_any(ctx, story_id)
         if story is None or story.company_id != emp.company_id:
             raise NotFoundException("Story not found")
+        if story.status == "hidden":
+            raise NotFoundException("Story not found")
         now = datetime.now(timezone.utc)
-        if story.status != "active" or story.expires_at <= now:
-            raise NotFoundException("Story has expired")
+        active = story.status == "active" and story.expires_at > now and not story.is_deleted
+        if not active:
+            in_highlight = bool(
+                self._stories.story_ids_in_highlights([story.id])
+            )
+            if not in_highlight:
+                raise NotFoundException("Story has expired")
         return load_story_media_download(story.storage_uri, story.file_name)
+
+    def list_viewers(
+        self, ctx: TenantContext, story_id: UUID
+    ) -> list[EssStoryViewerItem]:
+        from modules.ess.service import EssService
+
+        emp = EssService(self._db).resolve_employee(ctx)
+        story = self._stories.get_story(ctx, story_id)
+        if story is None or story.company_id != emp.company_id:
+            raise NotFoundException("Story not found")
+        if story.author_employee_id != emp.id:
+            raise ForbiddenException("Only the author can see story viewers")
+
+        rows = self._stories.list_viewers(story_id=story.id, limit=100)
+        authors = self._author_map({r.viewer_employee_id for r in rows})
+        out: list[EssStoryViewerItem] = []
+        for row in rows:
+            name, code = authors.get(row.viewer_employee_id, ("Employee", ""))
+            out.append(
+                EssStoryViewerItem(
+                    id=row.id,
+                    story_id=row.story_id,
+                    employee_id=row.viewer_employee_id,
+                    employee_name=name,
+                    employee_code=code,
+                    viewed_at=row.viewed_at,
+                )
+            )
+        return out
+
+    def list_highlights(
+        self, ctx: TenantContext, owner_employee_id: UUID
+    ) -> list[EssStoryHighlightItem]:
+        from modules.ess.service import EssService
+
+        emp = EssService(self._db).resolve_employee(ctx)
+        rows = self._stories.list_highlights_for_owner(
+            ctx, company_id=emp.company_id, owner_employee_id=owner_employee_id
+        )
+        out: list[EssStoryHighlightItem] = []
+        for row in rows:
+            cover_url = (
+                f"/ess/stories/{row.cover_story_id}/media/download"
+                if row.cover_story_id
+                else None
+            )
+            out.append(
+                EssStoryHighlightItem(
+                    id=row.id,
+                    owner_employee_id=row.owner_employee_id,
+                    title=row.title,
+                    cover_story_id=row.cover_story_id,
+                    cover_url=cover_url,
+                    item_count=self._stories.count_highlight_items(highlight_id=row.id),
+                    sort_order=int(row.sort_order or 0),
+                    created_at=row.created_at,
+                )
+            )
+        return out
+
+    def list_highlight_stories(
+        self, ctx: TenantContext, highlight_id: UUID
+    ) -> list[EssStoryItem]:
+        from modules.ess.service import EssService
+
+        emp = EssService(self._db).resolve_employee(ctx)
+        highlight = self._stories.get_highlight(ctx, highlight_id)
+        if highlight is None or highlight.company_id != emp.company_id:
+            raise NotFoundException("Highlight not found")
+
+        items = self._stories.list_highlight_items(highlight_id=highlight.id)
+        stories: list[HrEssStory] = []
+        for item in items:
+            story = self._stories.get_story_any(ctx, item.story_id)
+            if story is None or story.status == "hidden":
+                continue
+            stories.append(story)
+
+        story_ids = [s.id for s in stories]
+        viewed = self._stories.viewed_story_ids(
+            viewer_employee_id=emp.id, story_ids=story_ids
+        )
+        liked = self._stories.liked_story_ids(employee_id=emp.id, story_ids=story_ids)
+        authors = self._author_map({s.author_employee_id for s in stories})
+        return [
+            self._to_item(
+                s,
+                authors=authors,
+                viewed=s.id in viewed,
+                liked=s.id in liked,
+                view_count=0,
+            )
+            for s in stories
+        ]
+
+    def create_highlight(
+        self, ctx: TenantContext, body: EssStoryHighlightCreate
+    ) -> EssStoryHighlightItem:
+        from modules.ess.service import EssService
+
+        emp = EssService(self._db).resolve_employee(ctx)
+        title = (body.title or "").strip()
+        if not title:
+            raise AppException("Highlight title is required")
+
+        existing = self._stories.list_highlights_for_owner(
+            ctx, company_id=emp.company_id, owner_employee_id=emp.id
+        )
+        if len(existing) >= MAX_HIGHLIGHTS_PER_USER:
+            raise AppException(f"You can have up to {MAX_HIGHLIGHTS_PER_USER} highlights")
+
+        story = self._require_own_story_for_highlight(ctx, emp.id, emp.company_id, body.story_id)
+        highlight = HrEssStoryHighlight(
+            tenant_id=ctx.tenant_id,
+            company_id=emp.company_id,
+            branch_id=emp.branch_id,
+            owner_employee_id=emp.id,
+            title=title[:40],
+            cover_story_id=story.id,
+            sort_order=len(existing),
+            created_by=ctx.user_id,
+            updated_by=ctx.user_id,
+        )
+        self._stories.add_highlight(highlight)
+        self._stories.add_highlight_item(
+            HrEssStoryHighlightItem(
+                tenant_id=ctx.tenant_id,
+                company_id=emp.company_id,
+                branch_id=emp.branch_id,
+                highlight_id=highlight.id,
+                story_id=story.id,
+                sort_order=0,
+                created_by=ctx.user_id,
+                updated_by=ctx.user_id,
+            )
+        )
+        # Ensure expiry job does not soft-delete this story.
+        if story.status == "expired":
+            story.is_deleted = False
+            story.deleted_at = None
+            story.deleted_by = None
+        self._db.flush()
+        return EssStoryHighlightItem(
+            id=highlight.id,
+            owner_employee_id=highlight.owner_employee_id,
+            title=highlight.title,
+            cover_story_id=highlight.cover_story_id,
+            cover_url=f"/ess/stories/{story.id}/media/download",
+            item_count=1,
+            sort_order=int(highlight.sort_order or 0),
+            created_at=highlight.created_at,
+        )
+
+    def add_story_to_highlight(
+        self, ctx: TenantContext, highlight_id: UUID, body: EssStoryHighlightAddStory
+    ) -> EssStoryHighlightItem:
+        from modules.ess.service import EssService
+
+        emp = EssService(self._db).resolve_employee(ctx)
+        highlight = self._stories.get_highlight(ctx, highlight_id)
+        if highlight is None or highlight.company_id != emp.company_id:
+            raise NotFoundException("Highlight not found")
+        if highlight.owner_employee_id != emp.id:
+            raise ForbiddenException("Only the owner can edit this highlight")
+
+        items = self._stories.list_highlight_items(highlight_id=highlight.id)
+        if len(items) >= MAX_ITEMS_PER_HIGHLIGHT:
+            raise AppException(
+                f"A highlight can hold up to {MAX_ITEMS_PER_HIGHLIGHT} stories"
+            )
+
+        story = self._require_own_story_for_highlight(
+            ctx, emp.id, emp.company_id, body.story_id
+        )
+        existing = self._stories.get_highlight_item_any(
+            highlight_id=highlight.id, story_id=story.id
+        )
+        if existing and not existing.is_deleted:
+            raise AppException("This story is already in the highlight")
+        if existing and existing.is_deleted:
+            existing.is_deleted = False
+            existing.deleted_at = None
+            existing.deleted_by = None
+            existing.sort_order = len(items)
+            existing.updated_by = ctx.user_id
+        else:
+            self._stories.add_highlight_item(
+                HrEssStoryHighlightItem(
+                    tenant_id=ctx.tenant_id,
+                    company_id=emp.company_id,
+                    branch_id=emp.branch_id,
+                    highlight_id=highlight.id,
+                    story_id=story.id,
+                    sort_order=len(items),
+                    created_by=ctx.user_id,
+                    updated_by=ctx.user_id,
+                )
+            )
+        if highlight.cover_story_id is None:
+            highlight.cover_story_id = story.id
+        if story.status == "expired":
+            story.is_deleted = False
+            story.deleted_at = None
+            story.deleted_by = None
+        highlight.updated_by = ctx.user_id
+        self._db.flush()
+        rows = self.list_highlights(ctx, emp.id)
+        for row in rows:
+            if row.id == highlight.id:
+                return row
+        raise NotFoundException("Highlight not found")
+
+    def soft_delete_highlight(
+        self, ctx: TenantContext, highlight_id: UUID
+    ) -> None:
+        from modules.ess.service import EssService
+
+        emp = EssService(self._db).resolve_employee(ctx)
+        highlight = self._stories.get_highlight(ctx, highlight_id)
+        if highlight is None or highlight.company_id != emp.company_id:
+            raise NotFoundException("Highlight not found")
+        if highlight.owner_employee_id != emp.id:
+            raise ForbiddenException("Only the owner can delete this highlight")
+        self._stories.soft_delete_highlight(highlight, deleted_by=ctx.user_id)
+
+    def _require_own_story_for_highlight(
+        self,
+        ctx: TenantContext,
+        employee_id: UUID,
+        company_id: UUID,
+        story_id: UUID,
+    ) -> HrEssStory:
+        story = self._stories.get_story(ctx, story_id)
+        if story is None:
+            story = self._stories.get_story_any(ctx, story_id)
+        if story is None or story.company_id != company_id:
+            raise NotFoundException("Story not found")
+        if story.author_employee_id != employee_id:
+            raise ForbiddenException("You can only highlight your own stories")
+        if story.status == "hidden":
+            raise NotFoundException("Story not found")
+        return story
 
     def _notify_mention(
         self,

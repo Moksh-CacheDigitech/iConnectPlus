@@ -26,6 +26,11 @@ _EXEMPT_SUFFIXES = (
     "/auth/refresh",
     "/public/access-gate/verify",
     "/public/access-gate/session",
+    # Live ESS camera loops (probes ~3–5 Hz) must not share the upload bucket.
+    "/ess/me/photo/face-check",
+    "/ess/me/photo/capture-challenge",
+    "/ess/security/face/verify",
+    "/ess/security/face/status",
 )
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -69,6 +74,9 @@ def _is_upload_request(request: Request) -> bool:
     # JSON bulk imports (e.g. inventory/import batched saves) are writes, not file
     # uploads — the stricter upload bucket (default 30/min) falsely 429s large sheets.
     if "application/json" in content_type and "/import" in path:
+        return False
+    # Live face challenge/probes post JPEG base64 on /photo/* but are not uploads.
+    if "/face-check" in path or "/capture-challenge" in path:
         return False
     return any(marker in path for marker in _UPLOAD_PATH_MARKERS)
 

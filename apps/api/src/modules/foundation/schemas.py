@@ -89,6 +89,22 @@ class EssLoginRequest(BaseModel):
     captcha_answer: str | None = None
 
 
+class EssPasswordForgotRequest(BaseModel):
+    """Request an email OTP to reset the ESS (mobile app) password only."""
+
+    company_code: str = Field(min_length=1, max_length=50)
+    email: EmailStr
+
+
+class EssPasswordResetRequest(BaseModel):
+    """Verify email OTP and set a new ESS app password."""
+
+    company_code: str = Field(min_length=1, max_length=50)
+    email: EmailStr
+    otp: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class TenantCreateRequest(BaseModel):
     tenant_code: str = Field(max_length=50)
     tenant_name: str = Field(max_length=255)

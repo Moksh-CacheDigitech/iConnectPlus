@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
+import {
+  useMemo,
+  useState,
+} from "react";
 import {
   Alert,
   Image,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,7 +15,10 @@ import {
 import * as FileSystem from "expo-file-system/legacy";
 import * as ImagePicker from "expo-image-picker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button } from "@/components/ui";
+import {
+  AppModal,
+  Button,
+} from "@/components/ui";
 import { IconClose, IconPlus } from "@/components/icons";
 import { aspectTuple } from "@/lib/feed-media";
 import { ApiClientError } from "@/services/api-client";
@@ -225,7 +230,7 @@ export function FeedComposer({ visible, onClose, onPublished }: Props) {
   }
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={close}>
+    <AppModal visible={visible} animationType="slide" onRequestClose={close}>
       <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
         <View style={styles.topBar}>
           <Pressable
@@ -384,7 +389,7 @@ export function FeedComposer({ visible, onClose, onPublished }: Props) {
           />
         </ScrollView>
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 

@@ -1,4 +1,12 @@
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { useEffect, useState } from "react";
+import {
+  Image,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { colors } from "@/theme/colors";
 import { elevation } from "@/theme/elevation";
@@ -28,14 +36,30 @@ export function Avatar({
   name,
   size = "md",
   ring = false,
+  uri,
+  /**
+   * Front-camera selfies are stored unmirrored; flip on display so they look
+   * like the live preview (Expo Go / PWA / native). Matching still uses raw bytes.
+   */
+  mirrorSelfie = true,
   style,
 }: {
   name: string;
   size?: Size;
   ring?: boolean;
+  /** Resolved local/blob URI for a profile photo. */
+  uri?: string | null;
+  mirrorSelfie?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const { box, font } = SIZES[size];
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [uri]);
+
+  const showPhoto = Boolean(uri) && !failed;
 
   return (
     <View
@@ -44,28 +68,43 @@ export function Avatar({
           width: box,
           height: box,
           borderRadius: box / 2,
+          overflow: "hidden",
         },
         ring ? styles.ring : null,
         styles.shadow,
         style,
       ]}
     >
-      <LinearGradient
-        colors={gradients.brand}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={[styles.fill, { borderRadius: box / 2 }]}
-      >
-        <Text style={[styles.initials, { fontSize: font }]}>
-          {initialsOf(name)}
-        </Text>
-      </LinearGradient>
+      {showPhoto ? (
+        <Image
+          source={{ uri: uri! }}
+          style={[
+            styles.fill,
+            { borderRadius: box / 2 },
+            mirrorSelfie ? styles.mirror : null,
+          ]}
+          onError={() => setFailed(true)}
+          accessibilityLabel={`${name} profile photo`}
+        />
+      ) : (
+        <LinearGradient
+          colors={gradients.brand}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[styles.fill, { borderRadius: box / 2 }]}
+        >
+          <Text style={[styles.initials, { fontSize: font }]}>
+            {initialsOf(name)}
+          </Text>
+        </LinearGradient>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1, alignItems: "center", justifyContent: "center" },
+  fill: { flex: 1, alignItems: "center", justifyContent: "center", width: "100%", height: "100%" },
+  mirror: { transform: [{ scaleX: -1 }] },
   initials: { color: "#ffffff", fontWeight: "700", letterSpacing: -0.2 },
   ring: {
     borderWidth: 2,

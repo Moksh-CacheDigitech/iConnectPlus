@@ -327,6 +327,7 @@ class AuthService:
         if employee is None:
             raise InvalidCredentialsException()
 
+        from modules.ess.ess_credential_service import EssCredentialService
         from modules.hr.models import HrEmployeeProfile
         from security.ess_default_password import verify_ess_dob_password
 
@@ -337,40 +338,52 @@ class AuthService:
             )
         )
 
-        user = self._db.get(SecUser, employee.user_id) if employee.user_id else None
+        ess_creds = EssCredentialService(self._db)
+        cred = ess_creds.get_active(employee.id)
         used_default_password = False
-
         password_valid = False
-        if user and user.password_hash:
-            password_valid = PasswordHasher.verify_password(password, user.password_hash)
 
+        # 1) ESS-only credential (never ERP sec_user.password_hash).
+        if cred is not None:
+            password_valid = ess_creds.verify(cred, password)
+
+        # 2) One-time bootstrap: if ESS cred missing, accept current ERP hash once
+        #    and copy it into hr_ess_credential — then paths diverge forever.
+        user = self._db.get(SecUser, employee.user_id) if employee.user_id else None
+        if not password_valid and cred is None and user and user.password_hash:
+            if PasswordHasher.verify_password(password, user.password_hash):
+                password_valid = True
+                cred = ess_creds.upsert(
+                    employee=employee,
+                    password=password,
+                    must_change_password=False,
+                    updated_by=user.id,
+                    copy_hash=user.password_hash,
+                )
+
+        # 3) First-time default: employee code + DOB → ESS credential only.
+        #    Never write the DOB password into ERP sec_user (that caused shared-lock issues).
         if not password_valid and profile and profile.date_of_birth:
             if verify_ess_dob_password(password, employee.employee_code, profile.date_of_birth):
                 password_valid = True
                 used_default_password = True
                 display = f"{employee.first_name} {employee.last_name or ''}".strip()
-                # Prefer the login email the employee typed (work mailbox).
-                bind_email = email_clean
-                if user is None:
-                    user = SecUser(
-                        tenant_id=employee.tenant_id,
-                        email=bind_email,
-                        display_name=display or bind_email,
-                        user_type="employee",
-                        status="active",
-                        password_hash=PasswordHasher.hash_password(password, validate=False),
-                        must_change_password=True,
-                    )
-                    self._db.add(user)
-                    self._db.flush()
-                    employee.user_id = user.id
-                    self._db.flush()
-                else:
-                    user.password_hash = PasswordHasher.hash_password(password, validate=False)
-                    user.must_change_password = True
-                    self._db.flush()
+                user = ess_creds.ensure_portal_user(
+                    employee=employee,
+                    email=email_clean,
+                    display_name=display or email_clean,
+                )
+                cred = ess_creds.upsert(
+                    employee=employee,
+                    password=password,
+                    must_change_password=True,
+                    updated_by=user.id,
+                )
 
-        if user is None or user.is_deleted or not password_valid:
+        if user is None and employee.user_id:
+            user = self._db.get(SecUser, employee.user_id)
+
+        if user is None or user.is_deleted or not password_valid or cred is None:
             if user:
                 self._users.record_failed_login(user)
                 if user.failed_login_count >= settings.account_lockout_threshold:
@@ -388,10 +401,12 @@ class AuthService:
         if user.status in BLOCKED_LOGIN_STATUSES:
             raise InvalidCredentialsException("This account is inactive. Contact HR.")
 
-        # Default ESS password (employee code + DOB) always requires a change.
-        if used_default_password:
-            user.must_change_password = True
+        # Default ESS password (employee code + DOB) always requires a change — ESS flag only.
+        if used_default_password and not cred.must_change_password:
+            cred.must_change_password = True
             self._db.flush()
+
+        ess_must_change = bool(cred.must_change_password)
 
         if user.mfa_enabled:
             challenge = self._jwt.create_access_token(
@@ -403,10 +418,15 @@ class AuthService:
             return {
                 "mfa_required": True,
                 "mfa_challenge_token": challenge,
-                "must_change_password": bool(user.must_change_password),
+                "must_change_password": ess_must_change,
             }
 
-        return self._issue_tokens(user, ip_address=ip_address, user_agent=user_agent)
+        return self._issue_tokens(
+            user,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            must_change_password=ess_must_change,
+        )
 
     def verify_mfa(
         self,
@@ -546,6 +566,220 @@ class AuthService:
             event_type="auth.password_reset_completed",
             user_id=user.id,
         )
+
+    # -- ESS mobile password reset (email OTP → hr_ess_credential only) -----
+
+    def request_ess_password_otp(
+        self,
+        *,
+        company_code: str,
+        email: str,
+        ip_address: str | None = None,
+    ) -> None:
+        """Send a 6-digit OTP for ESS app password reset. Always opaque to callers."""
+        import hashlib
+
+        from modules.ess.ess_credential_service import EssCredentialService
+        from modules.foundation.service.notification_service import NotificationService
+
+        employee = self._resolve_ess_employee_for_reset(company_code, email)
+        if employee is None:
+            self._audit.log_security_event(
+                tenant_id=None,
+                event_type="auth.ess_password_reset_unknown",
+                user_id=None,
+                ip_address=ip_address,
+            )
+            return
+
+        if not self._store.set_ess_otp_cooldown(employee.id, ttl_seconds=60):
+            # Still return success — avoid enumeration / abuse feedback.
+            return
+
+        otp = f"{secrets.randbelow(1_000_000):06d}"
+        otp_hash = hashlib.sha256(otp.encode("utf-8")).hexdigest()
+        minutes = 10
+        self._store.set_ess_password_otp(
+            employee_id=employee.id,
+            payload={
+                "otp_hash": otp_hash,
+                "attempts": 0,
+                "email": _sanitize_login_text(email).lower(),
+            },
+            ttl_seconds=minutes * 60,
+        )
+
+        # Ensure ESS credential row exists (bootstrap from ERP hash if needed).
+        ess_creds = EssCredentialService(self._db)
+        if ess_creds.get_active(employee.id) is None:
+            user = (
+                self._db.get(SecUser, employee.user_id) if employee.user_id else None
+            )
+            if user and user.password_hash:
+                ess_creds.upsert(
+                    employee=employee,
+                    password="",
+                    must_change_password=False,
+                    updated_by=user.id,
+                    copy_hash=user.password_hash,
+                )
+
+        to_address = _sanitize_login_text(email).lower()
+        display = f"{employee.first_name} {employee.last_name or ''}".strip() or to_address
+        if settings.smtp_configured:
+            body = (
+                f"<p>Hello {escape_html_text(display)},</p>"
+                "<p>Use this one-time code to reset your <strong>iConnect+</strong> "
+                "mobile app password:</p>"
+                f"<p style='font-size:28px;letter-spacing:6px;font-weight:700'>"
+                f"{escape_html_text(otp)}</p>"
+                f"<p>This code expires in {minutes} minutes. "
+                "If you did not request this, you can ignore this email.</p>"
+                "<p>This does not change your ERP web password.</p>"
+            )
+            try:
+                NotificationService(self._db).send_email(
+                    tenant_id=employee.tenant_id,
+                    to_address=to_address,
+                    subject="iConnect+ app password reset code",
+                    body_html=body,
+                    event_type="auth.ess_password_reset_otp",
+                    created_by=employee.user_id,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "ESS password OTP email failed for %s: %s", to_address, exc
+                )
+        else:
+            logger.info(
+                "ESS password OTP requested for %s but SMTP is not configured",
+                to_address,
+            )
+
+        self._audit.log_security_event(
+            tenant_id=employee.tenant_id,
+            event_type="auth.ess_password_reset_requested",
+            user_id=employee.user_id,
+            ip_address=ip_address,
+        )
+
+    def reset_ess_password_with_otp(
+        self,
+        *,
+        company_code: str,
+        email: str,
+        otp: str,
+        new_password: str,
+        ip_address: str | None = None,
+    ) -> None:
+        import hashlib
+
+        from core.exceptions import AppException
+        from modules.ess.ess_credential_service import EssCredentialService
+
+        employee = self._resolve_ess_employee_for_reset(company_code, email)
+        if employee is None:
+            raise PasswordResetTokenInvalidException("Invalid or expired reset code")
+
+        payload = self._store.get_ess_password_otp(employee.id)
+        if not payload or not payload.get("otp_hash"):
+            raise PasswordResetTokenInvalidException("Invalid or expired reset code")
+
+        attempts = int(payload.get("attempts") or 0)
+        if attempts >= 5:
+            self._store.delete_ess_password_otp(employee.id)
+            raise PasswordResetTokenInvalidException(
+                "Too many incorrect attempts. Request a new code."
+            )
+
+        submitted = hashlib.sha256((otp or "").strip().encode("utf-8")).hexdigest()
+        if not secrets.compare_digest(submitted, str(payload["otp_hash"])):
+            payload["attempts"] = attempts + 1
+            # Refresh remaining TTL roughly by rewriting with shorter window.
+            self._store.set_ess_password_otp(
+                employee_id=employee.id,
+                payload=payload,
+                ttl_seconds=600,
+            )
+            raise PasswordResetTokenInvalidException("Invalid or expired reset code")
+
+        new_pw = (new_password or "").strip()
+        if len(new_pw) < 8:
+            raise AppException("New password must be at least 8 characters")
+        validate_password_policy(new_pw)
+
+        ess_creds = EssCredentialService(self._db)
+        cred = ess_creds.get_active(employee.id)
+        if cred is None:
+            ess_creds.upsert(
+                employee=employee,
+                password=new_pw,
+                must_change_password=False,
+                updated_by=employee.user_id,
+            )
+        else:
+            ess_creds.set_password(
+                employee_id=employee.id,
+                new_password=new_pw,
+                updated_by=employee.user_id,
+                must_change_password=False,
+            )
+
+        self._store.delete_ess_password_otp(employee.id)
+        if employee.user_id:
+            # Revoke sessions so stolen app sessions die after reset.
+            user = self._db.get(SecUser, employee.user_id)
+            if user:
+                self._sessions.revoke_all_for_user(
+                    user.tenant_id, user.id, revoked_by=user.id
+                )
+        self._audit.log_security_event(
+            tenant_id=employee.tenant_id,
+            event_type="auth.ess_password_reset_completed",
+            user_id=employee.user_id,
+            ip_address=ip_address,
+        )
+
+    def _resolve_ess_employee_for_reset(
+        self, company_code: str, email: str
+    ) -> MasterEmployee | None:
+        code = _resolve_ess_company_code(company_code)
+        email_clean = _sanitize_login_text(email).lower()
+        if not code or not email_clean or "@" not in email_clean:
+            return None
+
+        company = self._db.scalar(
+            select(OrgCompany).where(
+                OrgCompany.company_code == code,
+                OrgCompany.is_deleted.is_(False),
+            )
+        )
+        if company is None:
+            return None
+
+        email_key = pii_lookup(email_clean)
+        employee: MasterEmployee | None = None
+        if email_key:
+            employee = self._db.scalar(
+                select(MasterEmployee).where(
+                    MasterEmployee.company_id == company.id,
+                    MasterEmployee.email_lookup == email_key,
+                    MasterEmployee.is_deleted.is_(False),
+                )
+            )
+        if employee is None:
+            user_by_email = self._users.get_active_by_email(email_clean)
+            if user_by_email is not None:
+                employee = self._db.scalar(
+                    select(MasterEmployee).where(
+                        MasterEmployee.company_id == company.id,
+                        MasterEmployee.user_id == user_by_email.id,
+                        MasterEmployee.is_deleted.is_(False),
+                    )
+                )
+        if employee is None:
+            employee = self._resolve_ess_employee_by_unique_email(email_clean)
+        return employee
 
     def change_password(self, *, user_id: UUID, current_password: str, new_password: str) -> None:
         user = self._db.get(SecUser, user_id)
@@ -709,6 +943,7 @@ class AuthService:
         *,
         ip_address: str | None,
         user_agent: str | None,
+        must_change_password: bool | None = None,
     ) -> dict:
         user_type = self._session_user_type(user)
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=settings.session_ttl_seconds)
@@ -761,10 +996,15 @@ class AuthService:
             user_id=user.id,
             ip_address=ip_address,
         )
+        flag = (
+            bool(must_change_password)
+            if must_change_password is not None
+            else bool(getattr(user, "must_change_password", False))
+        )
         return {
             "access_token": access,
             "refresh_token": refresh,
             "token_type": "bearer",
             "session_id": str(session.id),
-            "must_change_password": bool(getattr(user, "must_change_password", False)),
+            "must_change_password": flag,
         }

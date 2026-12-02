@@ -4,6 +4,7 @@ import { useFocusEffect } from "expo-router";
 import { SubHeader } from "@/components/AppHeader";
 import { IconCalendar, IconLocation, IconUser } from "@/components/icons";
 import { AlertBox, Avatar, Button, Card, ErrorBox, Screen } from "@/components/ui";
+import { useMyProfilePhotoUri } from "@/hooks/use-my-profile-photo";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type { EssMe, HrmsProfile } from "@/types/api";
@@ -69,6 +70,7 @@ export default function PersonalInformationScreen() {
   const name = hrms?.display_name || me?.display_name || "";
   const designation = hrms?.designation || me?.designation || "-";
   const code = hrms?.employee_code || me?.employee_code || "-";
+  const photoUri = useMyProfilePhotoUri();
 
   return (
     <Screen
@@ -84,7 +86,7 @@ export default function PersonalInformationScreen() {
       {me || hrms ? (
         <>
           <View style={styles.hero}>
-            <Avatar name={name} size="xl" ring />
+            <Avatar name={name} size="xl" ring uri={photoUri} />
             <Text style={styles.name}>{name}</Text>
             <Text style={styles.meta}>
               {designation} · ID: {code}
