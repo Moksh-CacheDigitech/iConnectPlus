@@ -1,115 +1,83 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useMemo } from "react";
-import type { LucideIcon } from "lucide-react";
-import {
-  CheckCircle2,
-  Clock3,
-  Headphones,
-  Inbox,
-  LayoutDashboard,
-  Ticket,
-  UserCog,
-  Wrench,
-} from "lucide-react";
 
-import { ModuleSidebar } from "@/components/layout/module-sidebar";
-import { useAuthUser } from "@/hooks/use-auth-user";
 import { useUserPermissions } from "@/hooks/use-user-permissions";
-import { canManageModuleUsers } from "@/lib/module-access";
-import {
-  hasServiceFieldEngineerRole,
-  isServiceFieldEngineerOnly,
-} from "@/lib/service-field-engineer-access";
+import { cn } from "@/lib/utils";
 
-export type ServiceNavItem = {
-  title: string;
-  href: string;
-  icon: LucideIcon;
-  mailboxAccess?: boolean;
-  fieldEngineerOnly?: boolean;
-};
+/** SOP service request ticket workflow only */
+const SERVICE_NAV = [
+  { title: "Overview", href: "/service" },
+  { title: "Request Tickets", href: "/service/service-request-tickets" },
+  { title: "Mailbox", href: "/service/mailbox", mailboxAccess: true },
+  { title: "Approvals", href: "/service/approvals", headOnly: true },
+  { title: "SLAs", href: "/service/service-slas" },
+  { title: "Resolved", href: "/service/resolved-tickets" },
+] as const;
 
-/** Service ITSM workspace panes (Service-management feature set on main shell). */
-export const SERVICE_NAV: readonly ServiceNavItem[] = [
-  { title: "Overview", href: "/service", icon: LayoutDashboard },
-  { title: "Request Tickets", href: "/service/service-request-tickets", icon: Ticket },
-  { title: "Mailbox", href: "/service/mailbox", icon: Inbox, mailboxAccess: true },
-  {
-    title: "Field Engineer",
-    href: "/service/field-engineer",
-    icon: Wrench,
-    fieldEngineerOnly: true,
-  },
-  { title: "SLAs", href: "/service/service-slas", icon: Clock3 },
-  { title: "Resolved", href: "/service/resolved-tickets", icon: CheckCircle2 },
-];
-
-function filterServiceNav(
-  items: readonly ServiceNavItem[],
-  opts: {
-    permissions?: string[] | null;
-    roleCodes?: string[] | null;
-    roleNames?: string[] | null;
-  },
-): ServiceNavItem[] {
-  const isFe = hasServiceFieldEngineerRole(opts.roleCodes, opts.roleNames);
-  const feOnly = isServiceFieldEngineerOnly(opts.roleCodes, opts.permissions, opts.roleNames);
-
-  return items.filter((item) => {
-    if (item.fieldEngineerOnly) return isFe;
-    // Mailbox is a core Service pane from Service-management — visible to all non-FE-only users.
-    if (item.mailboxAccess) return !feOnly;
-    if (feOnly) return false;
-    return true;
-  });
+function canViewServiceMailbox(permissions: string[] | undefined | null): boolean {
+  const perms = permissions ?? [];
+  return (
+    perms.includes("service.request:read") ||
+    perms.includes("service.request:update") ||
+    perms.includes("service.request:approve")
+  );
 }
 
-function isServiceNavActive(pathname: string, href: string): boolean {
-  if (href === "/service") return pathname === "/service";
-  return pathname === href || pathname.startsWith(`${href}/`);
+function canViewApprovals(permissions: string[] | undefined | null): boolean {
+  return (permissions ?? []).includes("service.request:approve");
 }
 
-/** Left sidebar for the Service workspace (main shell). */
-export function ServiceSidebar() {
+export function ServiceWorkspaceNav() {
   const pathname = usePathname();
-  const { user, adminModuleKeys } = useAuthUser();
   const { profile, loading } = useUserPermissions();
 
-  const navItems = useMemo(() => {
-    const items = filterServiceNav(SERVICE_NAV, {
-      permissions: profile?.permissions,
-      roleCodes: profile?.roleCodes,
-      roleNames: profile?.roleNames,
-    });
-    const feOnly = isServiceFieldEngineerOnly(
-      profile?.roleCodes,
-      profile?.permissions,
-      profile?.roleNames,
-    );
-    if (!feOnly && canManageModuleUsers("service", adminModuleKeys, user?.userType)) {
-      items.push({ title: "Users", href: "/service/users", icon: UserCog });
+  const visibleNav = SERVICE_NAV.filter((item) => {
+    if ("mailboxAccess" in item && item.mailboxAccess) {
+      return canViewServiceMailbox(profile?.permissions);
     }
-    return items;
-  }, [
-    adminModuleKeys,
-    profile?.permissions,
-    profile?.roleCodes,
-    profile?.roleNames,
-    user?.userType,
-  ]);
+    if ("headOnly" in item && item.headOnly) {
+      return canViewApprovals(profile?.permissions);
+    }
+    return true;
+  });
+
+  if (loading) {
+    return (
+      <nav aria-label="Service workspace" className="erp-scroll -mx-1 overflow-x-auto px-1">
+        <ul className="flex min-w-max items-center gap-0.5 border-b border-border/70 pb-px">
+          <li className="inline-flex h-8 items-center px-2.5 text-xs text-muted-foreground">Loading…</li>
+        </ul>
+      </nav>
+    );
+  }
 
   return (
-    <ModuleSidebar
-      moduleKey="service"
-      title="Service"
-      subtitle={loading ? "…" : `${navItems.length} workspace panes`}
-      icon={Headphones}
-      aria-label="Service workspace"
-      groups={[{ label: "Workspace", items: navItems }]}
-      isActive={(item) => isServiceNavActive(pathname, item.href)}
-      loading={loading}
-    />
+    <nav aria-label="Service workspace" className="erp-scroll -mx-1 overflow-x-auto px-1">
+      <ul className="flex min-w-max items-center gap-0.5 border-b border-border/70 pb-px">
+        {visibleNav.map((item) => {
+          const active =
+            item.href === "/service"
+              ? pathname === "/service"
+              : pathname === item.href || pathname.startsWith(`${item.href}/`);
+          return (
+            <li key={item.href}>
+              <Link
+                href={item.href}
+                className={cn(
+                  "inline-flex h-8 cursor-pointer items-center rounded-t-md px-2.5 text-xs font-medium transition-colors duration-200",
+                  active
+                    ? "border-b-2 border-primary text-foreground"
+                    : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                )}
+              >
+                {item.title}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
   );
 }
