@@ -12,7 +12,7 @@ ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_ROOT_USER_ACTION=ignore
 
-COPY requirements-prod.txt requirements-ocr.txt ./
+COPY requirements-prod.txt requirements-ocr.txt requirements-face.txt ./
 COPY wheels ./wheels
 
 # Scanned-document OCR (RapidOCR + onnxruntime, ~90 MB) is opt-in because it is
@@ -41,7 +41,8 @@ RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh \
       /app/var/ess-documents \
       /app/var/project-trackers \
       /app/var/marketing-deliverables \
-      /app/var/marketing-image-posts
+      /app/var/marketing-image-posts \
+      /app/var/face-models
 
 ENV PYTHONPATH=/app/src
 ENV API_HOST=0.0.0.0

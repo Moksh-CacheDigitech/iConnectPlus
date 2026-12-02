@@ -747,11 +747,40 @@ class EssService:
     def _is_face_enrolled(profile) -> bool:
         if profile is None:
             return False
-        from modules.ess.face_match import normalize_embedding_store
-
+        # Keep this import-light: punch-policy must not require numpy/OpenCV at import time.
         uri = getattr(profile, "profile_photo_storage_uri", None)
-        templates = normalize_embedding_store(getattr(profile, "face_embedding", None))
-        return bool(uri) and bool(templates)
+        if not uri:
+            return False
+        raw = getattr(profile, "face_embedding", None)
+        if raw is None:
+            return False
+        if isinstance(raw, list):
+            if raw and isinstance(raw[0], (int, float)):
+                return len(raw) >= 64
+            return any(
+                (isinstance(item, list) and len(item) >= 64)
+                or (
+                    isinstance(item, dict)
+                    and isinstance(item.get("embedding"), list)
+                    and len(item["embedding"]) >= 64
+                )
+                for item in raw
+            )
+        if isinstance(raw, dict):
+            templates = raw.get("templates")
+            if isinstance(templates, list):
+                return any(
+                    (isinstance(item, list) and len(item) >= 64)
+                    or (
+                        isinstance(item, dict)
+                        and isinstance(item.get("embedding"), list)
+                        and len(item["embedding"]) >= 64
+                    )
+                    for item in templates
+                )
+            emb = raw.get("embedding")
+            return isinstance(emb, list) and len(emb) >= 64
+        return False
 
     def _approved_wfh_today(self, ctx: TenantContext, emp, day: date) -> bool:
         from modules.hr.service.wfh_service import WfhRequestService
