@@ -119,6 +119,16 @@ export const WORKSPACE_SIDEBARS: readonly WorkspaceSidebarConfig[] = [
     ],
   },
   {
+    moduleKey: "erp_users",
+    root: "/erp-users",
+    title: "ERP Users",
+    subtitle: "Sign-in · modules · export",
+    icon: Users,
+    items: [
+      { title: "Usage report", href: "/erp-users", icon: FileBarChart },
+    ],
+  },
+  {
     moduleKey: "finance",
     root: "/finance",
     title: "Finance",

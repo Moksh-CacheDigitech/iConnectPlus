@@ -11,6 +11,7 @@ from pathlib import Path
 
 from core import object_storage
 from core.exceptions import AppException, NotFoundException
+from modules.ess.social_bootstrap import require_minio_for_ess_media
 from shared.upload_safety import UnsafeUploadError, sanitize_filename, validate_upload
 
 STORY_LOCAL_PREFIX = "ess-stories:"
@@ -47,6 +48,41 @@ def guess_media_type(file_name: str) -> str:
     }.get(ext, "application/octet-stream")
 
 
+def _looks_like_heic(raw: bytes) -> bool:
+    head = raw[:32]
+    return b"ftyp" in head and (
+        b"heic" in head or b"heif" in head or b"mif1" in head or b"msf1" in head
+    )
+
+
+def coerce_media_file_name(file_name: str, *, media_kind: str, raw: bytes) -> str:
+    """Normalize picker names (often .HEIC / no ext) using actual bytes when possible."""
+    stem = Path(sanitize_filename(file_name or "")).stem or (
+        "video" if media_kind == "video" else "photo"
+    )
+    if media_kind == "video":
+        ext = Path(file_name or "").suffix.lower()
+        if ext in VIDEO_EXTENSIONS:
+            return f"{stem}{ext}"
+        return f"{stem}.mp4"
+
+    if raw.startswith(b"\xff\xd8\xff"):
+        return f"{stem}.jpg"
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return f"{stem}.png"
+    if len(raw) >= 12 and raw.startswith(b"RIFF") and raw[8:12] == b"WEBP":
+        return f"{stem}.webp"
+    if _looks_like_heic(raw):
+        raise AppException(
+            "HEIC photos are not supported. Please choose a JPEG/PNG or retake "
+            "with Most Compatible camera settings."
+        )
+    ext = Path(file_name or "").suffix.lower()
+    if ext in IMAGE_EXTENSIONS:
+        return f"{stem}{ext}"
+    return f"{stem}.jpg"
+
+
 def save_story_media_bytes(
     *,
     company_id: uuid.UUID,
@@ -55,11 +91,13 @@ def save_story_media_bytes(
     raw: bytes,
     media_kind: str,
 ) -> tuple[str, str, int]:
+    require_minio_for_ess_media()
+    coerced_name = coerce_media_file_name(file_name, media_kind=media_kind, raw=raw)
     allowed = IMAGE_EXTENSIONS if media_kind == "image" else VIDEO_EXTENSIONS
     max_bytes = MAX_IMAGE_BYTES if media_kind == "image" else MAX_VIDEO_BYTES
     try:
         safe_name, media_type = validate_upload(
-            file_name=file_name,
+            file_name=coerced_name,
             content_type=None,
             raw=raw,
             max_bytes=max_bytes,
@@ -70,13 +108,19 @@ def save_story_media_bytes(
 
     stored_name = f"{uuid.uuid4()}_{sanitize_filename(safe_name, max_length=180)}"
     rel = f"{company_id}/{employee_id}/{stored_name}"
-    content_type = media_type or guess_media_type(file_name)
+    content_type = media_type or guess_media_type(coerced_name)
 
     if object_storage.is_enabled():
         key = object_storage.module_key("hr", "ess", "stories", rel)
-        uri = object_storage.put_bytes(key, raw, content_type)
+        try:
+            uri = object_storage.put_bytes(key, raw, content_type)
+        except Exception as exc:  # noqa: BLE001 — surface storage outages to the client
+            raise AppException(
+                "Upload failed. Media storage is temporarily unavailable — try again."
+            ) from exc
         return uri, content_type, len(raw)
 
+    # Local/dev only (require_minio_for_ess_media already blocked prod).
     UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
     dest_dir = UPLOAD_ROOT / str(company_id) / str(employee_id)
     dest_dir.mkdir(parents=True, exist_ok=True)

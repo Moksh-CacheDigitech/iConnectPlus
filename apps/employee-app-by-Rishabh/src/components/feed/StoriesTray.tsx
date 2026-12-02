@@ -8,6 +8,7 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { Avatar } from "@/components/ui";
 import { IconPlus } from "@/components/icons";
+import { useEmployeeProfilePhotoUri } from "@/hooks/use-employee-profile-photo";
 import { useMyProfilePhotoUri } from "@/hooks/use-my-profile-photo";
 import { colors } from "@/theme/colors";
 import type { EssStoryTrayAuthor } from "@/types/api";
@@ -45,17 +46,39 @@ export function StoriesTray({ authors, onOpenAuthor, onAddStory }: Props) {
           onAdd={onAddStory}
         />
         {others.map((a) => (
-          <StoryRing
+          <OtherStoryRing
             key={a.author_employee_id}
-            name={a.author_name.split(" ")[0] || a.author_name}
-            authorName={a.author_name}
-            hasStory
-            hasUnseen={a.has_unseen}
+            author={a}
             onPress={() => onOpenAuthor(a)}
           />
         ))}
       </ScrollView>
     </View>
+  );
+}
+
+function OtherStoryRing({
+  author,
+  onPress,
+}: {
+  author: EssStoryTrayAuthor;
+  onPress: () => void;
+}) {
+  const photoUri = useEmployeeProfilePhotoUri({
+    employeeId: author.author_employee_id,
+    hasPhoto: author.has_profile_photo,
+    photoUrl: author.profile_photo_url,
+    updatedAt: author.profile_photo_updated_at,
+  });
+  return (
+    <StoryRing
+      name={author.author_name.split(" ")[0] || author.author_name}
+      authorName={author.author_name}
+      hasStory
+      hasUnseen={author.has_unseen}
+      photoUri={photoUri}
+      onPress={onPress}
+    />
   );
 }
 

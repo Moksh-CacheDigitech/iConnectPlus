@@ -14,6 +14,7 @@ import { Avatar } from "@/components/ui";
 import { FeedMedia } from "@/components/feed/FeedMedia";
 import { FeedPostMenu } from "@/components/feed/FeedPostMenu";
 import { IconComment, IconHeart, IconMore } from "@/components/icons";
+import { useEmployeeProfilePhotoUri } from "@/hooks/use-employee-profile-photo";
 import { aspectToStyle } from "@/lib/feed-media";
 import { colors, radii } from "@/theme/colors";
 import { formatRelativeShort } from "@/utils/datetime";
@@ -41,6 +42,12 @@ export function FeedPostCard({
   const [page, setPage] = useState(0);
   const [width, setWidth] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  const authorPhotoUri = useEmployeeProfilePhotoUri({
+    employeeId: post.author_employee_id,
+    hasPhoto: post.author_has_profile_photo,
+    photoUrl: post.author_profile_photo_url,
+    updatedAt: post.author_profile_photo_updated_at,
+  });
   const aspect = aspectToStyle(post.aspect_ratio);
   const media = [...post.media].sort((a, b) => a.sort_order - b.sort_order);
 
@@ -77,7 +84,7 @@ export function FeedPostCard({
             pressed && linkToAuthorProfile && styles.pressed,
           ]}
         >
-          <Avatar name={post.author_name} size="sm" />
+          <Avatar name={post.author_name} size="sm" uri={authorPhotoUri} />
           <View style={styles.headerText}>
             <Text style={styles.name} numberOfLines={1}>
               {post.author_name}

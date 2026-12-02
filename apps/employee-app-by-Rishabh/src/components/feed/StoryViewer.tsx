@@ -23,6 +23,7 @@ import {
 } from "@/components/ui";
 import { StoryViewersSheet } from "@/components/feed/StoryViewersSheet";
 import { IconClose, IconEye, IconHeart, IconPlus } from "@/components/icons";
+import { useEmployeeProfilePhotoUri } from "@/hooks/use-employee-profile-photo";
 import { resolveFeedMediaUri } from "@/lib/feed-media";
 import { essService } from "@/services/ess-service";
 import { formatRelativeShort } from "@/utils/datetime";
@@ -70,6 +71,12 @@ export function StoryViewer({
   const lastTap = useRef(0);
   const isOwn = Boolean(author?.is_me);
   const displayName = headerTitle || author?.author_name || "Story";
+  const authorPhotoUri = useEmployeeProfilePhotoUri({
+    employeeId: author?.author_employee_id,
+    hasPhoto: author?.has_profile_photo,
+    photoUrl: author?.profile_photo_url,
+    updatedAt: author?.profile_photo_updated_at,
+  });
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
@@ -315,7 +322,11 @@ export function StoryViewer({
         </View>
 
         <View style={styles.topBar}>
-          <Avatar name={author?.author_name ?? displayName} size="sm" />
+          <Avatar
+            name={author?.author_name ?? displayName}
+            size="sm"
+            uri={authorPhotoUri}
+          />
           <View style={styles.topText}>
             <Text style={styles.name} numberOfLines={1}>
               {displayName}

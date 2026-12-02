@@ -1008,6 +1008,24 @@ export const erpModules: ErpModule[] = [
     ],
   },
   {
+    key: "erp_users",
+    title: "ERP Users",
+    description:
+      "Unique sign-in activity across ERP web and ESS mobile, with assigned modules and Excel export.",
+    href: "/erp-users",
+    group: "operations",
+    icon: "shield",
+    resources: [
+      {
+        key: "activity-report",
+        title: "Usage report",
+        description: "Who signed in, who did not, and which modules they hold",
+        apiPath: "/users/activity-report",
+        listable: false,
+      },
+    ],
+  },
+  {
     key: "payroll",
     title: "Payroll",
     description:

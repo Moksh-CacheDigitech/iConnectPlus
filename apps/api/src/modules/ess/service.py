@@ -583,6 +583,39 @@ class EssService:
             content_type=getattr(profile, "profile_photo_content_type", None),
         )
 
+    def resolve_colleague_profile_photo_download(
+        self, ctx: TenantContext, employee_id: UUID
+    ):
+        """Same-company ESS selfie — visible on iConnect+ profiles / feed avatars."""
+        from sqlalchemy import select
+
+        from modules.ess.profile_photo_storage import load_profile_photo_download
+        from modules.hr.models.employee_profile import HrEmployeeProfile
+        from modules.master_data.models.employee import MasterEmployee
+
+        me = self.resolve_employee(ctx)
+        target = self._db.get(MasterEmployee, employee_id)
+        if (
+            target is None
+            or target.is_deleted
+            or target.tenant_id != ctx.tenant_id
+            or target.company_id != me.company_id
+        ):
+            raise NotFoundException("Profile photo not found")
+        profile = self._db.scalar(
+            select(HrEmployeeProfile).where(
+                HrEmployeeProfile.employee_id == target.id,
+                HrEmployeeProfile.is_deleted.is_(False),
+            )
+        )
+        uri = getattr(profile, "profile_photo_storage_uri", None) if profile else None
+        if not uri:
+            raise NotFoundException("Profile photo not found")
+        return load_profile_photo_download(
+            uri,
+            content_type=getattr(profile, "profile_photo_content_type", None),
+        )
+
     def get_hrms_profile(self, ctx: TenantContext, *, refresh: bool = False) -> HrmsUserProfileResponse:
         """Caller's profile + leave balances from the remote HRMS configured by the tenant admin."""
         from modules.foundation.service.hrms_user_profile_service import HrmsUserProfileService

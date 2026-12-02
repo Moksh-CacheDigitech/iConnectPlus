@@ -713,6 +713,9 @@ class EssFeedPostItem(BaseModel):
     author_employee_id: UUID
     author_name: str
     author_employee_code: str
+    author_has_profile_photo: bool = False
+    author_profile_photo_url: str | None = None
+    author_profile_photo_updated_at: datetime | None = None
     caption: str | None = None
     aspect_ratio: str
     status: str
@@ -757,6 +760,9 @@ class EssFeedAuthorProfile(BaseModel):
     designation: str = ""
     department_name: str | None = None
     is_me: bool = False
+    has_profile_photo: bool = False
+    profile_photo_url: str | None = None
+    profile_photo_updated_at: datetime | None = None
     post_count: int = 0
     posts: list[EssFeedPostItem] = Field(default_factory=list)
 
@@ -841,6 +847,9 @@ class EssStoryTrayAuthor(BaseModel):
     has_unseen: bool
     story_count: int
     latest_published_at: datetime
+    has_profile_photo: bool = False
+    profile_photo_url: str | None = None
+    profile_photo_updated_at: datetime | None = None
 
 
 class EssStoryMentionSearchHit(BaseModel):

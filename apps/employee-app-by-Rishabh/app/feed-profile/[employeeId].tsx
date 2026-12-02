@@ -23,6 +23,7 @@ import {
   ErrorBox,
   Screen,
 } from "@/components/ui";
+import { useEmployeeProfilePhotoUri } from "@/hooks/use-employee-profile-photo";
 import { resolveFeedMediaUri } from "@/lib/feed-media";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
@@ -60,6 +61,13 @@ export default function FeedAuthorProfileScreen() {
   const cell = gridWidth
     ? Math.floor((gridWidth - GAP * (COLS - 1)) / COLS)
     : 0;
+
+  const profilePhotoUri = useEmployeeProfilePhotoUri({
+    employeeId: profile?.employee_id ?? employeeId,
+    hasPhoto: profile?.has_profile_photo,
+    photoUrl: profile?.profile_photo_url,
+    updatedAt: profile?.profile_photo_updated_at,
+  });
 
   const load = useCallback(async () => {
     if (!employeeId) return;
@@ -237,7 +245,12 @@ export default function FeedAuthorProfileScreen() {
           contentContainerStyle={styles.scroll}
         >
           <View style={styles.headerRow}>
-            <Avatar name={profile.display_name} size="xl" ring />
+            <Avatar
+              name={profile.display_name}
+              size="xl"
+              ring
+              uri={profilePhotoUri}
+            />
             <View style={styles.statsCol}>
               <View style={styles.stat}>
                 <Text style={styles.statValue}>{profile.post_count}</Text>

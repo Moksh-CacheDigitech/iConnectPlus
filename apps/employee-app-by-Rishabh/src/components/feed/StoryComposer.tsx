@@ -18,7 +18,6 @@ import {
   type PanResponderGestureState,
 } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import * as FileSystem from "expo-file-system/legacy";
 import * as ImagePicker from "expo-image-picker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -26,6 +25,10 @@ import {
   Button,
 } from "@/components/ui";
 import { IconClose, IconPlus } from "@/components/icons";
+import {
+  normalizeFeedMediaFileName,
+  readLocalMediaAsBase64,
+} from "@/lib/media-base64";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import { colors, radii } from "@/theme/colors";
@@ -228,8 +231,13 @@ export function StoryComposer({ visible, onClose, onPublished }: Props) {
     setMediaType(kind);
     setUri(asset.uri);
     setFileName(
-      asset.fileName ??
-        (kind === "video" ? `story-${Date.now()}.mp4` : `story-${Date.now()}.jpg`),
+      normalizeFeedMediaFileName(
+        asset.fileName ??
+          (kind === "video"
+            ? `story-${Date.now()}.mp4`
+            : `story-${Date.now()}.jpg`),
+        kind,
+      ),
     );
     setWidth(asset.width ?? null);
     setHeight(asset.height ?? null);
@@ -373,9 +381,7 @@ export function StoryComposer({ visible, onClose, onPublished }: Props) {
     setBusy(true);
     setError(null);
     try {
-      const content_base64 = await FileSystem.readAsStringAsync(uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
+      const content_base64 = await readLocalMediaAsBase64(uri);
       const finalOverlays = overlays
         .map((o) => {
           if (o.id === editingId) {
@@ -399,7 +405,7 @@ export function StoryComposer({ visible, onClose, onPublished }: Props) {
 
       const res = await essService.createStory({
         media_type: mediaType,
-        file_name: fileName,
+        file_name: normalizeFeedMediaFileName(fileName, mediaType),
         content_base64,
         caption: null,
         width,
@@ -416,7 +422,13 @@ export function StoryComposer({ visible, onClose, onPublished }: Props) {
       onClose();
       onPublished(storyId);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Publish failed");
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Upload failed.",
+      );
     } finally {
       setBusy(false);
     }

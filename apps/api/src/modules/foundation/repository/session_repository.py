@@ -1,5 +1,6 @@
 """Session and refresh token repository."""
 
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -49,6 +50,25 @@ class SessionRepository(TenantScopedRepository):
         if row is None or row.revoked_at is not None:
             return None
         return row
+
+    def list_issued_between(
+        self,
+        *,
+        tenant_id: UUID,
+        from_at: datetime,
+        to_at: datetime,
+    ) -> list[SecSession]:
+        """Sessions issued in range — used to infer login channel for untagged audits."""
+        stmt = (
+            select(SecSession)
+            .where(
+                SecSession.tenant_id == tenant_id,
+                SecSession.issued_at >= from_at,
+                SecSession.issued_at <= to_at,
+            )
+            .order_by(SecSession.issued_at.asc())
+        )
+        return list(self.db.scalars(stmt).all())
 
     def revoke(self, session_id: UUID, revoked_by: UUID | None = None) -> None:
         row = self.db.get(SecSession, session_id)

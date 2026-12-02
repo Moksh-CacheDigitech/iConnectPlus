@@ -9,6 +9,9 @@ function isRetryableHttpStatus(status: number): boolean {
 /** Default per-attempt budget — prevents auth boot from spinning forever. */
 export const FETCH_TIMEOUT_MS = 8_000;
 
+/** Feed/story/document base64 uploads need a much larger budget than auth probes. */
+export const UPLOAD_FETCH_TIMEOUT_MS = 120_000;
+
 function mergeAbortSignals(
   timeoutMs: number,
   userSignal?: AbortSignal | null,

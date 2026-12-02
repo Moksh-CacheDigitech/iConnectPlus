@@ -8,7 +8,28 @@ import {
 } from "@/lib/auth";
 import { clearFaceVerified } from "@/lib/face-auth";
 import { essUnreachableMessage, warmEssApi } from "@/lib/api-warmup";
-import { FETCH_TIMEOUT_MS, fetchWithRetry } from "@/lib/fetch-retry";
+import {
+  FETCH_TIMEOUT_MS,
+  UPLOAD_FETCH_TIMEOUT_MS,
+  fetchWithRetry,
+} from "@/lib/fetch-retry";
+
+const UPLOAD_PATH_MARKERS = [
+  "/ess/stories",
+  "/ess/feed/posts",
+  "/ess/documents",
+  "/ess/tasks",
+  "/photo",
+  "/upload",
+];
+
+function timeoutForPath(path: string): number {
+  const lower = path.toLowerCase();
+  if (UPLOAD_PATH_MARKERS.some((marker) => lower.includes(marker))) {
+    return UPLOAD_FETCH_TIMEOUT_MS;
+  }
+  return FETCH_TIMEOUT_MS;
+}
 import { mockApi } from "@/data/mock-ess";
 import type {
   ApiResponse,
@@ -146,16 +167,20 @@ export async function apiClient<T>(
 
   let response: Response;
   try {
-    response = await fetchWithRetry(buildUrl(path, query), {
-      ...rest,
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(headers as Record<string, string> | undefined),
+    response = await fetchWithRetry(
+      buildUrl(path, query),
+      {
+        ...rest,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(headers as Record<string, string> | undefined),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+      { timeoutMs: timeoutForPath(path) },
+    );
   } catch {
     void warmEssApi();
     throw new ApiClientError(essUnreachableMessage(), 0);

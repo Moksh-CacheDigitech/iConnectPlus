@@ -124,6 +124,57 @@ def compress_feed_video(media_id: str) -> dict:
         db.close()
 
 
+@celery_app.task(name="ess.broadcast_feed_activity")
+def broadcast_feed_activity(
+    tenant_id: str,
+    user_id: str,
+    company_id: str,
+    kind: str,
+    author_name: str,
+    author_employee_id: str,
+    entity_id: str,
+    user_type: str = "employee",
+) -> dict:
+    """Fan-out post/story push+in-app notifies off the request path.
+
+    Sync notify across ~hundreds of ESS users was blocking publish for 30–60s+
+    and timing out mobile/PWA clients with a generic upload failure.
+    """
+    from uuid import UUID
+
+    from database.session import SessionLocal
+    from modules.ess.feed_notify import notify_feed_activity
+    from modules.foundation.domain.value_objects import TenantContext
+
+    db = SessionLocal()
+    try:
+        ctx = TenantContext(
+            tenant_id=UUID(tenant_id),
+            user_id=UUID(user_id),
+            user_type=user_type or "employee",
+            company_id=UUID(company_id),
+        )
+        sent = notify_feed_activity(
+            db,
+            ctx,
+            company_id=UUID(company_id),
+            kind=kind,
+            author_name=author_name,
+            author_employee_id=UUID(author_employee_id),
+            entity_id=UUID(entity_id),
+        )
+        db.commit()
+        return {"ok": True, "sent": sent, "kind": kind, "entity_id": entity_id}
+    except Exception:
+        logger.exception(
+            "broadcast_feed_activity failed kind=%s entity=%s", kind, entity_id
+        )
+        db.rollback()
+        return {"ok": False, "kind": kind, "entity_id": entity_id}
+    finally:
+        db.close()
+
+
 @celery_app.task(name="ess.expire_stories")
 def expire_stories() -> dict:
     """Soft-expire Stories past their 24h window."""

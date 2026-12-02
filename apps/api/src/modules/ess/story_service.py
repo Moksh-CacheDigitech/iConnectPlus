@@ -65,6 +65,28 @@ class EssStoryService:
             out[eid] = (name, row.employee_code)
         return out
 
+    def _profile_photo_map(
+        self, employee_ids: set[UUID]
+    ) -> dict[UUID, datetime | None]:
+        if not employee_ids:
+            return {}
+        from sqlalchemy import select
+
+        from modules.hr.models.employee_profile import HrEmployeeProfile
+
+        rows = self._db.scalars(
+            select(HrEmployeeProfile).where(
+                HrEmployeeProfile.employee_id.in_(tuple(employee_ids)),
+                HrEmployeeProfile.is_deleted.is_(False),
+                HrEmployeeProfile.profile_photo_storage_uri.is_not(None),
+            )
+        ).all()
+        return {
+            row.employee_id: getattr(row, "profile_photo_updated_at", None)
+            for row in rows
+            if getattr(row, "profile_photo_storage_uri", None)
+        }
+
     def _overlays(self, story: HrEssStory) -> list[EssStoryOverlay]:
         raw = story.overlays_json or []
         out: list[EssStoryOverlay] = []
@@ -143,12 +165,15 @@ class EssStoryService:
             viewer_employee_id=emp.id,
             story_ids=[s.id for s in stories],
         )
-        authors = self._author_map(set(by_author.keys()))
+        author_ids = set(by_author.keys())
+        authors = self._author_map(author_ids)
+        photos = self._profile_photo_map(author_ids)
 
         trays: list[EssStoryTrayAuthor] = []
         for author_id, items in by_author.items():
             name, code = authors.get(author_id, ("Employee", ""))
             unseen = any(s.id not in viewed for s in items)
+            has_photo = author_id in photos
             trays.append(
                 EssStoryTrayAuthor(
                     author_employee_id=author_id,
@@ -158,6 +183,11 @@ class EssStoryService:
                     has_unseen=unseen,
                     story_count=len(items),
                     latest_published_at=max(s.published_at for s in items),
+                    has_profile_photo=has_photo,
+                    profile_photo_url=(
+                        f"/ess/employees/{author_id}/photo" if has_photo else None
+                    ),
+                    profile_photo_updated_at=photos.get(author_id),
                 )
             )
 
@@ -233,7 +263,9 @@ class EssStoryService:
 
     def create(self, ctx: TenantContext, body: EssStoryCreate) -> EssStoryItem:
         from modules.ess.service import EssService
+        from modules.ess.social_bootstrap import ensure_ess_social_tables
 
+        ensure_ess_social_tables(self._db)
         emp = EssService(self._db).resolve_employee(ctx)
         raw = self._decode_base64(body.content_base64)
         if body.media_type == "video":
@@ -314,20 +346,14 @@ class EssStoryService:
             emp.id,
             (f"{emp.first_name} {emp.last_name or ''}".strip(), ""),
         )[0]
-        try:
-            from modules.ess.feed_notify import notify_feed_activity
-
-            notify_feed_activity(
-                self._db,
-                ctx,
-                company_id=emp.company_id,
-                kind="story",
-                author_name=author_name,
-                author_employee_id=emp.id,
-                entity_id=story.id,
-            )
-        except Exception:  # noqa: BLE001
-            logger.exception("story broadcast notify failed story_id=%s", story.id)
+        self._enqueue_feed_broadcast(
+            ctx,
+            company_id=emp.company_id,
+            kind="story",
+            author_name=author_name,
+            author_employee_id=emp.id,
+            entity_id=story.id,
+        )
         return self._to_item(story, authors=authors, viewed=False, liked=False)
 
     def toggle_like(self, ctx: TenantContext, story_id: UUID) -> EssStoryItem:
@@ -718,6 +744,35 @@ class EssStoryService:
             },
             created_by=ctx.user_id,
         )
+
+    def _enqueue_feed_broadcast(
+        self,
+        ctx: TenantContext,
+        *,
+        company_id: UUID,
+        kind: str,
+        author_name: str,
+        author_employee_id: UUID,
+        entity_id: UUID,
+    ) -> None:
+        """Never fan-out notifies inline — that blocked publish for 60s+ with ~280 users."""
+        try:
+            from modules.ess.tasks import broadcast_feed_activity
+
+            broadcast_feed_activity.delay(
+                str(ctx.tenant_id),
+                str(ctx.user_id),
+                str(company_id),
+                kind,
+                author_name,
+                str(author_employee_id),
+                str(entity_id),
+                ctx.user_type or "employee",
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "story broadcast enqueue failed kind=%s entity=%s", kind, entity_id
+            )
 
     @staticmethod
     def _decode_base64(value: str) -> bytes:

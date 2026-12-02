@@ -212,6 +212,8 @@ API_WRITE_RATE_LIMIT=120
 API_WRITE_RATE_WINDOW_SECONDS=60
 API_UPLOAD_RATE_LIMIT=30
 API_UPLOAD_RATE_WINDOW_SECONDS=60
+# ESS feed posts + stories are rate-limit exempt (unlimited publish count).
+# Media always goes to MinIO (OBJECT_STORAGE_BACKEND=minio + S3_* above).
 ```
 
 When flipping to public HTTPS later, change only `FRONTEND_URL`, `NEXT_PUBLIC_API_URL`, and `CORS_ORIGINS` to the `https://iconnectplus.in` / `https://api.iconnectplus.in` values (Mode B above). Mobile ESS stays on `https://ess-api.iconnectplus.in` via tunnel.

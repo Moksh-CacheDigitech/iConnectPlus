@@ -1,6 +1,6 @@
 """Pydantic schemas for foundation APIs."""
 
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 from typing import Literal
@@ -32,6 +32,8 @@ class MfaVerifyRequest(BaseModel):
 
     email: str = _login_id_field()
     otp: str = Field(min_length=6, max_length=6)
+    # erp | ess — tags auth.login audit channel after MFA.
+    channel: str | None = Field(default="erp", max_length=10)
 
 
 class RefreshRequest(BaseModel):
@@ -488,6 +490,33 @@ class SettingUpsertRequest(BaseModel):
     setting_value: str
     value_type: str = "string"
     scope: str = "tenant"
+
+
+class UserActivityItemResponse(BaseModel):
+    user_id: UUID
+    email: str
+    display_name: str
+    status: str
+    user_type: str
+    last_login_at: datetime | None = None
+    module_keys: list[str] = []
+    module_count: int = 0
+    signed_in_in_period: bool = False
+    login_count: int = 0
+    erp_login_count: int = 0
+    ess_login_count: int = 0
+    unknown_login_count: int = 0
+    first_login_in_period: datetime | None = None
+    last_login_in_period: datetime | None = None
+
+
+class UserActivityReportResponse(BaseModel):
+    items: list[UserActivityItemResponse]
+    total: int
+    signed_in_count: int
+    not_signed_in_count: int
+    from_date: date
+    to_date: date
 
 
 class AuditLogResponse(BaseModel):

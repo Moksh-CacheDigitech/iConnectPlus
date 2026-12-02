@@ -165,6 +165,7 @@ def verify_mfa(
         otp=body.otp,
         ip_address=get_client_ip(request),
         user_agent=request.headers.get("User-Agent"),
+        channel=getattr(body, "channel", None) or "erp",
     )
     db.commit()
     _apply_auth_cookies(response, result, request)

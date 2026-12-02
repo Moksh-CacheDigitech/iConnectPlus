@@ -33,6 +33,13 @@ _EXEMPT_SUFFIXES = (
     "/ess/security/face/status",
 )
 
+# Workplace feed/story publishes must not be capped by IP write/upload buckets —
+# employees can post as often as they want; media size limits still apply.
+_EXEMPT_WRITE_PATH_SUFFIXES = (
+    "/ess/feed/posts",
+    "/ess/stories",
+)
+
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 # Path fragments that indicate an upload / file-ingest endpoint (JSON base64 or multipart).
@@ -113,6 +120,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         method = (request.method or "GET").upper()
         is_write = method in _WRITE_METHODS
+        if is_write and any(
+            path.endswith(suffix) or path == suffix for suffix in _EXEMPT_WRITE_PATH_SUFFIXES
+        ):
+            return await call_next(request)
         is_upload = is_write and _is_upload_request(request)
 
         if is_upload:

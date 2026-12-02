@@ -206,7 +206,9 @@ class AuthService:
             )
             return {"mfa_required": True, "mfa_challenge_token": challenge}
 
-        return self._issue_tokens(user, ip_address=ip_address, user_agent=user_agent)
+        return self._issue_tokens(
+            user, ip_address=ip_address, user_agent=user_agent, channel="erp"
+        )
 
     def lookup_ess_company(self, *, company_code: str) -> dict:
         """Public company check for the ESS login step-1 screen."""
@@ -426,6 +428,7 @@ class AuthService:
             ip_address=ip_address,
             user_agent=user_agent,
             must_change_password=ess_must_change,
+            channel="ess",
         )
 
     def verify_mfa(
@@ -435,6 +438,7 @@ class AuthService:
         otp: str,
         ip_address: str | None = None,
         user_agent: str | None = None,
+        channel: str = "erp",
     ) -> dict:
         import pyotp
 
@@ -444,7 +448,15 @@ class AuthService:
         totp = pyotp.TOTP(user.mfa_secret_encrypted)
         if not totp.verify(otp, valid_window=1):
             raise InvalidCredentialsException()
-        return self._issue_tokens(user, ip_address=ip_address, user_agent=user_agent)
+        login_channel = (channel or "erp").strip().lower()
+        if login_channel not in {"erp", "ess"}:
+            login_channel = "erp"
+        return self._issue_tokens(
+            user,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            channel=login_channel,
+        )
 
     # -- password lifecycle -------------------------------------------------
 
@@ -944,6 +956,7 @@ class AuthService:
         ip_address: str | None,
         user_agent: str | None,
         must_change_password: bool | None = None,
+        channel: str = "erp",
     ) -> dict:
         user_type = self._session_user_type(user)
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=settings.session_ttl_seconds)
@@ -990,11 +1003,18 @@ class AuthService:
             session_payload["branch_id"] = str(branch_id)
         self._store.set_session(session.id, session_payload)
         self._users.record_successful_login(user)
+        login_channel = (channel or "erp").strip().lower()
+        if login_channel not in {"erp", "ess"}:
+            login_channel = "erp"
+        details: dict[str, str] = {"channel": login_channel}
+        if user_agent:
+            details["user_agent"] = user_agent[:500]
         self._audit.log_security_event(
             tenant_id=user.tenant_id,
             event_type="auth.login",
             user_id=user.id,
             ip_address=ip_address,
+            details_json=details,
         )
         flag = (
             bool(must_change_password)

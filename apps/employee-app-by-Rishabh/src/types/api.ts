@@ -508,6 +508,9 @@ export type EssFeedPost = {
   author_employee_id: string;
   author_name: string;
   author_employee_code: string;
+  author_has_profile_photo?: boolean;
+  author_profile_photo_url?: string | null;
+  author_profile_photo_updated_at?: string | null;
   caption: string | null;
   aspect_ratio: EssFeedAspectRatio | string;
   status: string;
@@ -544,6 +547,9 @@ export type EssFeedAuthorProfile = {
   designation: string;
   department_name: string | null;
   is_me: boolean;
+  has_profile_photo?: boolean;
+  profile_photo_url?: string | null;
+  profile_photo_updated_at?: string | null;
   post_count: number;
   posts: EssFeedPost[];
 };
@@ -572,6 +578,9 @@ export type EssStoryTrayAuthor = {
   has_unseen: boolean;
   story_count: number;
   latest_published_at: string;
+  has_profile_photo?: boolean;
+  profile_photo_url?: string | null;
+  profile_photo_updated_at?: string | null;
 };
 
 export type EssStoryOverlay = {

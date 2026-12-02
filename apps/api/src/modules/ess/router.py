@@ -229,6 +229,31 @@ def download_profile_photo(
     )
 
 
+@ess_router.get("/employees/{employee_id}/photo")
+def download_colleague_profile_photo(
+    employee_id: UUID,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Enrolled selfie for a same-company colleague (iConnect+ profile / feed avatar)."""
+    download = EssService(db).resolve_colleague_profile_photo_download(ctx, employee_id)
+    headers = {
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(download.filename)}",
+        "Cache-Control": "private, max-age=300",
+    }
+    if download.path:
+        return FileResponse(
+            download.path,
+            media_type=download.media_type,
+            headers=headers,
+        )
+    return StreamingResponse(
+        BytesIO(download.content or b""),
+        media_type=download.media_type,
+        headers=headers,
+    )
+
+
 @ess_router.get("/hrms-profile", response_model=APIResponse[HrmsUserProfileResponse])
 def get_hrms_profile(
     ctx: Annotated[TenantContext, Depends(get_tenant_context)],
