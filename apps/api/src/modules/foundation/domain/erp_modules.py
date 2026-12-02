@@ -23,6 +23,7 @@ ERP_MODULE_KEYS: tuple[str, ...] = (
     "assets-non-it",
     "service",
     "helpdesk",
+    "incident-tickets",
     "documents",
     "grc",
     "analytics",

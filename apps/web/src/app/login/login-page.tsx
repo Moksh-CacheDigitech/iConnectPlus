@@ -9,11 +9,25 @@ import { AuthCardShell, AuthFormError } from "@/components/auth/auth-card-shell"
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { erpModules } from "@/config/modules";
 import { getPostLoginRedirect } from "@/config/module-logins";
 import { parseAuthMe } from "@/lib/auth-user";
+import { isErpAdmin } from "@/lib/module-access";
 import { welcomeDisplayName } from "@/lib/welcome-display-name";
 import { queueWelcomeSplash } from "@/lib/welcome-splash-session";
 import { ApiClientError, apiClient, authService } from "@/services/api-client";
+
+/** Non-admins land on their first assigned module (e.g. Incident Tickets only). */
+function redirectForAssignedModules(moduleKeys: string[], adminModuleKeys: string[]): string | null {
+  const assigned = [...new Set([...adminModuleKeys, ...moduleKeys])];
+  if (assigned.length === 0) return null;
+  // Prefer Incident Tickets when that is the only ops module granted.
+  const preferred =
+    assigned.find((key) => key === "incident-tickets") ??
+    assigned.find((key) => key !== "service") ??
+    assigned[0];
+  return erpModules.find((m) => m.key === preferred)?.href ?? null;
+}
 
 function safeReturnPath(value: string | null): string | null {
   if (!value || !value.startsWith("/") || value.startsWith("//")) return null;
@@ -39,12 +53,21 @@ export default function LoginPage() {
     let mustChange = false;
     try {
       const profile = await authService.me();
-      const { user } = parseAuthMe(profile.data);
+      const parsed = parseAuthMe(profile.data);
+      const { user } = parsed;
       const raw = (profile.data as { user?: { must_change_password?: boolean } } | null)?.user;
       mustChange = Boolean(raw?.must_change_password);
       if (user) {
         userName = welcomeDisplayName(user.displayName, user.email);
-        if (!nextPath && user.email) redirect = getPostLoginRedirect(user.email);
+        if (!nextPath) {
+          if (!isErpAdmin(user.userType)) {
+            redirect =
+              redirectForAssignedModules(parsed.moduleKeys, parsed.adminModuleKeys) ??
+              (user.email ? getPostLoginRedirect(user.email) : "/home");
+          } else if (user.email) {
+            redirect = getPostLoginRedirect(user.email);
+          }
+        }
       }
     } catch {
       // Session cookie is set; AuthGate re-validates on the next page.

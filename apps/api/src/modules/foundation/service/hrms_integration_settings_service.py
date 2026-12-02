@@ -422,12 +422,20 @@ class HrmsIntegrationSettingsService:
             setting_value=datetime.now(timezone.utc).isoformat(),
             updated_by=actor_user_id,
         )
-        attendance_fetched, attendance_upserted, attendance_skipped = self._sync_attendance(
-            tenant_id=tenant_id,
-            company_id=company_id,
-            default_branch_id=branch_id,
-            actor_user_id=actor_user_id,
-        )
+        attendance_fetched = attendance_upserted = attendance_skipped = 0
+        try:
+            with self._db.begin_nested():
+                attendance_fetched, attendance_upserted, attendance_skipped = (
+                    self._sync_attendance(
+                        tenant_id=tenant_id,
+                        company_id=company_id,
+                        default_branch_id=branch_id,
+                        actor_user_id=actor_user_id,
+                    )
+                )
+        except Exception:
+            # Attendance schema/host issues must not block employee + login sync.
+            pass
         return HrmsIntegrationSyncResult(
             fetched=len(remote_rows),
             employees_created=created,
@@ -746,23 +754,34 @@ class HrmsIntegrationSettingsService:
             if emp is None:
                 continue
 
-            self._upsert_hr_employee_profile_from_remote(
-                emp=emp,
-                data=data,
-                actor_user_id=actor_user_id,
-            )
+            # Local/fallback DBs may lag HR profile migrations; never fail employee sync.
+            from sqlalchemy.exc import ProgrammingError, DataError
+
+            try:
+                with self._db.begin_nested():
+                    self._upsert_hr_employee_profile_from_remote(
+                        emp=emp,
+                        data=data,
+                        actor_user_id=actor_user_id,
+                    )
+            except (ProgrammingError, DataError):
+                pass
 
             if emp.user_id is None:
                 continue
             remote_id = str(row.get("id") or "").strip() or None
-            profiles.upsert_from_remote_row(
-                tenant_id=tenant_id,
-                user_id=emp.user_id,
-                employee_id=emp.id,
-                remote_id=remote_id,
-                data=data,
-                actor_user_id=actor_user_id,
-            )
+            try:
+                with self._db.begin_nested():
+                    profiles.upsert_from_remote_row(
+                        tenant_id=tenant_id,
+                        user_id=emp.user_id,
+                        employee_id=emp.id,
+                        remote_id=remote_id,
+                        data=data,
+                        actor_user_id=actor_user_id,
+                    )
+            except (ProgrammingError, DataError):
+                pass
 
     def _raw(self, tenant_id: UUID, key: str) -> str | None:
         row = self._settings._repo.get_by_key(tenant_id, key)
