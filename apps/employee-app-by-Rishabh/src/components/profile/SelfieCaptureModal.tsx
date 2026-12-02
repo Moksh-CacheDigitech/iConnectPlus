@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as FileSystem from "expo-file-system/legacy";
@@ -14,8 +15,8 @@ import { colors } from "@/theme/colors";
 import { RADIUS_CARD } from "@/theme/tokens";
 import type { EssFaceCaptureChallenge } from "@/types/api";
 
-const PREVIEW = 280;
-const GUIDE = 256;
+const PREVIEW_DEFAULT = 280;
+const PREVIEW_MIN = 168;
 /** Floor between advisory probes — keep low so the camera frees for capture. */
 const PROBE_MIN_GAP_MS = 500;
 /** Drop green quickly when face leaves / goes soft. */
@@ -67,6 +68,12 @@ type Props = {
    * `page` = full-screen inline capture (login face-verify).
    */
   presentation?: "modal" | "page";
+  /**
+   * Hide the in-card title/subtitle when the parent screen already shows
+   * "Add your selfie" (avoids double header pushing the camera off-screen
+   * on mobile Safari / Chrome for ess.iconnectplus.in).
+   */
+  hideHeader?: boolean;
   /** Server reject (mismatch / enroll fail) — shown inside the capture UI. */
   submitError?: string | null;
   onClose: () => void;
@@ -87,10 +94,22 @@ export function SelfieCaptureModal({
   busy = false,
   purpose,
   presentation = "modal",
+  hideHeader = false,
   submitError = null,
   onClose,
   onCaptured,
 }: Props) {
+  const { height: windowH, width: windowW } = useWindowDimensions();
+  const previewSize = useMemo(() => {
+    // Mobile browser chrome (not installed PWA) eats vertical space — shrink
+    // the circle so title + camera + Capture fit one viewport without scroll.
+    if (presentation !== "page") return PREVIEW_DEFAULT;
+    const budget = Math.max(320, windowH - (hideHeader ? 168 : 260));
+    const byHeight = Math.floor(budget * 0.52);
+    const byWidth = Math.floor(Math.min(windowW - 48, PREVIEW_DEFAULT));
+    return Math.max(PREVIEW_MIN, Math.min(PREVIEW_DEFAULT, byHeight, byWidth));
+  }, [presentation, windowH, windowW, hideHeader]);
+  const guideSize = Math.max(PREVIEW_MIN - 24, previewSize - 24);
   const cameraRef = useRef<CameraView>(null);
   const probingRef = useRef(false);
   const hitStreakRef = useRef(0);
@@ -479,10 +498,25 @@ export function SelfieCaptureModal({
         : "Capture a live selfie to confirm it matches your enrolled profile selfie (≥ 65%)."
     : "Follow the pose instruction, then capture.";
 
+  const circleStyle = {
+    width: previewSize,
+    height: previewSize,
+    borderRadius: previewSize / 2,
+  };
+
   const body = (
-    <View style={presentation === "page" ? styles.pageCard : styles.card}>
-      <Text style={styles.title}>{title}</Text>
-      <Text style={styles.subtitle}>{subtitle}</Text>
+    <View
+      style={[
+        presentation === "page" ? styles.pageCard : styles.card,
+        presentation === "page" && styles.pageCardCompact,
+      ]}
+    >
+      {!hideHeader ? (
+        <>
+          <Text style={styles.title}>{title}</Text>
+          <Text style={styles.subtitle}>{subtitle}</Text>
+        </>
+      ) : null}
 
       {!matchOnly && challenge ? (
         <View style={styles.challengeBox}>
@@ -491,14 +525,19 @@ export function SelfieCaptureModal({
         </View>
       ) : null}
 
-      <View style={styles.stage}>
-        <View style={styles.previewBox}>
+      <View
+        style={[
+          styles.stage,
+          presentation === "page" && { minHeight: previewSize + 8, paddingVertical: 4 },
+        ]}
+      >
+        <View style={[styles.previewBox, circleStyle]}>
           {showCamera ? (
             <CameraView
               // Stable key — remounting on every challenge id stalls the preview.
               key={`selfie-camera-${purpose}`}
               ref={cameraRef}
-              style={styles.camera}
+              style={[styles.camera, circleStyle]}
               facing="front"
               mirror
               onCameraReady={() => setReady(true)}
@@ -514,11 +553,11 @@ export function SelfieCaptureModal({
               }}
             />
           ) : granted ? (
-            <View style={styles.permissionFill}>
+            <View style={[styles.permissionFill, circleStyle]}>
               <ActivityIndicator color={colors.primary} />
             </View>
           ) : (
-            <View style={styles.permissionFill}>
+            <View style={[styles.permissionFill, circleStyle]}>
               <Text style={styles.permissionText}>
                 Camera preview needs permission
               </Text>
@@ -527,7 +566,15 @@ export function SelfieCaptureModal({
           {/* Hide guide ring while matching — avoids double-ring clash with the frame. */}
           {!processing ? (
             <View
-              style={[styles.faceGuide, { borderColor: ringColor }]}
+              style={[
+                styles.faceGuide,
+                {
+                  borderColor: ringColor,
+                  width: guideSize,
+                  height: guideSize,
+                  borderRadius: guideSize / 2,
+                },
+              ]}
               pointerEvents="none"
             />
           ) : (
@@ -623,7 +670,7 @@ export function SelfieCaptureModal({
 
   if (presentation === "page") {
     if (!visible) return null;
-    return <View style={styles.pageRoot}>{body}</View>;
+    return <View style={[styles.pageRoot, styles.pageRootCompact]}>{body}</View>;
   }
 
   return (
@@ -652,12 +699,25 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
     justifyContent: "center",
+    minHeight: 0,
+  },
+  pageRootCompact: {
+    // Override pageRoot flex:1 so ScrollView content sizes to children
+    // (mobile Safari on ess.iconnectplus.in must not stretch the stage down).
+    flex: 0,
+    flexGrow: 0,
+    flexShrink: 0,
+    justifyContent: "flex-start",
   },
   pageCard: {
     width: "100%",
     paddingHorizontal: 18,
     paddingVertical: 12,
     gap: 12,
+  },
+  pageCardCompact: {
+    paddingVertical: 4,
+    gap: 6,
   },
   card: {
     width: "100%",
@@ -707,27 +767,16 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 8,
-    minHeight: PREVIEW + 16,
   },
   previewBox: {
-    width: PREVIEW,
-    height: PREVIEW,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#0b1c30",
-    borderRadius: PREVIEW / 2,
     overflow: "hidden",
   },
-  camera: {
-    width: PREVIEW,
-    height: PREVIEW,
-    borderRadius: PREVIEW / 2,
-  },
+  camera: {},
   faceGuide: {
     position: "absolute",
-    width: GUIDE,
-    height: GUIDE,
-    borderRadius: GUIDE / 2,
     borderWidth: 3,
   },
   processDim: {
@@ -778,13 +827,10 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   permissionFill: {
-    width: PREVIEW,
-    height: PREVIEW,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 24,
     backgroundColor: colors.surfaceLow,
-    borderRadius: PREVIEW / 2,
   },
   permissionText: {
     fontSize: 13,

@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import {
   SelfieCaptureModal,
   type SelfieCapturePayload,
@@ -16,6 +16,9 @@ import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import { colors } from "@/theme/colors";
 import { env } from "@/utils/env";
+
+/** Mobile browser chrome (not installed PWA) needs scroll + compact layout. */
+const WEB_MOBILE_BROWSER = Platform.OS === "web";
 
 type Mode = "verify" | "enroll";
 
@@ -189,7 +192,11 @@ export default function FaceVerifyScreen() {
   }
 
   return (
-    <Screen contentStyle={styles.pageContent}>
+    <Screen
+      scroll={WEB_MOBILE_BROWSER}
+      animateEntrance={false}
+      contentStyle={styles.pageContent}
+    >
       {mode === "enroll" ? (
         <View style={styles.enrollBanner}>
           <Text style={styles.title}>
@@ -197,7 +204,9 @@ export default function FaceVerifyScreen() {
           </Text>
           <Text style={styles.resetHint}>
             {forcedEnroll
-              ? "Capture a clear live selfie before continuing. This becomes your enrolled face for attendance check-in and check-out."
+              ? WEB_MOBILE_BROWSER
+                ? "Center your face, then tap Capture. This becomes your attendance selfie."
+                : "Capture a clear live selfie before continuing. This becomes your enrolled face for attendance check-in and check-out."
               : "Capture a clear live selfie. This replaces your enrolled face used for login and attendance match."}
           </Text>
           {!forcedEnroll ? (
@@ -236,6 +245,7 @@ export default function FaceVerifyScreen() {
         key={`${mode}-${cameraKey}`}
         visible
         presentation="page"
+        hideHeader={mode === "enroll"}
         busy={loading}
         purpose={mode === "enroll" ? "enroll" : "verify"}
         submitError={error}
@@ -265,14 +275,15 @@ const styles = StyleSheet.create({
   content: { justifyContent: "center" },
   pageContent: {
     flexGrow: 1,
-    justifyContent: "center",
+    justifyContent: "flex-start",
     paddingHorizontal: 0,
   },
   center: { gap: 14, paddingVertical: 40 },
   enrollBanner: {
     paddingHorizontal: 18,
-    paddingTop: 8,
-    gap: 8,
+    paddingTop: 4,
+    paddingBottom: 2,
+    gap: 4,
   },
   resetBox: {
     gap: 10,
@@ -290,7 +301,7 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   title: {
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: "700",
     color: colors.onSurface,
     textAlign: "center",
