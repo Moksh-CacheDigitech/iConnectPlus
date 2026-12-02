@@ -42,7 +42,6 @@ INCIDENT_ASSIGNEE_EMAILS = frozenset(
         "rishabh.gaur@vyuha.ai",
         "shreya@vyuha.ai",
         "anuja@vyuha.ai",
-        "singhdivyanshu61545@gmail.com",  # Divyanshu Singh (HRMS)
         "kapil.budhlakoti@vyuha.ai",
         "anil2@vyuha.ai",
         "moksh@vyuha.ai",
