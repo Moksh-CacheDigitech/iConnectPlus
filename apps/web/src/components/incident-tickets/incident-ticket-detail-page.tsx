@@ -412,56 +412,74 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
         <section className="overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm">
           <div className="border-b border-border/60 bg-muted/35 px-4 py-2.5">
             <h2 className="text-xs font-semibold tracking-[0.08em] text-foreground uppercase">
-              Assign &amp; Send Email (HRMS users)
+              {ticket.assigned_user_id
+                ? "Assigned"
+                : "Assign & Send Email (HRMS users)"}
             </h2>
           </div>
-          <div className="grid gap-2 p-4 sm:grid-cols-2">
-            <Field label="Assign to HRMS user">
-              <select
-                className="h-9 w-full rounded-md border border-border bg-background px-2.5 text-sm"
-                value={assigneeId}
-                onChange={(e) => setAssigneeId(e.target.value)}
-              >
-                <option value="">Select HRMS user…</option>
-                {assignees.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.employee_code
-                      ? `${u.display_name} · ${u.employee_code} · ${u.email}`
-                      : `${u.display_name} · ${u.email}`}
-                  </option>
-                ))}
-              </select>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Showing {assignees.length} HRMS-synced user(s). Sending also grants them Incident
-                Tickets module access.
+          {ticket.assigned_user_id ? (
+            <div className="space-y-1 p-4 text-sm">
+              <p>
+                Assigned to{" "}
+                <span className="font-medium text-foreground">
+                  {ticket.assigned_user_name || ticket.assigned_user_email}
+                </span>
+                {ticket.assigned_user_email ? (
+                  <span className="text-muted-foreground"> · {ticket.assigned_user_email}</span>
+                ) : null}
               </p>
-            </Field>
-            <Field label="Optional note to assignee">
-              <Input
-                value={assignNote}
-                onChange={(e) => setAssignNote(e.target.value)}
-                placeholder="Short note for the assignee"
-              />
-            </Field>
-            <div className="sm:col-span-2">
-              <Button
-                type="button"
-                size="sm"
-                className="cursor-pointer"
-                disabled={saving || !assigneeId}
-                onClick={() => void onAssignSend()}
-              >
-                <Send className="size-3.5" />
-                Send to assignee email
-              </Button>
               {ticket.assigned_at ? (
-                <p className="mt-2 text-xs text-muted-foreground">
-                  Last assigned {ticket.assigned_at.slice(0, 19).replace("T", " ")} →{" "}
-                  {ticket.assigned_user_email}
+                <p className="text-xs text-muted-foreground">
+                  Assigned {ticket.assigned_at.slice(0, 19).replace("T", " ")}. Reassign is not
+                  allowed.
                 </p>
-              ) : null}
+              ) : (
+                <p className="text-xs text-muted-foreground">Reassign is not allowed.</p>
+              )}
             </div>
-          </div>
+          ) : (
+            <div className="grid gap-2 p-4 sm:grid-cols-2">
+              <Field label="Assign to HRMS user">
+                <select
+                  className="h-9 w-full rounded-md border border-border bg-background px-2.5 text-sm"
+                  value={assigneeId}
+                  onChange={(e) => setAssigneeId(e.target.value)}
+                >
+                  <option value="">Select HRMS user…</option>
+                  {assignees.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.employee_code
+                        ? `${u.display_name} · ${u.employee_code} · ${u.email}`
+                        : `${u.display_name} · ${u.email}`}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Showing {assignees.length} HRMS-synced user(s). Sending also grants them Incident
+                  Tickets module access. Once assigned, the ticket cannot be reassigned.
+                </p>
+              </Field>
+              <Field label="Optional note to assignee">
+                <Input
+                  value={assignNote}
+                  onChange={(e) => setAssignNote(e.target.value)}
+                  placeholder="Short note for the assignee"
+                />
+              </Field>
+              <div className="sm:col-span-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  className="cursor-pointer"
+                  disabled={saving || !assigneeId}
+                  onClick={() => void onAssignSend()}
+                >
+                  <Send className="size-3.5" />
+                  Send to assignee email
+                </Button>
+              </div>
+            </div>
+          )}
         </section>
       ) : null}
 

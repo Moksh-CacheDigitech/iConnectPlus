@@ -14,7 +14,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.config import settings
-from core.exceptions import AppException, ForbiddenException, NotFoundException, ValidationException
+from core.exceptions import (
+    AppException,
+    ConflictException,
+    ForbiddenException,
+    NotFoundException,
+    ValidationException,
+)
 from modules.foundation.domain.erp_modules import ADMIN_USER_TYPES, MODULE_ROLE_MEMBER
 from modules.foundation.domain.value_objects import TenantContext
 from modules.foundation.models.security import SecUser
@@ -538,6 +544,10 @@ class IncidentTicketService:
     ) -> IncIncidentTicket:
         self.require_module_admin(ctx)
         row = self.get(ctx, row_id)
+        if row.assigned_user_id is not None:
+            raise ConflictException(
+                "This incident ticket is already assigned and cannot be reassigned"
+            )
         user = self._db.scalar(
             select(SecUser).where(
                 SecUser.id == assignee_user_id,
