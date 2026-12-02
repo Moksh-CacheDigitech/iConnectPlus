@@ -2440,10 +2440,12 @@ class EssService:
         profile = self._profile_orm(ctx, emp)
         enabled = bool(getattr(profile, "face_auth_enabled", False))
         enrolled = self._is_face_enrolled(profile)
+        # Login never re-prompts for face once enrolled — live match is
+        # attendance-only. Keep the field for API compat / security UI.
         return EssFaceStatusResponse(
             enrolled=enrolled,
             enabled=enabled,
-            verification_required=enabled and enrolled,
+            verification_required=False,
         )
 
     def face_enroll(
@@ -2477,7 +2479,7 @@ class EssService:
         return EssFaceStatusResponse(
             enrolled=status.enrolled,
             enabled=enable and status.enrolled,
-            verification_required=enable and status.enrolled,
+            verification_required=False,
         )
 
     def face_verify(
@@ -2571,7 +2573,7 @@ class EssService:
         return EssFaceStatusResponse(
             enrolled=enrolled,
             enabled=enabled,
-            verification_required=enabled and enrolled,
+            verification_required=False,
         )
 
     def _workplace(self):

@@ -167,7 +167,7 @@ export default function SecurityScreen() {
         <ListRow title="Enabled" subtitle={face?.enabled ? "Yes" : "No"} />
         <ListRow
           title="Required at login"
-          subtitle={face?.verification_required ? "Yes" : "No"}
+          subtitle="No — face match is attendance only"
         />
       </Card>
     </Screen>

@@ -6,7 +6,6 @@ import { essService } from "@/services/ess-service";
 export type PostAuthDecision =
   | { kind: "force-change-password" }
   | { kind: "face-enroll"; next: string }
-  | { kind: "face-verify"; next: string }
   | { kind: "home"; href: Href };
 
 const HOME: Href = "/(tabs)/feed";
@@ -14,7 +13,10 @@ const DEFAULT_NEXT = "/(tabs)/feed";
 
 /**
  * Decide where to send the user after login / unlock / password change.
- * Order: password → enroll (no selfie) → login face verify → home.
+ * Order: password → enroll (no selfie yet) → home.
+ *
+ * Login never asks for a face match once a selfie is saved. Live face
+ * capture is only required at attendance punch time.
  */
 export function resolvePostAuthRoute(opts: {
   mustChangePassword?: boolean;
@@ -37,9 +39,6 @@ export function resolvePostAuthRoute(opts: {
   const face = opts.face;
   if (face && !face.enrolled) {
     return { kind: "face-enroll", next };
-  }
-  if (face?.verification_required) {
-    return { kind: "face-verify", next };
   }
   return { kind: "home", href: HOME };
 }
@@ -79,11 +78,6 @@ export function hrefForPostAuthDecision(decision: PostAuthDecision): Href {
       return {
         pathname: "/face-verify",
         params: { mode: "enroll", next: decision.next },
-      };
-    case "face-verify":
-      return {
-        pathname: "/face-verify",
-        params: { mode: "verify", next: decision.next },
       };
     case "home":
       return decision.href;
