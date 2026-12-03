@@ -38,18 +38,30 @@ from modules.ess.schemas import (
     EssFaceStatusResponse,
     EssFaceVerifyResponse,
     EssFaceEnabledBody,
+    EssFaceCheckBody,
+    EssFaceCheckResponse,
+    EssFaceCaptureChallengeBody,
+    EssFaceCaptureChallengeResponse,
+    EssProfilePhotoUploadBody,
+    EssFeedAuthorProfile,
     EssFeedCommentCreate,
     EssFeedCommentItem,
+    EssFeedLikeItem,
     EssFeedPostCreate,
     EssFeedPostItem,
     EssStoryCreate,
+    EssStoryHighlightAddStory,
+    EssStoryHighlightCreate,
+    EssStoryHighlightItem,
     EssStoryItem,
     EssStoryMentionSearchHit,
     EssStoryTrayAuthor,
+    EssStoryViewerItem,
     EssDepartmentDirectoryItem,
     EssEmployeeDirectoryItem,
     EssTaskCompleteBody,
     EssTaskCreate,
+    EssTaskDeclineBody,
     EssTaskItem,
     EssTaskReassign,
     EssTaskRequestRedoBody,
@@ -78,6 +90,7 @@ from modules.ess.schemas import (
     EssPayslipDetail,
     EssPayslipSummary,
     EssPerformanceItem,
+    EssPunchEventResponse,
     EssPunchRequest,
     EssPunchResponse,
     EssPunchPolicyResponse,
@@ -138,6 +151,106 @@ def patch_me(
     return APIResponse(
         message="Profile updated",
         data=EssService(db).update_me(ctx, **body.model_dump(exclude_unset=True)),
+    )
+
+
+@ess_router.post(
+    "/me/photo/capture-challenge",
+    response_model=APIResponse[EssFaceCaptureChallengeResponse],
+)
+def create_face_capture_challenge(
+    body: EssFaceCaptureChallengeBody,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Issue a one-time live camera challenge (nonce + pose + session binding)."""
+    data = EssService(db).create_face_capture_challenge(ctx, purpose=body.purpose)
+    return APIResponse(message="Capture challenge issued", data=data)
+
+
+@ess_router.post("/me/photo/face-check", response_model=APIResponse[EssFaceCheckResponse])
+def check_profile_photo_face(
+    body: EssFaceCheckBody,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Live selfie UX probe — detect face only; stamps challenge session when bound."""
+    found, probe_count = EssService(db).check_face_preview(
+        ctx,
+        image_base64=body.image_base64,
+        challenge_id=body.challenge_id,
+        session_token=body.session_token,
+    )
+    return APIResponse(
+        message="Face check complete",
+        data=EssFaceCheckResponse(face_found=found, live_probe_count=probe_count),
+    )
+
+
+@ess_router.post("/me/photo", response_model=APIResponse[EssMeResponse])
+def upload_profile_photo(
+    body: EssProfilePhotoUploadBody,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    data = EssService(db).upload_profile_photo(
+        ctx,
+        image_base64=body.image_base64,
+        file_name=body.file_name,
+        challenge_id=body.challenge_id,
+        nonce=body.nonce,
+        session_token=body.session_token,
+        image_base64_prev=body.image_base64_prev,
+    )
+    db.commit()
+    return APIResponse(message="Profile photo updated", data=data)
+
+
+@ess_router.get("/me/photo")
+def download_profile_photo(
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    download = EssService(db).resolve_profile_photo_download(ctx)
+    headers = {
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(download.filename)}",
+        "Cache-Control": "private, max-age=300",
+    }
+    if download.path:
+        return FileResponse(
+            download.path,
+            media_type=download.media_type,
+            headers=headers,
+        )
+    return StreamingResponse(
+        BytesIO(download.content or b""),
+        media_type=download.media_type,
+        headers=headers,
+    )
+
+
+@ess_router.get("/employees/{employee_id}/photo")
+def download_colleague_profile_photo(
+    employee_id: UUID,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Enrolled selfie for a same-company colleague (iConnect+ profile / feed avatar)."""
+    download = EssService(db).resolve_colleague_profile_photo_download(ctx, employee_id)
+    headers = {
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(download.filename)}",
+        "Cache-Control": "private, max-age=300",
+    }
+    if download.path:
+        return FileResponse(
+            download.path,
+            media_type=download.media_type,
+            headers=headers,
+        )
+    return StreamingResponse(
+        BytesIO(download.content or b""),
+        media_type=download.media_type,
+        headers=headers,
     )
 
 
@@ -259,13 +372,33 @@ def punch_policy(
     return APIResponse(message="OK", data=EssService(db).get_punch_policy(ctx))
 
 
+@ess_router.get(
+    "/attendance/punch-events",
+    response_model=APIResponse[list[EssPunchEventResponse]],
+)
+def list_punch_events(
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+    from_date: Annotated[date | None, Query()] = None,
+    to_date: Annotated[date | None, Query()] = None,
+):
+    return APIResponse(
+        message="OK",
+        data=EssService(db).list_punch_events(
+            ctx, from_date=from_date, to_date=to_date
+        ),
+    )
+
+
 @ess_router.post("/attendance/punch", response_model=APIResponse[EssPunchResponse])
 def punch_attendance(
     ctx: Annotated[TenantContext, Depends(get_tenant_context)],
     db: Annotated[Session, Depends(get_db)],
     body: Annotated[EssPunchRequest | None, Body()] = None,
 ):
-    return APIResponse(message="OK", data=EssService(db).punch(ctx, body))
+    data = EssService(db).punch(ctx, body)
+    db.commit()
+    return APIResponse(message="OK", data=data)
 
 
 @ess_router.get(
@@ -874,7 +1007,14 @@ def face_enroll(
 ):
     return APIResponse(
         message="Face enrolled",
-        data=EssService(db).face_enroll(ctx, body.image_base64),
+        data=EssService(db).face_enroll(
+            ctx,
+            body.image_base64,
+            challenge_id=body.challenge_id,
+            nonce=body.nonce,
+            session_token=body.session_token,
+            image_base64_prev=body.image_base64_prev,
+        ),
     )
 
 
@@ -886,7 +1026,14 @@ def face_verify(
 ):
     return APIResponse(
         message="OK",
-        data=EssService(db).face_verify(ctx, body.image_base64),
+        data=EssService(db).face_verify(
+            ctx,
+            body.image_base64,
+            challenge_id=body.challenge_id,
+            nonce=body.nonce,
+            session_token=body.session_token,
+            image_base64_prev=body.image_base64_prev,
+        ),
     )
 
 
@@ -1084,6 +1231,20 @@ def list_feed_posts(
     return APIResponse(message="OK", data=rows)
 
 
+@ess_router.get(
+    "/feed/profiles/{employee_id}",
+    response_model=APIResponse[EssFeedAuthorProfile],
+)
+def get_feed_author_profile(
+    employee_id: UUID,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=60)] = 48,
+):
+    row = EssFeedService(db).get_author_profile(ctx, employee_id, limit=limit)
+    return APIResponse(message="OK", data=row)
+
+
 @ess_router.get("/feed/posts/{post_id}", response_model=APIResponse[EssFeedPostItem])
 def get_feed_post(
     post_id: UUID,
@@ -1113,6 +1274,18 @@ def toggle_feed_like(
     row = EssFeedService(db).toggle_like(ctx, post_id)
     db.commit()
     return APIResponse(message="OK", data=row)
+
+
+@ess_router.get(
+    "/feed/posts/{post_id}/likes",
+    response_model=APIResponse[list[EssFeedLikeItem]],
+)
+def list_feed_likes(
+    post_id: UUID,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    return APIResponse(message="OK", data=EssFeedService(db).list_likes(ctx, post_id))
 
 
 @ess_router.get(
@@ -1258,6 +1431,91 @@ def download_story_media(
     return FileResponse(payload.path, media_type=payload.media_type, headers=headers)
 
 
+@ess_router.get(
+    "/stories/{story_id}/viewers",
+    response_model=APIResponse[list[EssStoryViewerItem]],
+)
+def list_story_viewers(
+    story_id: UUID,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    return APIResponse(
+        message="OK",
+        data=EssStoryService(db).list_viewers(ctx, story_id),
+    )
+
+
+@ess_router.get(
+    "/highlights/by-author/{owner_employee_id}",
+    response_model=APIResponse[list[EssStoryHighlightItem]],
+)
+def list_highlights_by_author(
+    owner_employee_id: UUID,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    return APIResponse(
+        message="OK",
+        data=EssStoryService(db).list_highlights(ctx, owner_employee_id),
+    )
+
+
+@ess_router.get(
+    "/highlights/{highlight_id}/items",
+    response_model=APIResponse[list[EssStoryItem]],
+)
+def list_highlight_items(
+    highlight_id: UUID,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    return APIResponse(
+        message="OK",
+        data=EssStoryService(db).list_highlight_stories(ctx, highlight_id),
+    )
+
+
+@ess_router.post(
+    "/highlights",
+    response_model=APIResponse[EssStoryHighlightItem],
+)
+def create_highlight(
+    body: EssStoryHighlightCreate,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    row = EssStoryService(db).create_highlight(ctx, body)
+    db.commit()
+    return APIResponse(message="Highlight created", data=row)
+
+
+@ess_router.post(
+    "/highlights/{highlight_id}/items",
+    response_model=APIResponse[EssStoryHighlightItem],
+)
+def add_highlight_story(
+    highlight_id: UUID,
+    body: EssStoryHighlightAddStory,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    row = EssStoryService(db).add_story_to_highlight(ctx, highlight_id, body)
+    db.commit()
+    return APIResponse(message="Added to highlight", data=row)
+
+
+@ess_router.post("/highlights/{highlight_id}/delete", response_model=APIResponse[None])
+def delete_highlight(
+    highlight_id: UUID,
+    ctx: Annotated[TenantContext, Depends(get_tenant_context)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    EssStoryService(db).soft_delete_highlight(ctx, highlight_id)
+    db.commit()
+    return APIResponse(message="Highlight removed", data=None)
+
+
 # --- Workplace Tasks ---------------------------------------------------------
 
 
@@ -1302,7 +1560,7 @@ def list_ess_tasks(
     scope: Annotated[str, Query()] = "all",
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ):
-    if scope not in {"all", "assigned", "created"}:
+    if scope not in {"all", "assigned", "created", "transferred"}:
         scope = "all"
     return APIResponse(
         message="OK",
@@ -1378,12 +1636,13 @@ def accept_ess_task(
 @ess_router.post("/tasks/{task_id}/decline", response_model=APIResponse[EssTaskItem])
 def decline_ess_task(
     task_id: UUID,
+    body: EssTaskDeclineBody,
     ctx: Annotated[TenantContext, Depends(get_tenant_context)],
     db: Annotated[Session, Depends(get_db)],
 ):
     return APIResponse(
         message="Declined",
-        data=EssTaskService(db).decline(ctx, task_id),
+        data=EssTaskService(db).decline(ctx, task_id, body),
     )
 
 

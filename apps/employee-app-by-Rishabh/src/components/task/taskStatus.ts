@@ -5,7 +5,7 @@ export function taskStatusLabel(status: string | null | undefined): string {
     case "assigned":
       return "Awaiting accept";
     case "accepted":
-      return "Accepted";
+      return "Accepted — start work";
     case "started":
     case "in_progress":
       return "In progress";

@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import {
+  useEffect,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -12,7 +14,11 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Avatar, Button } from "@/components/ui";
+import {
+  AppModal,
+  Avatar,
+  Button,
+} from "@/components/ui";
 import { IconClose } from "@/components/icons";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
@@ -84,7 +90,7 @@ export function FeedCommentsSheet({
   }
 
   return (
-    <Modal
+    <AppModal
       visible={visible}
       animationType="slide"
       transparent
@@ -164,7 +170,7 @@ export function FeedCommentsSheet({
           </View>
         </View>
       </KeyboardAvoidingView>
-    </Modal>
+    </AppModal>
   );
 }
 

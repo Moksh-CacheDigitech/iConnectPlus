@@ -26,6 +26,18 @@ _EXEMPT_SUFFIXES = (
     "/auth/refresh",
     "/public/access-gate/verify",
     "/public/access-gate/session",
+    # Live ESS camera loops (probes ~3–5 Hz) must not share the upload bucket.
+    "/ess/me/photo/face-check",
+    "/ess/me/photo/capture-challenge",
+    "/ess/security/face/verify",
+    "/ess/security/face/status",
+)
+
+# Workplace feed/story publishes must not be capped by IP write/upload buckets —
+# employees can post as often as they want; media size limits still apply.
+_EXEMPT_WRITE_PATH_SUFFIXES = (
+    "/ess/feed/posts",
+    "/ess/stories",
 )
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -70,6 +82,9 @@ def _is_upload_request(request: Request) -> bool:
     # uploads — the stricter upload bucket (default 30/min) falsely 429s large sheets.
     if "application/json" in content_type and "/import" in path:
         return False
+    # Live face challenge/probes post JPEG base64 on /photo/* but are not uploads.
+    if "/face-check" in path or "/capture-challenge" in path:
+        return False
     return any(marker in path for marker in _UPLOAD_PATH_MARKERS)
 
 
@@ -105,6 +120,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         method = (request.method or "GET").upper()
         is_write = method in _WRITE_METHODS
+        if is_write and any(
+            path.endswith(suffix) or path == suffix for suffix in _EXEMPT_WRITE_PATH_SUFFIXES
+        ):
+            return await call_next(request)
         is_upload = is_write and _is_upload_request(request)
 
         if is_upload:

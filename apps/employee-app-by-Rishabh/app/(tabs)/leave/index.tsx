@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Modal,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import {
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,6 +22,7 @@ import {
 } from "@/components/icons";
 import { MonthRangeCalendar } from "@/components/MonthRangeCalendar";
 import {
+  AppModal,
   Button,
   Card,
   EmptyState,
@@ -511,7 +516,7 @@ export default function LeaveScreen() {
         )}
       </View>
 
-      <Modal visible={showApply} animationType="slide" transparent>
+      <AppModal visible={showApply} animationType="slide" transparent>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalSheet}>
             <View style={styles.modalHeader}>
@@ -677,7 +682,7 @@ export default function LeaveScreen() {
             </ScrollView>
           </View>
         </View>
-      </Modal>
+      </AppModal>
     </Screen>
   );
 }

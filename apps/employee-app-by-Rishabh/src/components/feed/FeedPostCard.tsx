@@ -2,16 +2,19 @@ import { useState } from "react";
 import {
   NativeScrollEvent,
   NativeSyntheticEvent,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { useRouter } from "expo-router";
 import { Avatar } from "@/components/ui";
 import { FeedMedia } from "@/components/feed/FeedMedia";
 import { FeedPostMenu } from "@/components/feed/FeedPostMenu";
 import { IconComment, IconHeart, IconMore } from "@/components/icons";
+import { useEmployeeProfilePhotoUri } from "@/hooks/use-employee-profile-photo";
 import { aspectToStyle } from "@/lib/feed-media";
 import { colors, radii } from "@/theme/colors";
 import { formatRelativeShort } from "@/utils/datetime";
@@ -20,19 +23,31 @@ import type { EssFeedPost } from "@/types/api";
 type Props = {
   post: EssFeedPost;
   onLike: (post: EssFeedPost) => void;
+  onOpenLikes: (post: EssFeedPost) => void;
   onOpenComments: (post: EssFeedPost) => void;
   onAuthorBlocked?: (authorEmployeeId: string) => void;
+  /** When false, author name/avatar are not tappable (e.g. already on profile). */
+  linkToAuthorProfile?: boolean;
 };
 
 export function FeedPostCard({
   post,
   onLike,
+  onOpenLikes,
   onOpenComments,
   onAuthorBlocked,
+  linkToAuthorProfile = true,
 }: Props) {
+  const router = useRouter();
   const [page, setPage] = useState(0);
   const [width, setWidth] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  const authorPhotoUri = useEmployeeProfilePhotoUri({
+    employeeId: post.author_employee_id,
+    hasPhoto: post.author_has_profile_photo,
+    photoUrl: post.author_profile_photo_url,
+    updatedAt: post.author_profile_photo_updated_at,
+  });
   const aspect = aspectToStyle(post.aspect_ratio);
   const media = [...post.media].sort((a, b) => a.sort_order - b.sort_order);
 
@@ -53,17 +68,34 @@ export function FeedPostCard({
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
     >
       <View style={styles.header}>
-        <Avatar name={post.author_name} size="sm" />
-        <View style={styles.headerText}>
-          <Text style={styles.name} numberOfLines={1}>
-            {post.author_name}
-          </Text>
-          {metaParts.length ? (
-            <Text style={styles.meta} numberOfLines={1}>
-              {metaParts.join(" · ")}
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={`Open ${post.author_name} iConnect+ profile`}
+          disabled={!linkToAuthorProfile}
+          onPress={() => {
+            if (!linkToAuthorProfile || !post.author_employee_id) return;
+            router.push({
+              pathname: "/feed-profile/[employeeId]",
+              params: { employeeId: post.author_employee_id },
+            } as never);
+          }}
+          style={({ pressed }) => [
+            styles.authorHit,
+            pressed && linkToAuthorProfile && styles.pressed,
+          ]}
+        >
+          <Avatar name={post.author_name} size="sm" uri={authorPhotoUri} />
+          <View style={styles.headerText}>
+            <Text style={styles.name} numberOfLines={1}>
+              {post.author_name}
             </Text>
-          ) : null}
-        </View>
+            {metaParts.length ? (
+              <Text style={styles.meta} numberOfLines={1}>
+                {metaParts.join(" · ")}
+              </Text>
+            ) : null}
+          </View>
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Post options"
@@ -106,20 +138,36 @@ export function FeedPostCard({
       )}
 
       <View style={styles.actions}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={post.liked_by_me ? "Unlike" : "Like"}
-          onPress={() => onLike(post)}
-          style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
-          hitSlop={8}
-        >
-          <IconHeart
-            size={24}
-            color={post.liked_by_me ? colors.error : colors.onSurface}
-            filled={post.liked_by_me}
-          />
-          <Text style={styles.actionCount}>{post.like_count}</Text>
-        </Pressable>
+        <View style={styles.actionGroup}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={post.liked_by_me ? "Unlike" : "Like"}
+            onPress={() => onLike(post)}
+            style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
+            hitSlop={8}
+          >
+            <IconHeart
+              size={24}
+              color={post.liked_by_me ? colors.error : colors.onSurface}
+              filled={post.liked_by_me}
+            />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${post.like_count} likes`}
+            onPress={() => {
+              if (post.like_count > 0) onOpenLikes(post);
+            }}
+            disabled={post.like_count <= 0}
+            style={({ pressed }) => [
+              styles.countBtn,
+              pressed && post.like_count > 0 && styles.pressed,
+            ]}
+            hitSlop={8}
+          >
+            <Text style={styles.actionCount}>{post.like_count}</Text>
+          </Pressable>
+        </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Comments"
@@ -159,9 +207,18 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
+    paddingRight: 6,
+  },
+  authorHit: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
     gap: 10,
-    paddingHorizontal: 14,
     paddingVertical: 10,
+    paddingLeft: 14,
+    paddingRight: 8,
+    ...Platform.select({ web: { cursor: "pointer" } as object, default: {} }),
   },
   headerText: { flex: 1, minWidth: 0 },
   name: {
@@ -175,11 +232,12 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   moreBtn: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 18,
+    borderRadius: 20,
+    marginRight: 6,
   },
   dots: {
     flexDirection: "row",
@@ -201,10 +259,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingTop: 10,
   },
+  actionGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
   actionBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+    paddingVertical: 4,
+    paddingHorizontal: 4,
+    borderRadius: radii.sm,
+  },
+  countBtn: {
     paddingVertical: 4,
     paddingHorizontal: 4,
     borderRadius: radii.sm,

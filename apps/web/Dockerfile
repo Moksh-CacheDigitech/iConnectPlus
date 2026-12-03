@@ -27,8 +27,8 @@ ENV NODE_ENV=production
 # Coolify builders can be memory-constrained
 ENV NODE_OPTIONS=--max-old-space-size=4096
 
-# Next 16 defaults production build to Turbopack; Google fonts resolve fails
-# with `@vercel/turbopack-next/internal/font/google/font` in Docker.
+# Next 16 defaults production build to Turbopack; keep webpack for Docker.
+# Fonts are self-hosted via next/font/local (no fonts.googleapis.com at build).
 RUN npx next build --webpack
 
 FROM node:20-alpine AS runner

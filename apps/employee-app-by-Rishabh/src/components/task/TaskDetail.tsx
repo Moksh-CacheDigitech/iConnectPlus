@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,7 +15,10 @@ import {
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button } from "@/components/ui";
+import {
+  AppModal,
+  Button,
+} from "@/components/ui";
 import { IconClose } from "@/components/icons";
 import {
   formatElapsed,
@@ -44,6 +50,7 @@ export function TaskDetail({ taskId, visible, onClose, onChanged }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [redoReason, setRedoReason] = useState("");
+  const [rejectReason, setRejectReason] = useState("");
   const [tick, setTick] = useState(0);
   const [transferOpen, setTransferOpen] = useState(false);
 
@@ -72,6 +79,7 @@ export function TaskDetail({ taskId, visible, onClose, onChanged }: Props) {
     if (!visible || !taskId) {
       setTask(null);
       setTransferOpen(false);
+      setRejectReason("");
       return;
     }
     void load();
@@ -130,7 +138,7 @@ export function TaskDetail({ taskId, visible, onClose, onChanged }: Props) {
   void tick; // refresh elapsed label
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <AppModal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
         <View style={styles.top}>
           <Pressable onPress={onClose} hitSlop={10}>
@@ -200,6 +208,9 @@ export function TaskDetail({ taskId, visible, onClose, onChanged }: Props) {
                     {taskStatusLabel(a.status)}
                     {a.started_at ? ` · ${formatElapsed(a.started_at)}` : ""}
                   </Text>
+                  {a.status === "declined" && a.review_note ? (
+                    <Text style={styles.rejectBody}>Reason: {a.review_note}</Text>
+                  ) : null}
                 </View>
                 {task.can_verify && a.status === "pending_verification" ? (
                   <View style={styles.verifyRow}>
@@ -248,11 +259,26 @@ export function TaskDetail({ taskId, visible, onClose, onChanged }: Props) {
                   loading={busy}
                   onPress={() => void run(() => essService.acceptTask(task.id))}
                 />
+                <TextInput
+                  value={rejectReason}
+                  onChangeText={setRejectReason}
+                  placeholder="Reject reason (required)"
+                  placeholderTextColor={colors.outline}
+                  style={styles.input}
+                  multiline
+                />
                 <Button
                   title="Reject"
                   variant="danger"
-                  disabled={busy}
-                  onPress={() => void run(() => essService.declineTask(task.id))}
+                  disabled={busy || !rejectReason.trim()}
+                  onPress={() =>
+                    void run(async () => {
+                      await essService.declineTask(task.id, {
+                        reason: rejectReason.trim(),
+                      });
+                      setRejectReason("");
+                    })
+                  }
                 />
                 <Button
                   title="Transfer to someone else"
@@ -263,10 +289,44 @@ export function TaskDetail({ taskId, visible, onClose, onChanged }: Props) {
               </View>
             ) : null}
 
+            {status === "accepted" ? (
+              <View style={styles.actions}>
+                <Text style={styles.section}>Ready when you are</Text>
+                <Text style={styles.hint}>
+                  You accepted this task. Tap Start work to begin the timer,
+                  then submit proof when done.
+                </Text>
+                <Button
+                  title="Start work"
+                  loading={busy}
+                  onPress={() => void run(() => essService.startTask(task.id))}
+                />
+                <TextInput
+                  value={rejectReason}
+                  onChangeText={setRejectReason}
+                  placeholder="Reject reason (required)"
+                  placeholderTextColor={colors.outline}
+                  style={styles.input}
+                  multiline
+                />
+                <Button
+                  title="Reject task"
+                  variant="danger"
+                  disabled={busy || !rejectReason.trim()}
+                  onPress={() =>
+                    void run(async () => {
+                      await essService.declineTask(task.id, {
+                        reason: rejectReason.trim(),
+                      });
+                      setRejectReason("");
+                    })
+                  }
+                />
+              </View>
+            ) : null}
+
             {status &&
-            ["started", "in_progress", "accepted", "redo_requested"].includes(
-              status,
-            ) ? (
+            ["started", "in_progress", "redo_requested"].includes(status) ? (
               <View style={styles.actions}>
                 <TextInput
                   value={note}
@@ -279,6 +339,28 @@ export function TaskDetail({ taskId, visible, onClose, onChanged }: Props) {
                   title="Submit proof"
                   loading={busy}
                   onPress={() => void submitProof()}
+                />
+                <Text style={styles.section}>Cannot continue?</Text>
+                <TextInput
+                  value={rejectReason}
+                  onChangeText={setRejectReason}
+                  placeholder="Reject reason (required)"
+                  placeholderTextColor={colors.outline}
+                  style={styles.input}
+                  multiline
+                />
+                <Button
+                  title="Reject task"
+                  variant="danger"
+                  disabled={busy || !rejectReason.trim()}
+                  onPress={() =>
+                    void run(async () => {
+                      await essService.declineTask(task.id, {
+                        reason: rejectReason.trim(),
+                      });
+                      setRejectReason("");
+                    })
+                  }
                 />
               </View>
             ) : null}
@@ -308,7 +390,7 @@ export function TaskDetail({ taskId, visible, onClose, onChanged }: Props) {
           }}
         />
       ) : null}
-    </Modal>
+    </AppModal>
   );
 }
 

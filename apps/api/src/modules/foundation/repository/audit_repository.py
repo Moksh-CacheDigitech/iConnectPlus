@@ -220,3 +220,23 @@ class AuditRepository:
         if tenant_id:
             stmt = stmt.where(AuditEvent.tenant_id == tenant_id)
         return list(self.db.scalars(stmt).all())
+
+    def list_login_events(
+        self,
+        *,
+        tenant_id: UUID,
+        from_at: datetime,
+        to_at: datetime,
+    ) -> list[AuditEvent]:
+        """Successful auth.login rows in [from_at, to_at] for activity reports."""
+        stmt = (
+            select(AuditEvent)
+            .where(
+                AuditEvent.tenant_id == tenant_id,
+                AuditEvent.event_type == "auth.login",
+                AuditEvent.performed_at >= from_at,
+                AuditEvent.performed_at <= to_at,
+            )
+            .order_by(AuditEvent.performed_at.asc())
+        )
+        return list(self.db.scalars(stmt).all())

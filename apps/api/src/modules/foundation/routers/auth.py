@@ -17,6 +17,8 @@ from modules.foundation.schemas import (
     EssCompanyLookupRequest,
     EssCompanyLookupResponse,
     EssLoginRequest,
+    EssPasswordForgotRequest,
+    EssPasswordResetRequest,
     ForgotPasswordRequest,
     LoginRequest,
     MfaVerifyRequest,
@@ -34,6 +36,11 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 FORGOT_PASSWORD_MESSAGE = (
     "If an account matches that user id, a reset link has been sent to its email. "
     "If you do not receive it, contact your ERP admin for a temporary password."
+)
+
+ESS_FORGOT_PASSWORD_MESSAGE = (
+    "If an employee account matches that email, a one-time reset code has been "
+    "sent. Check your inbox (and spam). The code expires in 10 minutes."
 )
 
 
@@ -108,6 +115,43 @@ def ess_login(
     return APIResponse(message="Login successful", data=TokenResponse(**result))
 
 
+@router.post("/ess/password/forgot", response_model=APIResponse[None])
+def ess_forgot_password(
+    body: EssPasswordForgotRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+) -> APIResponse[None]:
+    """ESS mobile only — email OTP to reset ``hr_ess_credential`` (not ERP password)."""
+    AuthService(db).request_ess_password_otp(
+        company_code=body.company_code,
+        email=str(body.email),
+        ip_address=get_client_ip(request),
+    )
+    db.commit()
+    return APIResponse(message=ESS_FORGOT_PASSWORD_MESSAGE, data=None)
+
+
+@router.post("/ess/password/reset", response_model=APIResponse[None])
+def ess_reset_password(
+    body: EssPasswordResetRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+) -> APIResponse[None]:
+    """Verify ESS email OTP and set a new mobile-app password."""
+    AuthService(db).reset_ess_password_with_otp(
+        company_code=body.company_code,
+        email=str(body.email),
+        otp=body.otp,
+        new_password=body.new_password,
+        ip_address=get_client_ip(request),
+    )
+    db.commit()
+    return APIResponse(
+        message="App password updated. Sign in with your new password.",
+        data=None,
+    )
+
+
 @router.post("/mfa/verify", response_model=APIResponse[TokenResponse])
 def verify_mfa(
     body: MfaVerifyRequest,
@@ -121,6 +165,7 @@ def verify_mfa(
         otp=body.otp,
         ip_address=get_client_ip(request),
         user_agent=request.headers.get("User-Agent"),
+        channel=getattr(body, "channel", None) or "erp",
     )
     db.commit()
     _apply_auth_cookies(response, result, request)

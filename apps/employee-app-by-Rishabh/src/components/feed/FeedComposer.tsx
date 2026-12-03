@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
+import {
+  useMemo,
+  useState,
+} from "react";
 import {
   Alert,
   Image,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,12 +12,18 @@ import {
   TextInput,
   View,
 } from "react-native";
-import * as FileSystem from "expo-file-system/legacy";
 import * as ImagePicker from "expo-image-picker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button } from "@/components/ui";
+import {
+  AppModal,
+  Button,
+} from "@/components/ui";
 import { IconClose, IconPlus } from "@/components/icons";
 import { aspectTuple } from "@/lib/feed-media";
+import {
+  normalizeFeedMediaFileName,
+  readLocalMediaAsBase64,
+} from "@/lib/media-base64";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import { colors, radii } from "@/theme/colors";
@@ -96,7 +104,10 @@ export function FeedComposer({ visible, onClose, onPublished }: Props) {
     const next: DraftMedia = {
       localUri: asset.uri,
       media_type: "image",
-      file_name: asset.fileName ?? `photo-${Date.now()}.jpg`,
+      file_name: normalizeFeedMediaFileName(
+        asset.fileName ?? `photo-${Date.now()}.jpg`,
+        "image",
+      ),
       width: asset.width,
       height: asset.height,
     };
@@ -132,7 +143,10 @@ export function FeedComposer({ visible, onClose, onPublished }: Props) {
     const next: DraftMedia = {
       localUri: asset.uri,
       media_type: "image",
-      file_name: asset.fileName ?? `camera-${Date.now()}.jpg`,
+      file_name: normalizeFeedMediaFileName(
+        asset.fileName ?? `camera-${Date.now()}.jpg`,
+        "image",
+      ),
       width: asset.width,
       height: asset.height,
     };
@@ -175,7 +189,10 @@ export function FeedComposer({ visible, onClose, onPublished }: Props) {
       {
         localUri: asset.uri,
         media_type: "video",
-        file_name: asset.fileName ?? `video-${Date.now()}.mp4`,
+        file_name: normalizeFeedMediaFileName(
+          asset.fileName ?? `video-${Date.now()}.mp4`,
+          "video",
+        ),
         width: asset.width,
         height: asset.height,
         duration_seconds: seconds || null,
@@ -197,12 +214,10 @@ export function FeedComposer({ visible, onClose, onPublished }: Props) {
     try {
       const media: EssFeedMediaUpload[] = [];
       for (const item of items) {
-        const content_base64 = await FileSystem.readAsStringAsync(item.localUri, {
-          encoding: FileSystem.EncodingType.Base64,
-        });
+        const content_base64 = await readLocalMediaAsBase64(item.localUri);
         media.push({
           media_type: item.media_type,
-          file_name: item.file_name,
+          file_name: normalizeFeedMediaFileName(item.file_name, item.media_type),
           content_base64,
           width: item.width,
           height: item.height,
@@ -218,14 +233,20 @@ export function FeedComposer({ visible, onClose, onPublished }: Props) {
       onPublished();
       onClose();
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Publish failed");
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Upload failed.",
+      );
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={close}>
+    <AppModal visible={visible} animationType="slide" onRequestClose={close}>
       <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
         <View style={styles.topBar}>
           <Pressable
@@ -384,7 +405,7 @@ export function FeedComposer({ visible, onClose, onPublished }: Props) {
           />
         </ScrollView>
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 

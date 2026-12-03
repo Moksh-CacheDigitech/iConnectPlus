@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>iConnect Plus - ESS Mobile / PWA User Manual</title>
+<style>
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap");
+:root{
+  --ink:#1c2430;--muted:#5b6b7c;--line:#d5dde5;--card:#fff;
+  --brand:#2a5f6e;--brand-dark:#1e4a56;--brand-soft:#e8f3f5;
+  --warn:#b45309;--warn-bg:#fffbeb;--radius:10px;
+}
+*{box-sizing:border-box}
+@page{size:A4;margin:16mm 14mm 18mm 14mm}
+html{font-size:10.5pt}
+body{
+  margin:0;color:var(--ink);
+  font-family:"Plus Jakarta Sans","Segoe UI",Calibri,Arial,sans-serif;
+  line-height:1.5;background:#fff;
+  -webkit-print-color-adjust:exact;print-color-adjust:exact;
+}
+.page{max-width:190mm;margin:0 auto}
+h1,h2,h3,h4{
+  font-family:"Plus Jakarta Sans","Segoe UI",sans-serif;
+  color:var(--brand-dark);line-height:1.25;font-weight:700;
+  break-after:avoid;page-break-after:avoid;orphans:3;widows:3;
+}
+h1{font-size:1.85rem;margin:0 0 .4rem;letter-spacing:-.02em}
+h2{
+  font-size:1.18rem;margin:1.15rem 0 .45rem;padding:.32rem 0 .32rem .65rem;
+  border-left:4px solid var(--brand);border-bottom:1px solid var(--line);
+  background:linear-gradient(90deg,var(--brand-soft) 0%,transparent 72%);
+}
+h3{font-size:1.02rem;margin:.9rem 0 .32rem;color:var(--ink);font-weight:650}
+h4{font-size:.95rem;margin:.55rem 0 .25rem;color:var(--brand-dark);font-weight:600}
+p{margin:.28rem 0 .48rem}
+ul,ol{margin:.22rem 0 .6rem;padding-left:1.2rem}
+li{margin:.14rem 0}
+.muted{color:var(--muted)}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.88em;background:var(--brand-soft);padding:.05rem .3rem;border-radius:4px;color:var(--brand-dark)}
+.cover{
+  position:relative;height:262mm;display:flex;flex-direction:column;justify-content:center;
+  padding:36px 40px 40px 48px;
+  background:linear-gradient(165deg,#1a2836 0%,#243746 38%,#2a5f6e 100%);
+  color:#f8fafc;break-after:page;page-break-after:always;overflow:hidden;
+}
+.cover::before{content:"";position:absolute;right:-40px;top:-40px;width:220px;height:220px;border-radius:50%;background:rgba(255,255,255,.06)}
+.cover::after{content:"";position:absolute;left:0;bottom:0;right:0;height:8px;background:linear-gradient(90deg,#3d7a8a,#7dd3c7,#3d7a8a)}
+.cover-kicker{letter-spacing:.16em;text-transform:uppercase;font-size:.72rem;color:#7dd3c7;font-weight:700;margin-bottom:.9rem}
+.cover h1{font-size:2.35rem;margin-bottom:.45rem;color:#fff}
+.cover .subtitle{font-size:1.05rem;color:#c5d4de;margin-bottom:1.4rem;max-width:34rem}
+.cover .muted{color:#9fb0bd}
+.meta-box{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);padding:14px 16px;margin-top:1.4rem;width:fit-content;min-width:300px;border-radius:var(--radius)}
+.meta-box table{border-collapse:collapse;width:100%}
+.meta-box td{padding:5px 10px 5px 0;vertical-align:top;color:#e8eef2;font-size:.92rem}
+.meta-box td:first-child{color:#7dd3c7;width:120px;font-weight:600}
+.badge-row{margin-top:1.15rem;display:flex;gap:8px;flex-wrap:wrap}
+.badge{display:inline-block;border:1px solid rgba(125,211,199,.55);color:#e8fffb;background:rgba(125,211,199,.12);padding:4px 11px;border-radius:999px;font-size:.72rem;font-weight:600}
+.toc{break-after:page;page-break-after:always;padding-top:.35rem}
+.toc ol{padding-left:1.3rem}
+.toc li{margin:.36rem 0}
+.figure-group,.table-block,.role-grid,.callout,.flowchart,.keep{break-inside:avoid;page-break-inside:avoid}
+.figure-group{margin:.45rem 0 .85rem;padding:.5rem .6rem .6rem;border:1px solid var(--line);border-radius:var(--radius);background:var(--card)}
+.figure-group>h2,.figure-group>h3{margin-top:.08rem;background:none;border-left:none;border-bottom:none;padding-left:0}
+.figure-group>h2{padding-left:.55rem;border-left:4px solid var(--brand);background:linear-gradient(90deg,var(--brand-soft) 0%,transparent 80%)}
+.role-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:.6rem 0 .85rem}
+.role-card{border:1px solid var(--line);padding:12px 14px;background:var(--brand-soft);border-radius:var(--radius);break-inside:avoid;page-break-inside:avoid}
+.role-card h3{margin-top:0;margin-bottom:.32rem;color:var(--brand-dark);font-size:.98rem}
+.role-card ul{margin-bottom:0;font-size:.9rem}
+.table-block{margin:.45rem 0 .85rem;border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:#fff}
+.table-block>.table-heading{padding:.5rem .7rem .15rem;margin:0;background:linear-gradient(90deg,var(--brand-soft) 0%,transparent 80%);border-left:4px solid var(--brand);border-bottom:none}
+.table-block>p{margin:.3rem .7rem .4rem}
+table.data{width:100%;border-collapse:collapse;margin:0;font-size:.84rem}
+table.data th,table.data td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+table.data th{background:var(--brand-dark);color:#f8fafc;font-weight:600;font-size:.7rem;letter-spacing:.04em;text-transform:uppercase}
+table.data tr:nth-child(even) td{background:#f7fafb}
+.table-block table.data{border:0}
+.table-block table.data th:first-child,.table-block table.data td:first-child{border-left:0}
+.table-block table.data th:last-child,.table-block table.data td:last-child{border-right:0}
+.callout{border-left:4px solid var(--brand);background:var(--brand-soft);padding:10px 12px;margin:.55rem 0 .75rem;border-radius:0 var(--radius) var(--radius) 0;font-size:.92rem}
+.callout.warn{border-left-color:var(--warn);background:var(--warn-bg)}
+.shot-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:.4rem 0 .7rem}
+.shot-grid.one{grid-template-columns:1fr;max-width:92mm;margin-left:auto;margin-right:auto}
+.screenshot{margin:.2rem 0 .15rem;break-inside:avoid;page-break-inside:avoid}
+.screenshot img{
+  display:block;width:100%;max-height:145mm;object-fit:contain;object-position:top center;
+  border:1px solid var(--line);border-radius:14px;background:#f1f5f9;
+}
+.screenshot figcaption{font-size:.76rem;color:var(--muted);margin-top:.28rem;font-style:italic;break-before:avoid;page-break-before:avoid;text-align:center}
+.steps{counter-reset:step;list-style:none;padding-left:0}
+.steps li{counter-increment:step;position:relative;padding-left:2rem;margin:.32rem 0}
+.steps li::before{content:counter(step);position:absolute;left:0;top:.05rem;width:1.3rem;height:1.3rem;border-radius:50%;background:var(--brand);color:#fff;font-size:.68rem;font-weight:700;line-height:1.3rem;text-align:center}
+.flowchart{border:1px solid var(--line);background:linear-gradient(180deg,#f7fafb 0%,#fff 100%);padding:12px 14px;margin:.55rem 0 .8rem;border-radius:var(--radius)}
+.flowchart h4{margin-top:0}
+.dock{display:flex;gap:6px;flex-wrap:wrap;margin:.4rem 0 .7rem}
+.dock span{border:1px solid var(--line);background:#fff;padding:6px 10px;border-radius:999px;font-size:.78rem;font-weight:600;color:var(--brand-dark)}
+.footer-note{margin-top:1.2rem;padding:.75rem .85rem;border-top:2px solid var(--brand);background:var(--brand-soft);border-radius:0 0 var(--radius) var(--radius);font-size:.76rem;color:var(--muted)}
+@media print{
+  .cover{break-after:page;page-break-after:always}
+  h2,h3,h4{break-after:avoid;page-break-after:avoid}
+  .figure-group,.table-block,.screenshot,.flowchart,.role-grid,.role-card,.callout,.keep,.shot-grid{break-inside:avoid!important;page-break-inside:avoid!important}
+  .screenshot img{max-height:135mm}
+  table.data,tr{break-inside:avoid;page-break-inside:avoid}
+  thead{display:table-header-group}
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+<section class="cover">
+  <div class="cover-kicker">iConnect Plus / CACHE Digitech</div>
+  <h1>ESS Mobile / PWA<br/>User Manual</h1>
+  <p class="subtitle">Employee Self-Service on phone — store app and installable Android PWA with the same screens</p>
+  <div class="badge-row">
+    <span class="badge">Employees</span>
+    <span class="badge">Mobile + PWA</span>
+    <span class="badge">English</span>
+  </div>
+  <div class="meta-box">
+    <table>
+      <tr><td>Product</td><td>iConnect+</td></tr>
+      <tr><td>Module</td><td>ESS (Employee Self-Service)</td></tr>
+      <tr><td>Document</td><td>User Manual v1.0</td></tr>
+      <tr><td>Audience</td><td>New and existing employees</td></tr>
+      <tr><td>Clients</td><td>React Native app + Android PWA</td></tr>
+      <tr><td>Date</td><td>1 December 2026</td></tr>
+    </table>
+  </div>
+  <p class="muted" style="margin-top:2rem;">Screenshots match the live phone UI. Use your company ESS login — passwords are never stored in this manual.</p>
+</section>
+
+<section class="toc">
+  <h2>Table of contents</h2>
+  <ol>
+    <li>What is iConnect+</li>
+    <li>Getting started (sign in)</li>
+    <li>Bottom navigation map</li>
+    <li>Feed &amp; notifications</li>
+    <li>Tasks</li>
+    <li>Attendance</li>
+    <li>Hub (leave, pay, rooms, documents, more)</li>
+    <li>Profile &amp; security</li>
+    <li>Quick navigation cheat-sheet</li>
+    <li>Tips</li>
+  </ol>
+</section>
+
+<h2>1. What is iConnect+</h2>
+<p><strong>iConnect+</strong> Employee Self-Service (ESS) is your workplace phone app. Use it to punch attendance, apply leave, view payslips, manage tasks, book rooms, open documents, and update your profile.</p>
+<ul>
+  <li><strong>Store app</strong> — install from the company-provided Android / iOS build.</li>
+  <li><strong>Android PWA</strong> — open the ESS web URL in Chrome and add to Home screen for an app-like experience.</li>
+</ul>
+<p>Both clients show the <strong>same screens</strong> and the same bottom dock: Feed, Task, Attendance, Hub, Profile.</p>
+<div class="callout">Office biometric punches (fingerprint devices) also appear in Attendance after they sync from HRMS into iConnect+. You do not re-enter those punches in the app.</div>
+
+<h2>2. Getting started (sign in)</h2>
+<ol class="steps">
+  <li>Open the ESS app or PWA.</li>
+  <li>Confirm the company code (shared for all employees).</li>
+  <li>Enter your <strong>work email</strong> and <strong>password</strong>.</li>
+  <li>Optionally enable <strong>Remember me</strong>.</li>
+  <li>Tap <strong>Sign In</strong>.</li>
+  <li>If prompted, complete a first-time password change and/or face verification.</li>
+  <li>On supported phones you may enable fingerprint / Face ID unlock for later opens.</li>
+</ol>
+<div class="callout warn">First-time password is usually your <strong>employee code + date of birth (DDMMYYYY)</strong>. Change it when the app asks. Never share your password; this manual never stores credentials.</div>
+
+<div class="figure-group keep">
+  <h3>Sign-in screen</h3>
+  <div class="shot-grid one">
+    <figure class="screenshot">
+      <img src="assets/screenshots/00-login.png" alt="ESS login screen"/>
+      <figcaption>Figure 1 — Welcome back: company code, work email, password, Remember me, Sign In</figcaption>
+    </figure>
+  </div>
+</div>
+
+<h2>3. Bottom navigation map</h2>
+<p>After sign-in, five tabs stay at the bottom of every main screen:</p>
+<div class="dock">
+  <span>Feed</span>
+  <span>Task</span>
+  <span>Attendance</span>
+  <span>Hub</span>
+  <span>Profile</span>
+</div>
+<div class="flowchart">
+  <h4>Where each tab goes</h4>
+  <ul>
+    <li><strong>Feed</strong> — workplace posts, stories, and quick entry to notifications / approvals.</li>
+    <li><strong>Task</strong> — workplace tasks assigned to you or created by you.</li>
+    <li><strong>Attendance</strong> — check in/out, month calendar, history, WFH / on-duty / comp-off / correction.</li>
+    <li><strong>Hub</strong> — leave, timesheet, roster, payslip, performance, training, documents, rooms, policies, announcements, help.</li>
+    <li><strong>Profile</strong> — personal / bank / emergency / education, company assets, security, change password.</li>
+  </ul>
+</div>
+
+<h2>4. Feed &amp; notifications</h2>
+<p>Feed is your home timeline. Use the bell in the header for notifications. Approvals (when you are a manager) are available from home shortcuts or the Approvals screen.</p>
+<div class="shot-grid">
+  <figure class="screenshot">
+    <img src="assets/screenshots/01-feed.png" alt="Feed tab"/>
+    <figcaption>Figure 2 — Feed tab</figcaption>
+  </figure>
+  <figure class="screenshot">
+    <img src="assets/screenshots/08-notifications.png" alt="Notifications"/>
+    <figcaption>Figure 3 — Notifications (Mark all read)</figcaption>
+  </figure>
+</div>
+<ol class="steps">
+  <li>Tap <strong>Feed</strong> on the dock.</li>
+  <li>Scroll the workplace feed; pull down to refresh.</li>
+  <li>Tap the <strong>bell</strong> for notifications (tasks, leave, payroll, and more).</li>
+  <li>Open a notification to jump to the related screen.</li>
+</ol>
+
+<h2>5. Tasks</h2>
+<p>Track work items assigned to you or created by you. Filter with <strong>All</strong>, <strong>Assigned to me</strong>, and <strong>Created by me</strong>.</p>
+<div class="shot-grid one">
+  <figure class="screenshot">
+    <img src="assets/screenshots/02-task.png" alt="Tasks tab"/>
+    <figcaption>Figure 4 — Tasks: filters and + New task</figcaption>
+  </figure>
+</div>
+<ol class="steps">
+  <li>Tap <strong>Task</strong> on the dock.</li>
+  <li>Choose a filter pill.</li>
+  <li>Tap a card to open details, accept, or update status.</li>
+  <li>Tap <strong>+ New task</strong> to create one (when permitted).</li>
+</ol>
+
+<h2>6. Attendance</h2>
+<p>Attendance shows hours worked, location verification, Check In / Check Out, overtime and late summary, a month calendar, and shortcuts into history and special requests.</p>
+<div class="shot-grid">
+  <figure class="screenshot">
+    <img src="assets/screenshots/03-attendance.png" alt="Attendance tab"/>
+    <figcaption>Figure 5 — Attendance: hours, Check In / Out, summary</figcaption>
+  </figure>
+  <figure class="screenshot">
+    <img src="assets/screenshots/09-attendance-history.png" alt="Attendance history"/>
+    <figcaption>Figure 6 — History: filters, monthly totals, Correct this day</figcaption>
+  </figure>
+</div>
+<ol class="steps">
+  <li>Tap <strong>Attendance</strong> on the dock (data loads as soon as the tab opens).</li>
+  <li>Allow location if asked — office check-in may require a verified site.</li>
+  <li>Tap <strong>Check In</strong> at start of day; tap <strong>Check Out</strong> when leaving.</li>
+  <li>Scroll for the month calendar and recent punches.</li>
+  <li>Open <strong>History</strong> to search by date/status and request a correction.</li>
+  <li>Use request tiles for <strong>Correction</strong>, <strong>On Duty</strong>, <strong>Comp Off</strong>, and <strong>WFH</strong> when your policy allows.</li>
+</ol>
+<div class="callout">Pull to refresh or re-open the Attendance tab to reload today’s punches. Biometric device punches appear here after backend sync — you do not punch them again in ESS.</div>
+
+<h2>7. Hub</h2>
+<p>Hub is the launcher for leave, pay, growth, and workplace tools. Sections:</p>
+<ul>
+  <li><strong>Time &amp; leave</strong> — Apply Leave, Timesheet, Roster</li>
+  <li><strong>Pay &amp; growth</strong> — Payslip, Performance, Training, Documents</li>
+  <li><strong>Workplace</strong> — Meeting rooms, Policies, Announcements, Help</li>
+</ul>
+<div class="shot-grid one">
+  <figure class="screenshot">
+    <img src="assets/screenshots/04-hub.png" alt="Hub tab"/>
+    <figcaption>Figure 7 — Hub: Workplace tools</figcaption>
+  </figure>
+</div>
+
+<h3>7.1 Leave</h3>
+<p>View balances, active applications, quick apply, and upcoming holidays.</p>
+<div class="shot-grid one">
+  <figure class="screenshot">
+    <img src="assets/screenshots/06-leave.png" alt="Leave Management"/>
+    <figcaption>Figure 8 — Leave Management: balances, Quick apply, holidays</figcaption>
+  </figure>
+</div>
+<ol class="steps">
+  <li>Hub → <strong>Apply Leave</strong>.</li>
+  <li>Review balances (for example Casual Leave, Comp Off).</li>
+  <li>Use <strong>+</strong> / Open calendar to pick leave type and dates.</li>
+  <li>Submit; track status under history / team views from Leave.</li>
+</ol>
+
+<h3>7.2 Payslips</h3>
+<p>Salary overview with YTD earnings, deductions, and recent slips (Breakdown / History / Tax).</p>
+<div class="shot-grid one">
+  <figure class="screenshot">
+    <img src="assets/screenshots/07-payslips.png" alt="Salary / Payslips"/>
+    <figcaption>Figure 9 — Salary: YTD cards and Recent Payslips</figcaption>
+  </figure>
+</div>
+<ol class="steps">
+  <li>Hub → <strong>Payslip</strong>.</li>
+  <li>Open a slip when payroll publishes it; download if offered.</li>
+</ol>
+
+<h3>7.3 Documents &amp; meeting rooms</h3>
+<div class="shot-grid">
+  <figure class="screenshot">
+    <img src="assets/screenshots/10-documents.png" alt="Documents"/>
+    <figcaption>Figure 10 — Documents: Upload document</figcaption>
+  </figure>
+  <figure class="screenshot">
+    <img src="assets/screenshots/11-rooms.png" alt="Meeting rooms"/>
+    <figcaption>Figure 11 — Meeting rooms: availability and Book a room</figcaption>
+  </figure>
+</div>
+<ol class="steps">
+  <li>Hub → <strong>Documents</strong> to upload or open files.</li>
+  <li>Hub → <strong>Meeting rooms</strong> to view availability and book.</li>
+  <li>Hub → <strong>Policies</strong>, <strong>Announcements</strong>, or <strong>Help</strong> for compliance, news, and support tickets.</li>
+</ol>
+
+<h2>8. Profile &amp; security</h2>
+<p>Profile shows your name, designation, role, email, phone, and professional links (personal information, emergency contact, bank details, education, assets, security, change password, policies, privacy).</p>
+<div class="shot-grid one">
+  <figure class="screenshot">
+    <img src="assets/screenshots/05-profile.png" alt="Profile tab"/>
+    <figcaption>Figure 12 — Profile overview and Professional Details</figcaption>
+  </figure>
+</div>
+<ol class="steps">
+  <li>Tap <strong>Profile</strong> on the dock.</li>
+  <li>Open <strong>Personal Information</strong>, <strong>Bank Details</strong>, or other rows to view/update what your company allows.</li>
+  <li>Use <strong>Security Settings</strong> and <strong>Change password</strong> for account protection.</li>
+  <li>Enable device unlock (fingerprint / Face ID) on the native app when available.</li>
+  <li>Sign out only when you intentionally leave a shared device.</li>
+</ol>
+
+<h2>9. Quick navigation cheat-sheet</h2>
+<div class="table-block">
+  <h3 class="table-heading">I want to… → tap path</h3>
+  <table class="data">
+    <thead>
+      <tr><th>I want to…</th><th>Path</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Sign in</td><td>Open app/PWA → work email + password → Sign In</td></tr>
+      <tr><td>See workplace posts</td><td>Dock → Feed</td></tr>
+      <tr><td>Read alerts</td><td>Any screen → bell → Notifications</td></tr>
+      <tr><td>Check / create tasks</td><td>Dock → Task</td></tr>
+      <tr><td>Check in or out</td><td>Dock → Attendance → Check In / Check Out</td></tr>
+      <tr><td>Review past days</td><td>Attendance → History</td></tr>
+      <tr><td>Request correction / WFH / on duty / comp-off</td><td>Attendance → request tiles</td></tr>
+      <tr><td>Apply leave</td><td>Dock → Hub → Apply Leave</td></tr>
+      <tr><td>See holidays</td><td>Hub → Apply Leave → View All holidays</td></tr>
+      <tr><td>Open payslip</td><td>Hub → Payslip</td></tr>
+      <tr><td>Upload a document</td><td>Hub → Documents → Upload document</td></tr>
+      <tr><td>Book a room</td><td>Hub → Meeting rooms → Book a room</td></tr>
+      <tr><td>Raise help ticket</td><td>Hub → Help</td></tr>
+      <tr><td>Change password</td><td>Dock → Profile → Change password</td></tr>
+      <tr><td>Update personal / bank / emergency info</td><td>Profile → Professional Details rows</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>10. Tips</h2>
+<div class="role-grid">
+  <div class="role-card">
+    <h3>Stay signed in</h3>
+    <ul>
+      <li>Use Remember me on your own phone.</li>
+      <li>Keep the app updated; sessions are designed to stay active for normal daily use.</li>
+    </ul>
+  </div>
+  <div class="role-card">
+    <h3>Refresh data</h3>
+    <ul>
+      <li>Pull down on Feed / Attendance lists.</li>
+      <li>Re-tapping Attendance reloads today’s punches immediately.</li>
+    </ul>
+  </div>
+  <div class="role-card">
+    <h3>Offline banner</h3>
+    <ul>
+      <li>If a banner says you are offline, punches and forms queue or fail until connectivity returns.</li>
+      <li>Reconnect and refresh before relying on totals.</li>
+    </ul>
+  </div>
+  <div class="role-card">
+    <h3>Install the PWA</h3>
+    <ul>
+      <li>Chrome on Android → menu → Install app / Add to Home screen.</li>
+      <li>You get the same dock and Hub as the store build.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="footer-note">
+  iConnect+ ESS User Manual v1.0 · CACHE Digitech · Screenshots from production PWA phone viewport · Rebuild notes in README.md · Do not commit passwords or personal secrets into the docs folder.
+</div>
+
+</div>
+</body>
+</html>

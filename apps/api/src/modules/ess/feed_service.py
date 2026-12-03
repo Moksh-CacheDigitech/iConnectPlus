@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -17,8 +18,10 @@ from modules.ess.feed_storage import (
     save_feed_media_bytes,
 )
 from modules.ess.schemas import (
+    EssFeedAuthorProfile,
     EssFeedCommentCreate,
     EssFeedCommentItem,
+    EssFeedLikeItem,
     EssFeedMediaItem,
     EssFeedPostCreate,
     EssFeedPostItem,
@@ -31,6 +34,8 @@ from modules.hr.models.ess_feed import (
     HrEssFeedPost,
 )
 from modules.hr.repository.ess_feed_repository import EssFeedRepository
+
+logger = logging.getLogger(__name__)
 
 ASPECT_RATIOS = frozenset({"1:1", "3:4", "4:3"})
 
@@ -56,6 +61,33 @@ class EssFeedService:
             out[eid] = (name, row.employee_code)
         return out
 
+    def _profile_photo_map(
+        self, employee_ids: set[UUID]
+    ) -> dict[UUID, datetime | None]:
+        """employee_id → profile_photo_updated_at when a selfie is enrolled."""
+        if not employee_ids:
+            return {}
+        from sqlalchemy import select
+
+        from modules.hr.models.employee_profile import HrEmployeeProfile
+
+        rows = self._db.scalars(
+            select(HrEmployeeProfile).where(
+                HrEmployeeProfile.employee_id.in_(tuple(employee_ids)),
+                HrEmployeeProfile.is_deleted.is_(False),
+                HrEmployeeProfile.profile_photo_storage_uri.is_not(None),
+            )
+        ).all()
+        return {
+            row.employee_id: getattr(row, "profile_photo_updated_at", None)
+            for row in rows
+            if getattr(row, "profile_photo_storage_uri", None)
+        }
+
+    @staticmethod
+    def _photo_url(employee_id: UUID) -> str:
+        return f"/ess/employees/{employee_id}/photo"
+
     def _to_post_item(
         self,
         post: HrEssFeedPost,
@@ -63,13 +95,21 @@ class EssFeedService:
         *,
         liked: bool,
         authors: dict[UUID, tuple[str, str]],
+        photos: dict[UUID, datetime | None] | None = None,
     ) -> EssFeedPostItem:
         author_name, author_code = authors.get(post.author_employee_id, ("Employee", ""))
+        photo_map = photos or {}
+        has_photo = post.author_employee_id in photo_map
         return EssFeedPostItem(
             id=post.id,
             author_employee_id=post.author_employee_id,
             author_name=author_name,
             author_employee_code=author_code,
+            author_has_profile_photo=has_photo,
+            author_profile_photo_url=(
+                self._photo_url(post.author_employee_id) if has_photo else None
+            ),
+            author_profile_photo_updated_at=photo_map.get(post.author_employee_id),
             caption=post.caption,
             aspect_ratio=post.aspect_ratio,
             status=post.status,
@@ -110,13 +150,16 @@ class EssFeedService:
         for m in media_rows:
             by_post.setdefault(m.post_id, []).append(m)
         liked = self._feed.liked_post_ids(employee_id=emp.id, post_ids=post_ids)
-        authors = self._author_map({p.author_employee_id for p in posts})
+        author_ids = {p.author_employee_id for p in posts}
+        authors = self._author_map(author_ids)
+        photos = self._profile_photo_map(author_ids)
         return [
             self._to_post_item(
                 p,
                 by_post.get(p.id, []),
                 liked=p.id in liked,
                 authors=authors,
+                photos=photos,
             )
             for p in posts
         ]
@@ -131,11 +174,81 @@ class EssFeedService:
         media = self._feed.list_media_for_posts([post.id])
         liked = post.id in self._feed.liked_post_ids(employee_id=emp.id, post_ids=[post.id])
         authors = self._author_map({post.author_employee_id})
-        return self._to_post_item(post, media, liked=liked, authors=authors)
+        photos = self._profile_photo_map({post.author_employee_id})
+        return self._to_post_item(
+            post, media, liked=liked, authors=authors, photos=photos
+        )
+
+    def get_author_profile(
+        self, ctx: TenantContext, employee_id: UUID, *, limit: int = 48
+    ) -> EssFeedAuthorProfile:
+        from modules.ess.service import EssService
+        from modules.master_data.models.employee import MasterEmployee
+        from modules.organization.models.hierarchy import OrgDepartment
+
+        me = EssService(self._db).resolve_employee(ctx)
+        author = self._db.get(MasterEmployee, employee_id)
+        if (
+            author is None
+            or author.is_deleted
+            or author.tenant_id != ctx.tenant_id
+            or author.company_id != me.company_id
+        ):
+            raise NotFoundException("Profile not found")
+
+        posts = self._feed.list_posts(
+            ctx,
+            company_id=me.company_id,
+            author_employee_id=author.id,
+            limit=limit,
+        )
+        post_ids = [p.id for p in posts]
+        media_rows = self._feed.list_media_for_posts(post_ids)
+        by_post: dict[UUID, list[HrEssFeedMedia]] = {pid: [] for pid in post_ids}
+        for m in media_rows:
+            by_post.setdefault(m.post_id, []).append(m)
+        liked = self._feed.liked_post_ids(employee_id=me.id, post_ids=post_ids)
+        authors = self._author_map({author.id})
+        photos = self._profile_photo_map({author.id})
+        items = [
+            self._to_post_item(
+                p,
+                by_post.get(p.id, []),
+                liked=p.id in liked,
+                authors=authors,
+                photos=photos,
+            )
+            for p in posts
+        ]
+        post_count = self._feed.count_posts_by_author(
+            ctx, company_id=me.company_id, author_employee_id=author.id
+        )
+        dept_name = None
+        if author.department_id:
+            dept = self._db.get(OrgDepartment, author.department_id)
+            if dept is not None:
+                dept_name = getattr(dept, "department_name", None)
+        display = authors.get(author.id, ("Employee", ""))[0]
+        has_photo = author.id in photos
+        return EssFeedAuthorProfile(
+            employee_id=author.id,
+            display_name=display,
+            employee_code=author.employee_code or "",
+            designation=author.designation or "",
+            department_name=dept_name,
+            is_me=author.id == me.id,
+            has_profile_photo=has_photo,
+            profile_photo_url=self._photo_url(author.id) if has_photo else None,
+            profile_photo_updated_at=photos.get(author.id),
+            post_count=post_count,
+            posts=items,
+        )
 
     def create_post(self, ctx: TenantContext, body: EssFeedPostCreate) -> EssFeedPostItem:
         from modules.ess.service import EssService
+        from modules.ess.social_bootstrap import ensure_ess_social_tables
 
+        ensure_ess_social_tables(self._db)
         emp = EssService(self._db).resolve_employee(ctx)
         aspect = (body.aspect_ratio or "1:1").strip()
         if aspect not in ASPECT_RATIOS:
@@ -226,7 +339,19 @@ class EssFeedService:
             self._enqueue_video_compress([m.id for m in saved_media if m.media_type == "video"])
 
         authors = self._author_map({emp.id})
-        return self._to_post_item(post, saved_media, liked=False, authors=authors)
+        photos = self._profile_photo_map({emp.id})
+        author_name = authors.get(emp.id, ("Employee", ""))[0]
+        self._enqueue_feed_broadcast(
+            ctx,
+            company_id=emp.company_id,
+            kind="post",
+            author_name=author_name,
+            author_employee_id=emp.id,
+            entity_id=post.id,
+        )
+        return self._to_post_item(
+            post, saved_media, liked=False, authors=authors, photos=photos
+        )
 
     def toggle_like(self, ctx: TenantContext, post_id: UUID) -> EssFeedPostItem:
         from modules.ess.service import EssService
@@ -263,7 +388,31 @@ class EssFeedService:
         self._db.flush()
         media = self._feed.list_media_for_posts([post.id])
         authors = self._author_map({post.author_employee_id})
-        return self._to_post_item(post, media, liked=liked, authors=authors)
+        photos = self._profile_photo_map({post.author_employee_id})
+        return self._to_post_item(
+            post, media, liked=liked, authors=authors, photos=photos
+        )
+
+    def list_likes(self, ctx: TenantContext, post_id: UUID) -> list[EssFeedLikeItem]:
+        from modules.ess.service import EssService
+
+        emp = EssService(self._db).resolve_employee(ctx)
+        post = self._feed.get_post(ctx, post_id)
+        if post is None or post.company_id != emp.company_id:
+            raise NotFoundException("Post not found")
+        rows = self._feed.list_likes(post.id)
+        authors = self._author_map({r.employee_id for r in rows})
+        return [
+            EssFeedLikeItem(
+                id=r.id,
+                post_id=r.post_id,
+                employee_id=r.employee_id,
+                employee_name=authors.get(r.employee_id, ("Employee", ""))[0],
+                employee_code=authors.get(r.employee_id, ("", ""))[1],
+                created_at=r.created_at,
+            )
+            for r in rows
+        ]
 
     def list_comments(self, ctx: TenantContext, post_id: UUID) -> list[EssFeedCommentItem]:
         from modules.ess.service import EssService
@@ -357,3 +506,32 @@ class EssFeedService:
         except Exception:
             # Worker optional in local/dev — media stays pending until task runs.
             pass
+
+    def _enqueue_feed_broadcast(
+        self,
+        ctx: TenantContext,
+        *,
+        company_id: UUID,
+        kind: str,
+        author_name: str,
+        author_employee_id: UUID,
+        entity_id: UUID,
+    ) -> None:
+        """Never fan-out notifies inline — that blocked publish for 60s+ with ~280 users."""
+        try:
+            from modules.ess.tasks import broadcast_feed_activity
+
+            broadcast_feed_activity.delay(
+                str(ctx.tenant_id),
+                str(ctx.user_id),
+                str(company_id),
+                kind,
+                author_name,
+                str(author_employee_id),
+                str(entity_id),
+                ctx.user_type or "employee",
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "feed broadcast enqueue failed kind=%s entity=%s", kind, entity_id
+            )

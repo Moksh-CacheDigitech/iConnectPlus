@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -15,14 +15,22 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FeedCommentsSheet } from "@/components/feed/FeedCommentsSheet";
 import { FeedComposer } from "@/components/feed/FeedComposer";
 import { FeedHeader } from "@/components/feed/FeedHeader";
+import { FeedLikesSheet } from "@/components/feed/FeedLikesSheet";
 import { FeedPostCard } from "@/components/feed/FeedPostCard";
+import { HighlightPromptSheet } from "@/components/feed/HighlightPromptSheet";
 import { StoriesTray } from "@/components/feed/StoriesTray";
 import { StoryComposer } from "@/components/feed/StoryComposer";
 import { StoryViewer } from "@/components/feed/StoryViewer";
 import { useFeedPullRefresh } from "@/components/feed/useFeedPullRefresh";
 import { IconFeed } from "@/components/icons";
 import { Button, EmptyState, Screen } from "@/components/ui";
+import { useAuth } from "@/context/auth-context";
 import { getBlockedAuthorIds } from "@/lib/feed-safety";
+import {
+  getFeedSnapshot,
+  mergeFeedPosts,
+  setFeedSnapshot,
+} from "@/lib/ess-snapshot-cache";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import { colors } from "@/theme/colors";
@@ -31,19 +39,45 @@ import type { EssFeedPost, EssStoryTrayAuthor } from "@/types/api";
 
 export default function FeedScreen() {
   const insets = useSafeAreaInsets();
+  const { me } = useAuth();
+  const employeeId = me?.employee_id ?? "";
+  const postsRef = useRef<EssFeedPost[]>([]);
+  const storyAuthorsRef = useRef<EssStoryTrayAuthor[]>([]);
   const [posts, setPosts] = useState<EssFeedPost[]>([]);
   const [blockedAuthors, setBlockedAuthors] = useState<Set<string>>(new Set());
   const [storyAuthors, setStoryAuthors] = useState<EssStoryTrayAuthor[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hydrated, setHydrated] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [storyComposerOpen, setStoryComposerOpen] = useState(false);
   const [commentPost, setCommentPost] = useState<EssFeedPost | null>(null);
+  const [likesPost, setLikesPost] = useState<EssFeedPost | null>(null);
   const [viewerAuthor, setViewerAuthor] = useState<EssStoryTrayAuthor | null>(
     null,
   );
+  const [highlightStoryId, setHighlightStoryId] = useState<string | null>(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const listBottomPad = TAB_CLEARANCE + Math.max(0, insets.bottom);
+
+  useEffect(() => {
+    postsRef.current = posts;
+  }, [posts]);
+
+  useEffect(() => {
+    storyAuthorsRef.current = storyAuthors;
+  }, [storyAuthors]);
+
+  const persistFeed = useCallback(
+    (nextPosts: EssFeedPost[], nextStories: EssStoryTrayAuthor[]) => {
+      if (!employeeId) return;
+      void setFeedSnapshot(employeeId, {
+        posts: nextPosts,
+        storyAuthors: nextStories,
+      });
+    },
+    [employeeId],
+  );
 
   const loadBlocked = useCallback(async () => {
     const ids = await getBlockedAuthorIds();
@@ -53,42 +87,56 @@ export default function FeedScreen() {
   const loadStories = useCallback(async () => {
     try {
       const res = await essService.storyTray();
-      setStoryAuthors(res.data ?? []);
+      const next = res.data ?? [];
+      setStoryAuthors(next);
+      persistFeed(postsRef.current, next);
+      return next;
     } catch {
       // Tray is optional chrome — keep last known authors on failure.
+      return null;
     }
-  }, []);
+  }, [persistFeed]);
 
-  const load = useCallback(async (opts?: { soft?: boolean }) => {
-    if (!opts?.soft) setLoading(true);
-    setError(null);
-    try {
-      const [feedRes] = await Promise.all([
-        essService.feedPosts({ limit: 30 }),
-        loadStories(),
-        loadBlocked(),
-      ]);
-      setPosts(feedRes.data ?? []);
-    } catch (err) {
-      setError(
-        err instanceof ApiClientError
-          ? err.message
-          : "Could not load the feed",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [loadStories, loadBlocked]);
+  const applyNetworkFeed = useCallback(
+    async (opts?: { soft?: boolean }) => {
+      if (!opts?.soft && postsRef.current.length === 0) setLoading(true);
+      setError(null);
+      try {
+        const [feedRes, stories] = await Promise.all([
+          essService.feedPosts({ limit: 30 }),
+          loadStories(),
+          loadBlocked(),
+        ]);
+        const merged = mergeFeedPosts(feedRes.data ?? [], postsRef.current);
+        setPosts(merged);
+        persistFeed(merged, stories ?? storyAuthorsRef.current);
+      } catch (err) {
+        // Keep snapshot on screen if we already hydrated.
+        if (postsRef.current.length === 0) {
+          setError(
+            err instanceof ApiClientError
+              ? err.message
+              : "Could not load the feed",
+          );
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [loadStories, loadBlocked, persistFeed],
+  );
 
   const refreshPosts = useCallback(async () => {
     setError(null);
-    const [feedRes] = await Promise.all([
+    const [feedRes, stories] = await Promise.all([
       essService.feedPosts({ limit: 30 }),
       loadStories(),
       loadBlocked(),
     ]);
-    setPosts(feedRes.data ?? []);
-  }, [loadStories, loadBlocked]);
+    const merged = mergeFeedPosts(feedRes.data ?? [], postsRef.current);
+    setPosts(merged);
+    persistFeed(merged, stories ?? storyAuthorsRef.current);
+  }, [loadStories, loadBlocked, persistFeed]);
 
   const visiblePosts = useMemo(
     () =>
@@ -112,9 +160,27 @@ export default function FeedScreen() {
 
   const pull = useFeedPullRefresh({ onRefresh: refreshPosts });
 
+  // Instant open from last snapshot, then background refresh.
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    (async () => {
+      if (employeeId) {
+        const cached = await getFeedSnapshot(employeeId);
+        if (!cancelled && cached && cached.posts.length > 0) {
+          setPosts(cached.posts);
+          setStoryAuthors(cached.storyAuthors);
+          setLoading(false);
+        }
+      }
+      if (!cancelled) setHydrated(true);
+      if (!cancelled) await applyNetworkFeed({ soft: true });
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // Re-run when signed-in employee changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [employeeId]);
 
   const loadUnread = useCallback(async () => {
     try {
@@ -128,8 +194,8 @@ export default function FeedScreen() {
   useFocusEffect(
     useCallback(() => {
       void loadUnread();
-      void loadStories();
-    }, [loadUnread, loadStories]),
+      if (hydrated) void loadStories();
+    }, [loadUnread, loadStories, hydrated]),
   );
 
   async function onLike(post: EssFeedPost) {
@@ -300,6 +366,7 @@ export default function FeedScreen() {
               <FeedPostCard
                 post={item}
                 onLike={onLike}
+                onOpenLikes={setLikesPost}
                 onOpenComments={setCommentPost}
                 onAuthorBlocked={onAuthorBlocked}
               />
@@ -316,15 +383,20 @@ export default function FeedScreen() {
       <StoryComposer
         visible={storyComposerOpen}
         onClose={() => setStoryComposerOpen(false)}
-        onPublished={() => void loadStories()}
+        onPublished={(storyId) => {
+          void loadStories();
+          if (storyId) setHighlightStoryId(storyId);
+        }}
       />
       <StoryViewer
         author={viewerAuthor}
         visible={Boolean(viewerAuthor)}
+        externalPaused={Boolean(highlightStoryId)}
         onClose={() => {
           setViewerAuthor(null);
           void loadStories();
         }}
+        onRequestHighlight={(storyId) => setHighlightStoryId(storyId)}
         onFinishedAuthor={() => {
           if (!viewerAuthor) return;
           const idx = visibleStoryAuthors.findIndex(
@@ -341,11 +413,21 @@ export default function FeedScreen() {
           }
         }}
       />
+      <HighlightPromptSheet
+        storyId={highlightStoryId}
+        visible={Boolean(highlightStoryId)}
+        onClose={() => setHighlightStoryId(null)}
+      />
       <FeedCommentsSheet
         post={commentPost}
         visible={Boolean(commentPost)}
         onClose={() => setCommentPost(null)}
         onCommentAdded={onCommentAdded}
+      />
+      <FeedLikesSheet
+        post={likesPost}
+        visible={Boolean(likesPost)}
+        onClose={() => setLikesPost(null)}
       />
     </Screen>
   );

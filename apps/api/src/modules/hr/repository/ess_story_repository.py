@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 from modules.foundation.domain.value_objects import TenantContext
 from modules.hr.models.ess_story import (
     HrEssStory,
+    HrEssStoryHighlight,
+    HrEssStoryHighlightItem,
     HrEssStoryLike,
     HrEssStoryMention,
     HrEssStoryView,
@@ -200,6 +202,165 @@ class EssStoryRepository:
             ).all()
         )
 
+    def list_viewers(
+        self, *, story_id: UUID, limit: int = 100
+    ) -> list[HrEssStoryView]:
+        return list(
+            self._db.scalars(
+                select(HrEssStoryView)
+                .where(
+                    HrEssStoryView.story_id == story_id,
+                    HrEssStoryView.is_deleted.is_(False),
+                )
+                .order_by(HrEssStoryView.viewed_at.desc())
+                .limit(limit)
+            ).all()
+        )
+
+    def count_viewers(self, *, story_id: UUID) -> int:
+        return int(
+            self._db.scalar(
+                select(func.count())
+                .select_from(HrEssStoryView)
+                .where(
+                    HrEssStoryView.story_id == story_id,
+                    HrEssStoryView.is_deleted.is_(False),
+                )
+            )
+            or 0
+        )
+
+    def count_viewers_map(self, *, story_ids: list[UUID]) -> dict[UUID, int]:
+        if not story_ids:
+            return {}
+        rows = self._db.execute(
+            select(HrEssStoryView.story_id, func.count())
+            .where(
+                HrEssStoryView.story_id.in_(story_ids),
+                HrEssStoryView.is_deleted.is_(False),
+            )
+            .group_by(HrEssStoryView.story_id)
+        ).all()
+        return {story_id: int(count) for story_id, count in rows}
+
+    def story_ids_in_highlights(self, story_ids: list[UUID]) -> set[UUID]:
+        if not story_ids:
+            return set()
+        rows = self._db.scalars(
+            select(HrEssStoryHighlightItem.story_id).where(
+                HrEssStoryHighlightItem.story_id.in_(story_ids),
+                HrEssStoryHighlightItem.is_deleted.is_(False),
+            )
+        ).all()
+        return set(rows)
+
+    def get_story_any(self, ctx: TenantContext, story_id: UUID) -> HrEssStory | None:
+        """Include soft-deleted rows (needed for highlight media after expiry)."""
+        return self._db.scalar(
+            select(HrEssStory).where(
+                HrEssStory.id == story_id,
+                HrEssStory.tenant_id == ctx.tenant_id,
+            )
+        )
+
+    def add_highlight(self, row: HrEssStoryHighlight) -> HrEssStoryHighlight:
+        self._db.add(row)
+        self._db.flush()
+        return row
+
+    def get_highlight(
+        self, ctx: TenantContext, highlight_id: UUID
+    ) -> HrEssStoryHighlight | None:
+        return self._db.scalar(
+            select(HrEssStoryHighlight).where(
+                HrEssStoryHighlight.id == highlight_id,
+                HrEssStoryHighlight.tenant_id == ctx.tenant_id,
+                HrEssStoryHighlight.is_deleted.is_(False),
+            )
+        )
+
+    def list_highlights_for_owner(
+        self, ctx: TenantContext, *, company_id: UUID, owner_employee_id: UUID
+    ) -> list[HrEssStoryHighlight]:
+        return list(
+            self._db.scalars(
+                select(HrEssStoryHighlight)
+                .where(
+                    HrEssStoryHighlight.tenant_id == ctx.tenant_id,
+                    HrEssStoryHighlight.company_id == company_id,
+                    HrEssStoryHighlight.owner_employee_id == owner_employee_id,
+                    HrEssStoryHighlight.is_deleted.is_(False),
+                )
+                .order_by(
+                    HrEssStoryHighlight.sort_order.asc(),
+                    HrEssStoryHighlight.created_at.asc(),
+                )
+            ).all()
+        )
+
+    def add_highlight_item(
+        self, row: HrEssStoryHighlightItem
+    ) -> HrEssStoryHighlightItem:
+        self._db.add(row)
+        self._db.flush()
+        return row
+
+    def get_highlight_item_any(
+        self, *, highlight_id: UUID, story_id: UUID
+    ) -> HrEssStoryHighlightItem | None:
+        return self._db.scalar(
+            select(HrEssStoryHighlightItem).where(
+                HrEssStoryHighlightItem.highlight_id == highlight_id,
+                HrEssStoryHighlightItem.story_id == story_id,
+            )
+        )
+
+    def list_highlight_items(
+        self, *, highlight_id: UUID
+    ) -> list[HrEssStoryHighlightItem]:
+        return list(
+            self._db.scalars(
+                select(HrEssStoryHighlightItem)
+                .where(
+                    HrEssStoryHighlightItem.highlight_id == highlight_id,
+                    HrEssStoryHighlightItem.is_deleted.is_(False),
+                )
+                .order_by(
+                    HrEssStoryHighlightItem.sort_order.asc(),
+                    HrEssStoryHighlightItem.created_at.asc(),
+                )
+            ).all()
+        )
+
+    def count_highlight_items(self, *, highlight_id: UUID) -> int:
+        return int(
+            self._db.scalar(
+                select(func.count())
+                .select_from(HrEssStoryHighlightItem)
+                .where(
+                    HrEssStoryHighlightItem.highlight_id == highlight_id,
+                    HrEssStoryHighlightItem.is_deleted.is_(False),
+                )
+            )
+            or 0
+        )
+
+    def soft_delete_highlight(
+        self, row: HrEssStoryHighlight, *, deleted_by: UUID | None
+    ) -> None:
+        now = datetime.now(timezone.utc)
+        row.is_deleted = True
+        row.deleted_at = now
+        row.deleted_by = deleted_by
+        row.updated_by = deleted_by
+        items = self.list_highlight_items(highlight_id=row.id)
+        for item in items:
+            item.is_deleted = True
+            item.deleted_at = now
+            item.deleted_by = deleted_by
+            item.updated_by = deleted_by
+        self._db.flush()
+
     def expire_due(self, *, limit: int = 500) -> int:
         now = datetime.now(timezone.utc)
         rows = list(
@@ -213,10 +374,13 @@ class EssStoryRepository:
                 .limit(limit)
             ).all()
         )
+        keep = self.story_ids_in_highlights([r.id for r in rows])
         for row in rows:
             row.status = "expired"
-            row.is_deleted = True
-            row.deleted_at = now
+            # Keep highlighted stories readable on profile after the 24h tray window.
+            if row.id not in keep:
+                row.is_deleted = True
+                row.deleted_at = now
         if rows:
             self._db.flush()
         return len(rows)

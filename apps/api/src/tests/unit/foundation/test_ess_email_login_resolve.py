@@ -18,6 +18,7 @@ def _employee(*, emp_id=None, user_id=None, company_id=None, code="VPL5315"):
         id=emp_id or uuid4(),
         user_id=user_id,
         company_id=company_id or uuid4(),
+        branch_id=uuid4(),
         tenant_id=uuid4(),
         employee_code=code,
         first_name="Akshay",
@@ -99,12 +100,18 @@ def test_login_ess_scoped_company_still_used():
         must_change_password=False,
         failed_login_count=0,
     )
+    ess_cred = SimpleNamespace(
+        employee_id=emp.id,
+        password_hash="ess-hash",
+        must_change_password=False,
+    )
 
     db = MagicMock()
     db.scalar.side_effect = [
         company,  # OrgCompany
         emp,  # scoped MasterEmployee by email_lookup
         SimpleNamespace(date_of_birth=date(2003, 5, 10), is_deleted=False),  # profile
+        ess_cred,  # hr_ess_credential
     ]
     db.get.return_value = user
 
@@ -124,7 +131,7 @@ def test_login_ess_scoped_company_still_used():
             return_value="lookup-key",
         ),
         patch(
-            "modules.foundation.service.auth_service.PasswordHasher.verify_password",
+            "modules.ess.ess_credential_service.PasswordHasher.verify_password",
             return_value=True,
         ),
     ):
@@ -136,6 +143,8 @@ def test_login_ess_scoped_company_still_used():
 
     assert result["access_token"] == "t"
     resolve_spy.assert_not_called()
+    svc._issue_tokens.assert_called_once()
+    assert svc._issue_tokens.call_args.kwargs.get("must_change_password") is False
 
 
 def test_login_ess_mismatch_company_unique_email_succeeds():
@@ -154,17 +163,24 @@ def test_login_ess_mismatch_company_unique_email_succeeds():
         must_change_password=True,
         failed_login_count=0,
     )
+    ess_cred = SimpleNamespace(
+        employee_id=emp.id,
+        password_hash="ess-hash",
+        must_change_password=True,
+    )
 
     db = MagicMock()
-    # company, scoped email emp (None), then HR profile after unique-email resolve
-    db.scalar.side_effect = [company, None, profile]
+    # company, scoped email emp (None), profile, ess cred (None) then upsert path
+    db.scalar.side_effect = [company, None, profile, None]
     db.get.return_value = None
 
     svc = AuthService(db)
     svc._users = MagicMock()
     svc._users.get_active_by_email.return_value = None
     svc._resolve_ess_employee_by_unique_email = MagicMock(return_value=emp)
-    svc._issue_tokens = MagicMock(return_value={"access_token": "ok", "must_change_password": True})
+    svc._issue_tokens = MagicMock(
+        return_value={"access_token": "ok", "must_change_password": True}
+    )
 
     with (
         patch(
@@ -180,11 +196,19 @@ def test_login_ess_mismatch_company_unique_email_succeeds():
             return_value=True,
         ),
         patch(
-            "modules.foundation.service.auth_service.PasswordHasher.hash_password",
+            "modules.ess.ess_credential_service.PasswordHasher.hash_password",
             return_value="hashed",
         ),
         patch(
-            "modules.foundation.service.auth_service.SecUser",
+            "modules.ess.ess_credential_service.SecUser",
+            return_value=created_user,
+        ),
+        patch(
+            "modules.ess.ess_credential_service.EssCredentialService.upsert",
+            return_value=ess_cred,
+        ),
+        patch(
+            "modules.ess.ess_credential_service.EssCredentialService.ensure_portal_user",
             return_value=created_user,
         ),
     ):
@@ -196,6 +220,7 @@ def test_login_ess_mismatch_company_unique_email_succeeds():
 
     assert result["access_token"] == "ok"
     svc._resolve_ess_employee_by_unique_email.assert_called_once_with("akshay@vyuha.ai")
+    assert svc._issue_tokens.call_args.kwargs.get("must_change_password") is True
 
 
 def test_login_ess_unknown_email_fails():

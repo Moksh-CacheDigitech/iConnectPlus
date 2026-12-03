@@ -8,6 +8,8 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { Avatar } from "@/components/ui";
 import { IconPlus } from "@/components/icons";
+import { useEmployeeProfilePhotoUri } from "@/hooks/use-employee-profile-photo";
+import { useMyProfilePhotoUri } from "@/hooks/use-my-profile-photo";
 import { colors } from "@/theme/colors";
 import type { EssStoryTrayAuthor } from "@/types/api";
 
@@ -21,6 +23,7 @@ type Props = {
 export function StoriesTray({ authors, onOpenAuthor, onAddStory }: Props) {
   const mine = authors.find((a) => a.is_me);
   const others = authors.filter((a) => !a.is_me);
+  const myPhotoUri = useMyProfilePhotoUri();
 
   return (
     <View style={styles.wrap}>
@@ -34,6 +37,7 @@ export function StoriesTray({ authors, onOpenAuthor, onAddStory }: Props) {
           authorName={mine?.author_name ?? "You"}
           hasStory={Boolean(mine && mine.story_count > 0)}
           hasUnseen={Boolean(mine?.has_unseen)}
+          photoUri={myPhotoUri}
           isMe
           onPress={() => {
             if (mine && mine.story_count > 0) onOpenAuthor(mine);
@@ -42,12 +46,9 @@ export function StoriesTray({ authors, onOpenAuthor, onAddStory }: Props) {
           onAdd={onAddStory}
         />
         {others.map((a) => (
-          <StoryRing
+          <OtherStoryRing
             key={a.author_employee_id}
-            name={a.author_name.split(" ")[0] || a.author_name}
-            authorName={a.author_name}
-            hasStory
-            hasUnseen={a.has_unseen}
+            author={a}
             onPress={() => onOpenAuthor(a)}
           />
         ))}
@@ -56,11 +57,37 @@ export function StoriesTray({ authors, onOpenAuthor, onAddStory }: Props) {
   );
 }
 
+function OtherStoryRing({
+  author,
+  onPress,
+}: {
+  author: EssStoryTrayAuthor;
+  onPress: () => void;
+}) {
+  const photoUri = useEmployeeProfilePhotoUri({
+    employeeId: author.author_employee_id,
+    hasPhoto: author.has_profile_photo,
+    photoUrl: author.profile_photo_url,
+    updatedAt: author.profile_photo_updated_at,
+  });
+  return (
+    <StoryRing
+      name={author.author_name.split(" ")[0] || author.author_name}
+      authorName={author.author_name}
+      hasStory
+      hasUnseen={author.has_unseen}
+      photoUri={photoUri}
+      onPress={onPress}
+    />
+  );
+}
+
 function StoryRing({
   name,
   authorName,
   hasStory,
   hasUnseen,
+  photoUri,
   isMe,
   onPress,
   onAdd,
@@ -69,6 +96,7 @@ function StoryRing({
   authorName: string;
   hasStory: boolean;
   hasUnseen: boolean;
+  photoUri?: string | null;
   isMe?: boolean;
   onPress: () => void;
   onAdd?: () => void;
@@ -77,7 +105,7 @@ function StoryRing({
   // does not emit <button> inside <button>.
   const ringFace = (
     <View style={styles.avatarWrap}>
-      <Avatar name={authorName} size="md" />
+      <Avatar name={authorName} size="md" uri={photoUri} />
     </View>
   );
 

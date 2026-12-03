@@ -1,14 +1,16 @@
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { SubHeader } from "@/components/AppHeader";
 import { Button, ErrorBox, Screen, TextField } from "@/components/ui";
+import { useAuth } from "@/context/auth-context";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import { colors } from "@/theme/colors";
 
 export default function ChangePasswordScreen() {
   const router = useRouter();
+  const { me } = useAuth();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -19,8 +21,8 @@ export default function ChangePasswordScreen() {
   async function onSubmit() {
     setError(null);
     setOk(null);
-    if (next.length < 6) {
-      setError("New password must be at least 6 characters.");
+    if (next.length < 8) {
+      setError("New password must be at least 8 characters.");
       return;
     }
     if (next !== confirm) {
@@ -52,6 +54,10 @@ export default function ChangePasswordScreen() {
   return (
     <Screen scroll tabClearance header={<SubHeader title="Change password" />} contentStyle={styles.content}>
       <View style={styles.form}>
+        <Text style={styles.hint}>
+          This updates your iConnect+ app password only. Your ERP web login
+          password stays unchanged.
+        </Text>
         <TextField
           label="Current password"
           secureTextEntry
@@ -76,11 +82,29 @@ export default function ChangePasswordScreen() {
             <Text style={styles.okText}>{ok}</Text>
           </View>
         ) : null}
+        <Text style={styles.policyHint}>
+          Use 8+ characters with upper & lower case, a number, and a symbol.
+        </Text>
         <Button
           title="Update password"
           loading={loading}
           onPress={() => void onSubmit()}
         />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Forgot password — reset with email code"
+          onPress={() =>
+            router.push({
+              pathname: "/forgot-password",
+              params: me?.email ? { email: me.email } : undefined,
+            })
+          }
+          style={styles.forgotLink}
+        >
+          <Text style={styles.forgotText}>
+            Forgot current password? Reset with email OTP
+          </Text>
+        </Pressable>
       </View>
     </Screen>
   );
@@ -89,6 +113,18 @@ export default function ChangePasswordScreen() {
 const styles = StyleSheet.create({
   content: { paddingTop: 16 },
   form: { gap: 14 },
+  hint: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.onSurfaceVariant,
+    marginBottom: 2,
+  },
+  policyHint: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: colors.onSurfaceVariant,
+    marginTop: -4,
+  },
   okBox: {
     backgroundColor: "#ecfdf5",
     borderRadius: 12,
@@ -97,4 +133,6 @@ const styles = StyleSheet.create({
     borderColor: "rgba(0,125,85,0.2)",
   },
   okText: { color: "#007d55", fontWeight: "600", fontSize: 14 },
+  forgotLink: { alignItems: "center", paddingVertical: 6 },
+  forgotText: { fontSize: 14, fontWeight: "600", color: colors.primary },
 });

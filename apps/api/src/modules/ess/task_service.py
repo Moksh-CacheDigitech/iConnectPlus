@@ -18,6 +18,7 @@ from modules.ess.schemas import (
     EssTaskAssigneeItem,
     EssTaskCompleteBody,
     EssTaskCreate,
+    EssTaskDeclineBody,
     EssTaskEventItem,
     EssTaskItem,
     EssTaskMilestone,
@@ -59,8 +60,9 @@ ASSIGNEE_MILESTONES = (
     "completed",
 )
 
+# Proof submit only after work has started (accept alone does not start the timer).
 SUBMITTABLE_STATUSES = frozenset(
-    {"accepted", "started", "in_progress", "redo_requested"}
+    {"started", "in_progress", "redo_requested"}
 )
 
 
@@ -631,8 +633,8 @@ class EssTaskService:
         for person in people:
             row = self._assignees.create(
                 ctx,
-                company_id=me.company_id,
-                branch_id=me.branch_id,
+                company_id=person.company_id or me.company_id,
+                branch_id=person.branch_id or me.branch_id,
                 task_id=task.id,
                 employee_id=person.id,
                 status="assigned",
@@ -866,10 +868,12 @@ class EssTaskService:
                 existing.updated_by = ctx.user_id
                 row = existing
             else:
+                # Store assignee under the recipient's org entity so their
+                # company-scoped views stay consistent; list APIs are tenant-personal.
                 row = self._assignees.create(
                     ctx,
-                    company_id=task.company_id,
-                    branch_id=task.branch_id,
+                    company_id=person.company_id or task.company_id,
+                    branch_id=person.branch_id or task.branch_id,
                     task_id=task.id,
                     employee_id=person.id,
                     status="assigned",
@@ -1019,7 +1023,7 @@ class EssTaskService:
                     "title": title,
                     "body": body,
                     "kind": "task",
-                    "href": "/(tabs)/task",
+                    "href": f"/(tabs)/task?taskId={task_id}",
                     "task_id": str(task_id),
                     "tag": f"ess-task-{task_id}",
                 },
@@ -1035,6 +1039,7 @@ class EssTaskService:
         task_id: UUID,
         *,
         action: str,
+        reason: str | None = None,
     ) -> EssTaskItem:
         me = self.resolve_employee(ctx)
         task = self._tasks.get(ctx, task_id)
@@ -1048,35 +1053,53 @@ class EssTaskService:
         if action == "accept":
             if row.status != "assigned":
                 raise AppException("Only newly assigned tasks can be accepted")
-            # Accept starts the work timer immediately (Phase I product rule).
-            row.status = "started"
+            # Accept acknowledges the task; timer starts only on explicit Start work.
+            row.status = "accepted"
             row.responded_at = now
+            row.started_at = None
+            label, detail, event_type = (
+                "Accepted",
+                "Assignee accepted — waiting to start work",
+                "accepted",
+            )
+        elif action == "decline":
+            # Allow reject while assigned / accepted / actively working.
+            # Proof already submitted (pending_verification) uses verify/redo flow.
+            if row.status not in {
+                "assigned",
+                "accepted",
+                "started",
+                "in_progress",
+                "redo_requested",
+            }:
+                raise AppException(
+                    "Task cannot be rejected from the current state"
+                )
+            reason_text = (reason or "").strip()
+            if not reason_text:
+                raise AppException("Rejection reason is required")
+            row.status = "declined"
+            row.responded_at = now
+            row.review_note = reason_text
+            label, detail, event_type = (
+                "Rejected",
+                f"Assignee rejected the task: {reason_text}",
+                "declined",
+            )
+        elif action == "start":
+            if row.status != "accepted":
+                if row.status == "started":
+                    raise AppException("Work has already been started")
+                raise AppException("Accept the task before starting work")
+            row.status = "started"
             row.started_at = now
             if task.status == "open":
                 task.status = "in_progress"
             label, detail, event_type = (
-                "Accepted",
-                "Assignee accepted — work timer started",
-                "accepted",
+                "Started",
+                "Work started — timer running",
+                "started",
             )
-        elif action == "decline":
-            if row.status != "assigned":
-                raise AppException("Only newly assigned tasks can be declined")
-            row.status = "declined"
-            row.responded_at = now
-            label, detail, event_type = (
-                "Rejected",
-                "Assignee rejected the task",
-                "declined",
-            )
-        elif action == "start":
-            if row.status not in {"accepted", "started"}:
-                raise AppException("Accept the task before starting work")
-            row.status = "started"
-            row.started_at = row.started_at or now
-            if task.status == "open":
-                task.status = "in_progress"
-            label, detail, event_type = "Started", "Work started", "started"
         elif action == "progress":
             if row.status not in {"accepted", "started", "in_progress"}:
                 raise AppException("Task is not in a progressable state")
@@ -1109,6 +1132,10 @@ class EssTaskService:
         if action == "decline":
             creator = self._db.get(MasterEmployee, task.creator_employee_id)
             me_name = _display_name(me.first_name, me.last_name)
+            reason_text = (reason or "").strip()
+            body = f"{me_name} rejected “{task.title}”."
+            if reason_text:
+                body = f"{body} Reason: {reason_text}"
             self._notify_user(
                 ctx,
                 recipient_user_id=creator.user_id if creator else None,
@@ -1116,7 +1143,7 @@ class EssTaskService:
                 template_name="ESS Task Rejected",
                 event_type="ess.task.rejected",
                 title="Task rejected",
-                body=f"{me_name} rejected “{task.title}”.",
+                body=body,
                 task_id=task.id,
             )
 
@@ -1149,8 +1176,16 @@ class EssTaskService:
     def accept(self, ctx: TenantContext, task_id: UUID) -> EssTaskItem:
         return self._mutate_assignee(ctx, task_id, action="accept")
 
-    def decline(self, ctx: TenantContext, task_id: UUID) -> EssTaskItem:
-        return self._mutate_assignee(ctx, task_id, action="decline")
+    def decline(
+        self,
+        ctx: TenantContext,
+        task_id: UUID,
+        body: EssTaskDeclineBody | None = None,
+    ) -> EssTaskItem:
+        reason = body.reason if body is not None else None
+        return self._mutate_assignee(
+            ctx, task_id, action="decline", reason=reason
+        )
 
     def start(self, ctx: TenantContext, task_id: UUID) -> EssTaskItem:
         return self._mutate_assignee(ctx, task_id, action="start")

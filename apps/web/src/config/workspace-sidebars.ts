@@ -60,6 +60,7 @@ import {
   Percent,
   Play,
   Receipt,
+  ScanFace,
   ShoppingCart,
   Sigma,
   Smartphone,
@@ -112,8 +113,19 @@ export const WORKSPACE_SIDEBARS: readonly WorkspaceSidebarConfig[] = [
       },
       { title: "Feed moderation", href: "/employee-app/feed", icon: MessageSquare },
       { title: "Feature flags", href: "/employee-app/feature-flags", icon: Flag },
+      { title: "Face settings", href: "/employee-app/face-settings", icon: ScanFace },
       { title: "Device tokens", href: "/employee-app/device-tokens", icon: Smartphone },
       { title: "Integration", href: "/employee-app/integration", icon: KeyRound },
+    ],
+  },
+  {
+    moduleKey: "erp_users",
+    root: "/erp-users",
+    title: "ERP Users",
+    subtitle: "Sign-in · modules · export",
+    icon: Users,
+    items: [
+      { title: "Usage report", href: "/erp-users", icon: FileBarChart },
     ],
   },
   {

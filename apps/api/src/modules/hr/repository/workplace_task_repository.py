@@ -1,4 +1,11 @@
-"""HR workplace task repositories."""
+"""HR workplace task repositories.
+
+ESS workplace tasks are people-scoped within a tenant (assign/transfer across
+companies is allowed). Company/branch columns stay for audit, but personal
+inbox queries must not hide rows via org company filters — otherwise a
+transferred assignee gets the push/in-app notification and still sees an empty
+task list.
+"""
 
 from uuid import UUID, uuid4
 
@@ -19,12 +26,17 @@ class WorkplaceTaskRepository(HrScopedRepository):
     def __init__(self, db: Session) -> None:
         super().__init__(db)
 
+    @staticmethod
+    def _personal_scope(stmt, model, ctx: TenantContext):
+        """Tenant-only filter for ESS personal task inbox / detail access."""
+        return WorkplaceTaskRepository.apply_tenant_filter(stmt, model, ctx)
+
     def get(self, ctx: TenantContext, row_id: UUID) -> HrWorkplaceTask | None:
         stmt = select(HrWorkplaceTask).where(
             HrWorkplaceTask.id == row_id,
             HrWorkplaceTask.is_deleted.is_(False),
         )
-        stmt = self.apply_hr_filter(stmt, HrWorkplaceTask, ctx, branch_scoped=False)
+        stmt = self._personal_scope(stmt, HrWorkplaceTask, ctx)
         return self.db.scalar(stmt)
 
     def list_for_employee(
@@ -35,17 +47,18 @@ class WorkplaceTaskRepository(HrScopedRepository):
         scope: str = "all",
         limit: int = 50,
     ) -> list[HrWorkplaceTask]:
-        """scope: all | assigned | created"""
+        """scope: all | assigned | created | transferred"""
         limit = max(1, min(limit, 100))
         created_ids: set[UUID] = set()
         assigned_ids: set[UUID] = set()
+        transferred_ids: set[UUID] = set()
 
         if scope in {"all", "created"}:
             stmt = select(HrWorkplaceTask.id).where(
                 HrWorkplaceTask.is_deleted.is_(False),
                 HrWorkplaceTask.creator_employee_id == employee_id,
             )
-            stmt = self.apply_hr_filter(stmt, HrWorkplaceTask, ctx, branch_scoped=False)
+            stmt = self._personal_scope(stmt, HrWorkplaceTask, ctx)
             created_ids = set(self.db.scalars(stmt).all())
 
         if scope in {"all", "assigned"}:
@@ -64,12 +77,40 @@ class WorkplaceTaskRepository(HrScopedRepository):
                     HrWorkplaceTask.is_deleted.is_(False),
                 )
             )
-            stmt = self.apply_hr_filter(
-                stmt, HrWorkplaceTaskAssignee, ctx, branch_scoped=False
-            )
+            stmt = self._personal_scope(stmt, HrWorkplaceTaskAssignee, ctx)
             assigned_ids = set(self.db.scalars(stmt).all())
 
-        ids = created_ids | assigned_ids
+        if scope == "transferred":
+            # Active assignment that arrived via a transfer event (not original create).
+            stmt = (
+                select(HrWorkplaceTaskAssignee.task_id)
+                .join(
+                    HrWorkplaceTask,
+                    HrWorkplaceTask.id == HrWorkplaceTaskAssignee.task_id,
+                )
+                .join(
+                    HrWorkplaceTaskEvent,
+                    HrWorkplaceTaskEvent.assignee_id == HrWorkplaceTaskAssignee.id,
+                )
+                .where(
+                    HrWorkplaceTaskAssignee.employee_id == employee_id,
+                    HrWorkplaceTaskAssignee.is_deleted.is_(False),
+                    HrWorkplaceTaskAssignee.status.notin_(
+                        ("declined", "transferred")
+                    ),
+                    HrWorkplaceTask.is_deleted.is_(False),
+                    HrWorkplaceTaskEvent.is_deleted.is_(False),
+                    HrWorkplaceTaskEvent.event_type == "transferred",
+                )
+                .distinct()
+            )
+            stmt = self._personal_scope(stmt, HrWorkplaceTaskAssignee, ctx)
+            transferred_ids = set(self.db.scalars(stmt).all())
+
+        if scope == "transferred":
+            ids = transferred_ids
+        else:
+            ids = created_ids | assigned_ids
         if not ids:
             return []
         stmt = (
@@ -84,7 +125,7 @@ class WorkplaceTaskRepository(HrScopedRepository):
             )
             .limit(limit)
         )
-        stmt = self.apply_hr_filter(stmt, HrWorkplaceTask, ctx, branch_scoped=False)
+        stmt = self._personal_scope(stmt, HrWorkplaceTask, ctx)
         return list(self.db.scalars(stmt).all())
 
     def create(self, ctx: TenantContext, **fields) -> HrWorkplaceTask:
@@ -104,14 +145,16 @@ class WorkplaceTaskAssigneeRepository(HrScopedRepository):
     def __init__(self, db: Session) -> None:
         super().__init__(db)
 
+    @staticmethod
+    def _personal_scope(stmt, model, ctx: TenantContext):
+        return WorkplaceTaskAssigneeRepository.apply_tenant_filter(stmt, model, ctx)
+
     def get(self, ctx: TenantContext, row_id: UUID) -> HrWorkplaceTaskAssignee | None:
         stmt = select(HrWorkplaceTaskAssignee).where(
             HrWorkplaceTaskAssignee.id == row_id,
             HrWorkplaceTaskAssignee.is_deleted.is_(False),
         )
-        stmt = self.apply_hr_filter(
-            stmt, HrWorkplaceTaskAssignee, ctx, branch_scoped=False
-        )
+        stmt = self._personal_scope(stmt, HrWorkplaceTaskAssignee, ctx)
         return self.db.scalar(stmt)
 
     def get_for_employee(
@@ -122,9 +165,7 @@ class WorkplaceTaskAssigneeRepository(HrScopedRepository):
             HrWorkplaceTaskAssignee.employee_id == employee_id,
             HrWorkplaceTaskAssignee.is_deleted.is_(False),
         )
-        stmt = self.apply_hr_filter(
-            stmt, HrWorkplaceTaskAssignee, ctx, branch_scoped=False
-        )
+        stmt = self._personal_scope(stmt, HrWorkplaceTaskAssignee, ctx)
         return self.db.scalar(stmt)
 
     def list_for_tasks(
@@ -143,9 +184,7 @@ class WorkplaceTaskAssigneeRepository(HrScopedRepository):
                 HrWorkplaceTaskAssignee.id.asc(),
             )
         )
-        stmt = self.apply_hr_filter(
-            stmt, HrWorkplaceTaskAssignee, ctx, branch_scoped=False
-        )
+        stmt = self._personal_scope(stmt, HrWorkplaceTaskAssignee, ctx)
         out: dict[UUID, list[HrWorkplaceTaskAssignee]] = {}
         for row in self.db.scalars(stmt).all():
             out.setdefault(row.task_id, []).append(row)
@@ -181,6 +220,10 @@ class WorkplaceTaskEventRepository(HrScopedRepository):
     def __init__(self, db: Session) -> None:
         super().__init__(db)
 
+    @staticmethod
+    def _personal_scope(stmt, model, ctx: TenantContext):
+        return WorkplaceTaskEventRepository.apply_tenant_filter(stmt, model, ctx)
+
     def list_for_task(
         self, ctx: TenantContext, task_id: UUID
     ) -> list[HrWorkplaceTaskEvent]:
@@ -195,9 +238,7 @@ class WorkplaceTaskEventRepository(HrScopedRepository):
                 HrWorkplaceTaskEvent.id.asc(),
             )
         )
-        stmt = self.apply_hr_filter(
-            stmt, HrWorkplaceTaskEvent, ctx, branch_scoped=False
-        )
+        stmt = self._personal_scope(stmt, HrWorkplaceTaskEvent, ctx)
         return list(self.db.scalars(stmt).all())
 
     def create(self, ctx: TenantContext, **fields) -> HrWorkplaceTaskEvent:
@@ -217,14 +258,16 @@ class WorkplaceTaskProofRepository(HrScopedRepository):
     def __init__(self, db: Session) -> None:
         super().__init__(db)
 
+    @staticmethod
+    def _personal_scope(stmt, model, ctx: TenantContext):
+        return WorkplaceTaskProofRepository.apply_tenant_filter(stmt, model, ctx)
+
     def get(self, ctx: TenantContext, row_id: UUID) -> HrWorkplaceTaskProof | None:
         stmt = select(HrWorkplaceTaskProof).where(
             HrWorkplaceTaskProof.id == row_id,
             HrWorkplaceTaskProof.is_deleted.is_(False),
         )
-        stmt = self.apply_hr_filter(
-            stmt, HrWorkplaceTaskProof, ctx, branch_scoped=False
-        )
+        stmt = self._personal_scope(stmt, HrWorkplaceTaskProof, ctx)
         return self.db.scalar(stmt)
 
     def list_for_tasks(
@@ -243,9 +286,7 @@ class WorkplaceTaskProofRepository(HrScopedRepository):
                 HrWorkplaceTaskProof.id.asc(),
             )
         )
-        stmt = self.apply_hr_filter(
-            stmt, HrWorkplaceTaskProof, ctx, branch_scoped=False
-        )
+        stmt = self._personal_scope(stmt, HrWorkplaceTaskProof, ctx)
         out: dict[UUID, list[HrWorkplaceTaskProof]] = {}
         for row in self.db.scalars(stmt).all():
             out.setdefault(row.task_id, []).append(row)
@@ -265,9 +306,7 @@ class WorkplaceTaskProofRepository(HrScopedRepository):
                 HrWorkplaceTaskProof.id.asc(),
             )
         )
-        stmt = self.apply_hr_filter(
-            stmt, HrWorkplaceTaskProof, ctx, branch_scoped=False
-        )
+        stmt = self._personal_scope(stmt, HrWorkplaceTaskProof, ctx)
         return list(self.db.scalars(stmt).all())
 
     def create(self, ctx: TenantContext, **fields) -> HrWorkplaceTaskProof:

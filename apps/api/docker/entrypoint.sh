@@ -44,6 +44,14 @@ if [ -z "${CELERY_BROKER_URL:-}" ]; then
   export CELERY_BROKER_URL="amqp://${RABBITMQ_USER:-erp}:${RABBITMQ_PASSWORD:-erp_change_me}@rabbitmq:5672//"
 fi
 
+# ESS face models (YuNet + SFace) — download once into /app/var (persisted volume).
+if [ "${BOOTSTRAP_FACE_MODELS:-true}" = "true" ]; then
+  echo "Ensuring ESS face models under /app/var/face-models…"
+  if ! python scripts/bootstrap_face_models.py; then
+    echo "WARNING: face model bootstrap failed — selfie enroll/punch match will be unavailable until models exist." >&2
+  fi
+fi
+
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
   # Store-review Neon: greenfield alembic from 0001 breaks on live-metadata
   # early revisions (cross-schema FKs). Bootstrap ORM + stamp instead.

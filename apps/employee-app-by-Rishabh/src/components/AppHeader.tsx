@@ -3,6 +3,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { IconBack, IconBell } from "@/components/icons";
 import { Avatar } from "@/components/ui/Avatar";
+import { useMyProfilePhotoUri } from "@/hooks/use-my-profile-photo";
 import { colors } from "@/theme/colors";
 import { GUTTER, HEADER_HEIGHT, text } from "@/theme/tokens";
 
@@ -52,6 +53,7 @@ export function AppHeader({
   unreadCount?: number;
 }) {
   const router = useRouter();
+  const photoUri = useMyProfilePhotoUri();
 
   return (
     <View style={styles.header}>
@@ -62,7 +64,7 @@ export function AppHeader({
           onPress={() => router.push("/(tabs)/profile")}
           style={({ pressed }) => [pressed && styles.pressed]}
         >
-          <Avatar name={name ?? ""} size="sm" ring />
+          <Avatar name={name ?? ""} size="sm" ring uri={photoUri} />
         </Pressable>
         <Text style={styles.brandTitle} numberOfLines={1}>
           {title}
@@ -90,6 +92,7 @@ export function SubHeader({
   onBack?: () => void;
 }) {
   const router = useRouter();
+  const photoUri = useMyProfilePhotoUri();
 
   function goBack() {
     if (onBack) return onBack();
@@ -119,7 +122,7 @@ export function SubHeader({
             accessibilityLabel="Open profile"
             onPress={() => router.push("/(tabs)/profile")}
           >
-            <Avatar name={name} size="sm" ring />
+            <Avatar name={name} size="sm" ring uri={photoUri} />
           </Pressable>
         ) : (
           <NotificationBell count={unreadCount} />

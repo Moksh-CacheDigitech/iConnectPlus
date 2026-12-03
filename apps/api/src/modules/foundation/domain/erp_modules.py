@@ -15,6 +15,7 @@ ERP_MODULE_KEYS: tuple[str, ...] = (
     "crm",
     "hr",
     "employee_app",
+    "erp_users",
     "payroll",
     "recruitment",
     "projects",

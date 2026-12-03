@@ -1,10 +1,10 @@
-import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 import { View } from "react-native";
 import { ForceUpdateScreen } from "@/components/ForceUpdateScreen";
 import { SoftUpdateBanner } from "@/components/SoftUpdateBanner";
+import { Stack } from "@/components/nav/Stack";
 import { WebDeviceFrame } from "@/components/WebDeviceFrame";
 import { AuthProvider, useAuth } from "@/context/auth-context";
 import { useEasUpdates } from "@/hooks/use-eas-updates";
@@ -12,6 +12,7 @@ import { useForceUpdate } from "@/hooks/use-force-update";
 import { usePwa } from "@/hooks/use-pwa";
 import { usePushRegistration } from "@/hooks/use-push-registration";
 import { warmEssApi } from "@/lib/api-warmup";
+import { stackScreenOptions } from "@/navigation/screenOptions";
 import { colors } from "@/theme/colors";
 
 export { ErrorBoundary } from "expo-router";
@@ -60,16 +61,17 @@ function RootNavigator() {
           onDismiss={forceUpdate.dismissSoft}
         />
       ) : null}
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-        <Stack.Screen name="index" />
-        <Stack.Screen name="splash" />
+      <Stack screenOptions={stackScreenOptions}>
+        <Stack.Screen name="index" options={{ animation: "fade" }} />
+        <Stack.Screen name="splash" options={{ animation: "fade" }} />
         <Stack.Screen name="privacy" />
         <Stack.Screen name="terms" />
         <Stack.Screen name="data-deletion" />
-        <Stack.Screen name="lock" />
-        <Stack.Screen name="login" />
-        <Stack.Screen name="force-change-password" />
-        <Stack.Screen name="face-verify" />
+        <Stack.Screen name="lock" options={{ animation: "fade" }} />
+        <Stack.Screen name="login" options={{ animation: "fade" }} />
+        <Stack.Screen name="forgot-password" options={{ animation: "fade" }} />
+        <Stack.Screen name="force-change-password" options={{ animation: "fade" }} />
+        <Stack.Screen name="face-verify" options={{ animation: "fade" }} />
         <Stack.Screen name="approvals" />
         <Stack.Screen name="notifications" />
         <Stack.Screen name="announcements" />
@@ -84,7 +86,11 @@ function RootNavigator() {
         <Stack.Screen name="support" />
         <Stack.Screen name="rooms" />
         <Stack.Screen name="assets" />
-        <Stack.Screen name="(tabs)" />
+        <Stack.Screen
+          name="feed-profile/[employeeId]"
+          options={{ animation: "slide_from_right" }}
+        />
+        <Stack.Screen name="(tabs)" options={{ animation: "fade" }} />
       </Stack>
     </View>
   );

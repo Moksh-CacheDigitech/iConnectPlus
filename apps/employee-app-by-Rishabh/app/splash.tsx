@@ -8,6 +8,10 @@ import {
   isBiometricUnlockEnabled,
   isSessionUnlocked,
 } from "@/lib/biometric";
+import {
+  hrefForPostAuthDecision,
+  resolvePostAuthRouteAsync,
+} from "@/lib/post-auth-route";
 import { colors } from "@/theme/colors";
 
 const SPLASH_MS = 1400;
@@ -31,13 +35,16 @@ export default function SplashScreen() {
             next = "/force-change-password";
           } else {
             const biometricsEnabled = await isBiometricUnlockEnabled();
-            next =
-              biometricsEnabled && !isSessionUnlocked()
-                ? "/lock"
-                : "/(tabs)/feed";
+            if (biometricsEnabled && !isSessionUnlocked()) {
+              next = "/lock";
+            } else {
+              const decision = await resolvePostAuthRouteAsync({});
+              if (cancelled) return;
+              next = hrefForPostAuthDecision(decision);
+            }
           }
         }
-        router.replace(next);
+        if (!cancelled) router.replace(next);
       })();
     }, SPLASH_MS);
 

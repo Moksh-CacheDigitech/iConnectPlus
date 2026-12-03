@@ -10,7 +10,12 @@ export function resolveEssNotificationHref(
     if (href.startsWith("/leave")) return "/(tabs)/leave";
     if (href.startsWith("/payslip")) return "/(tabs)/payslips";
     if (href.startsWith("/attendance")) return "/(tabs)/attendance";
-    if (href.startsWith("/home")) return "/(tabs)/feed";
+    if (href.startsWith("/(tabs)/task") || href.startsWith("/task")) {
+      return href.startsWith("/(tabs)/task")
+        ? href
+        : href.replace(/^\/task/, "/(tabs)/task");
+    }
+    if (href.startsWith("/home") || href.startsWith("/feed")) return "/(tabs)/feed";
     if (href.startsWith("/notifications")) return "/notifications";
     if (href.startsWith("/performance")) return "/performance";
     if (href.startsWith("/training")) return "/training";
@@ -18,6 +23,7 @@ export function resolveEssNotificationHref(
   }
 
   const kind = (n.kind || "").toLowerCase();
+  if (kind.includes("task") || kind.includes("workplace")) return "/(tabs)/task";
   if (kind.includes("approv") || kind === "manager") return "/approvals";
   if (kind.includes("leave") || kind === "compoff" || kind === "on_duty") {
     return "/(tabs)/leave";
@@ -32,6 +38,15 @@ export function resolveEssNotificationHref(
     kind.includes("regular")
   ) {
     return "/(tabs)/attendance";
+  }
+  if (
+    kind.includes("feed") ||
+    kind.includes("story") ||
+    kind === "ess_feed_post" ||
+    kind === "ess_story" ||
+    kind === "ess_story_mention"
+  ) {
+    return "/(tabs)/feed";
   }
   if (kind.includes("announce") || kind === "event") return "/announcements";
   if (kind.includes("document")) return "/documents";

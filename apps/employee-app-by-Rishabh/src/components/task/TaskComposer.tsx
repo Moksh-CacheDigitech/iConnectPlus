@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import {
+  useEffect,
+  useState,
+} from "react";
 import {
   FlatList,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,7 +12,10 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Button } from "@/components/ui";
+import {
+  AppModal,
+  Button,
+} from "@/components/ui";
 import { IconClose } from "@/components/icons";
 import { DeadlineDateTimePicker } from "@/components/task/DeadlineDateTimePicker";
 import { ApiClientError } from "@/services/api-client";
@@ -135,7 +140,7 @@ export function TaskComposer({ visible, onClose, onCreated }: Props) {
   }
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={close}>
+    <AppModal visible={visible} animationType="slide" onRequestClose={close}>
       <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
         <View style={styles.top}>
           <Pressable onPress={close} hitSlop={10} disabled={busy}>
@@ -283,7 +288,7 @@ export function TaskComposer({ visible, onClose, onCreated }: Props) {
           />
         </ScrollView>
       </View>
-    </Modal>
+    </AppModal>
   );
 }
 

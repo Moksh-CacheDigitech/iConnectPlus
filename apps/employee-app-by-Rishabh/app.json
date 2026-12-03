@@ -119,14 +119,14 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "The app uses the camera to capture an attendance selfie, verify your face at login, and scan asset barcodes.",
+          "cameraPermission": "The app uses the camera to capture profile and attendance selfies, verify your face at login, and scan asset barcodes.",
           "photosPermission": "The app lets you choose and crop photos or short videos for the workplace feed, and upload documents or profile images."
         }
       ],
       [
         "expo-camera",
         {
-          "cameraPermission": "The app uses the camera to scan asset barcodes and QR codes.",
+          "cameraPermission": "The app uses the camera for profile selfies, face verification, attendance capture, and scanning asset barcodes or QR codes.",
           "recordAudioAndroid": false
         }
       ],

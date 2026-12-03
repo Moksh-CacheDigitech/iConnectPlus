@@ -986,6 +986,13 @@ export const erpModules: ErpModule[] = [
         listable: false,
       },
       {
+        key: "face-settings",
+        title: "Face settings",
+        description: "Attendance face match, liveness, and replay controls",
+        apiPath: "/ess/admin/face-settings",
+        listable: false,
+      },
+      {
         key: "device-tokens",
         title: "Device tokens",
         description: "Registered push tokens",
@@ -996,6 +1003,24 @@ export const erpModules: ErpModule[] = [
         title: "Integration",
         description: "HRMS pull API key",
         apiPath: "/ess/admin/integration",
+        listable: false,
+      },
+    ],
+  },
+  {
+    key: "erp_users",
+    title: "ERP Users",
+    description:
+      "Unique sign-in activity across ERP web and ESS mobile, with assigned modules and Excel export.",
+    href: "/erp-users",
+    group: "operations",
+    icon: "shield",
+    resources: [
+      {
+        key: "activity-report",
+        title: "Usage report",
+        description: "Who signed in, who did not, and which modules they hold",
+        apiPath: "/users/activity-report",
         listable: false,
       },
     ],

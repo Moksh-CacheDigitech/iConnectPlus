@@ -1,5 +1,7 @@
 """Attendance service."""
 
+from datetime import date, datetime
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -9,6 +11,9 @@ from modules.foundation.domain.value_objects import TenantContext
 from modules.platform.compat.audit_facade import PlatformAuditFacade
 from modules.hr.adapters.master_data_port import HrMasterDataAdapter
 from modules.hr.domain.enums import AttendanceRecordStatus
+from modules.hr.repository.attendance_punch_event_repository import (
+    AttendancePunchEventRepository,
+)
 from modules.hr.repository.attendance_repository import AttendanceRepository
 from modules.hr.service.attendance_policy_apply import AttendancePolicyApplyService
 from modules.hr.service.engines import AttendanceEngine
@@ -18,6 +23,7 @@ from modules.hr.service.hr_scope_validator import HrScopeValidator
 class AttendanceService:
     def __init__(self, db: Session) -> None:
         self._repo = AttendanceRepository(db)
+        self._punch_events = AttendancePunchEventRepository(db)
         self._scope = HrScopeValidator(db)
         self._engine = AttendanceEngine()
         self._master = HrMasterDataAdapter(db)
@@ -87,3 +93,71 @@ class AttendanceService:
             performed_by=ctx.user_id,
         )
         return updated
+
+    def record_punch_event(
+        self,
+        ctx: TenantContext,
+        *,
+        branch_id: UUID,
+        employee_id: UUID,
+        company_id: UUID,
+        attendance_id: UUID | None,
+        punch_action: str,
+        punched_at: datetime,
+        latitude: float | Decimal | None = None,
+        longitude: float | Decimal | None = None,
+        client_platform: str | None = None,
+        client_channel: str = "ess_app",
+        capture_mode: str = "none",
+        face_match_score: Decimal | None = None,
+        source: str = "mobile",
+    ):
+        """Append one punch history row (GPS + platform). Does not mutate day totals."""
+        cid = self._scope.resolve_company_id(ctx, company_id)
+        self._scope.validate_branch_access(ctx, branch_id)
+        self._master.get_employee(ctx, employee_id)
+        action = (punch_action or "").strip().lower()
+        if action not in {"check_in", "check_out"}:
+            raise ValueError("punch_action must be check_in or check_out")
+        platform = (client_platform or "").strip().lower() or None
+        if platform is not None and platform not in {"ios", "android", "web"}:
+            platform = "web" if platform in {"pwa", "browser"} else None
+        mode = (capture_mode or "none").strip().lower()
+        if mode not in {"face_match", "none"}:
+            mode = "none"
+        lat = Decimal(str(latitude)) if latitude is not None else None
+        lng = Decimal(str(longitude)) if longitude is not None else None
+        return self._punch_events.create(
+            ctx,
+            company_id=cid,
+            branch_id=branch_id,
+            employee_id=employee_id,
+            attendance_id=attendance_id,
+            punch_action=action,
+            punched_at=punched_at,
+            latitude=lat,
+            longitude=lng,
+            client_platform=platform,
+            client_channel=(client_channel or "ess_app")[:30],
+            capture_mode=mode,
+            face_match_score=face_match_score,
+            source=(source or "mobile")[:30],
+        )
+
+    def list_punch_events(
+        self,
+        ctx: TenantContext,
+        *,
+        company_id: UUID | None = None,
+        employee_id: UUID,
+        from_date: date | None = None,
+        to_date: date | None = None,
+    ):
+        cid = self._scope.resolve_company_id(ctx, company_id)
+        return self._punch_events.list_for_employee(
+            ctx,
+            company_id=cid,
+            employee_id=employee_id,
+            from_date=from_date,
+            to_date=to_date,
+        )

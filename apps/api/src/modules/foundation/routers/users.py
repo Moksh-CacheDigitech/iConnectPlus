@@ -1,9 +1,11 @@
 """User router."""
 
+from datetime import date
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from database.session import get_db
@@ -20,6 +22,8 @@ from modules.foundation.schemas import (
     HrmsUserProfileResponse,
     ModuleAccessRequest,
     TemporaryPasswordResponse,
+    UserActivityItemResponse,
+    UserActivityReportResponse,
     UserCreateRequest,
     UserModulesResponse,
     UserModulesUpdateRequest,
@@ -31,10 +35,17 @@ from modules.foundation.service.hrms_integration_settings_service import (
 )
 from modules.foundation.service.hrms_user_profile_service import HrmsUserProfileService
 from modules.foundation.service.module_access_service import ModuleAccessService
+from modules.foundation.service.user_activity_service import UserActivityService
 from modules.foundation.service.user_service import UserService
 from shared.schemas import APIResponse
 
 router = APIRouter(prefix="/users", tags=["Users"])
+
+
+def _default_month_bounds() -> tuple[date, date]:
+    today = date.today()
+    start = today.replace(day=1)
+    return start, today
 
 
 @router.get("", response_model=APIResponse[list[UserResponse]])
@@ -45,6 +56,115 @@ def list_users(
     return APIResponse(
         message="Users retrieved",
         data=UserService(db).list_user_responses(ctx.tenant_id),
+    )
+
+
+@router.get(
+    "/activity-report",
+    response_model=APIResponse[UserActivityReportResponse],
+)
+def user_activity_report(
+    ctx: Annotated[
+        TenantContext, Depends(require_permission("erp_users.activity:read"))
+    ],
+    db: Annotated[Session, Depends(get_db)],
+    from_date: Annotated[date | None, Query()] = None,
+    to_date: Annotated[date | None, Query()] = None,
+    signed_in: Annotated[str | None, Query()] = None,
+    channel: Annotated[str | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
+    q: Annotated[str | None, Query()] = None,
+    module_key: Annotated[str | None, Query()] = None,
+    sort_by: Annotated[str, Query()] = "name",
+    sort_dir: Annotated[str, Query()] = "asc",
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=500)] = 50,
+) -> APIResponse[UserActivityReportResponse]:
+    default_from, default_to = _default_month_bounds()
+    report = UserActivityService(db).report(
+        ctx,
+        from_date=from_date or default_from,
+        to_date=to_date or default_to,
+        signed_in=signed_in,
+        channel=channel,
+        status=status,
+        q=q,
+        module_key=module_key,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        page=page,
+        page_size=page_size,
+    )
+    return APIResponse(
+        message="User activity report",
+        data=UserActivityReportResponse(
+            items=[
+                UserActivityItemResponse(
+                    user_id=row.user_id,
+                    email=row.email,
+                    display_name=row.display_name,
+                    status=row.status,
+                    user_type=row.user_type,
+                    last_login_at=row.last_login_at,
+                    module_keys=row.module_keys,
+                    module_count=row.module_count,
+                    signed_in_in_period=row.signed_in_in_period,
+                    login_count=row.login_count,
+                    erp_login_count=row.erp_login_count,
+                    ess_login_count=row.ess_login_count,
+                    unknown_login_count=row.unknown_login_count,
+                    first_login_in_period=row.first_login_in_period,
+                    last_login_in_period=row.last_login_in_period,
+                )
+                for row in report.items
+            ],
+            total=report.total,
+            signed_in_count=report.signed_in_count,
+            not_signed_in_count=report.not_signed_in_count,
+            from_date=report.from_date,
+            to_date=report.to_date,
+        ),
+    )
+
+
+@router.get("/activity-report/export.xlsx")
+def user_activity_report_export(
+    ctx: Annotated[
+        TenantContext, Depends(require_permission("erp_users.activity:read"))
+    ],
+    db: Annotated[Session, Depends(get_db)],
+    from_date: Annotated[date | None, Query()] = None,
+    to_date: Annotated[date | None, Query()] = None,
+    signed_in: Annotated[str | None, Query()] = None,
+    channel: Annotated[str | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
+    q: Annotated[str | None, Query()] = None,
+    module_key: Annotated[str | None, Query()] = None,
+    sort_by: Annotated[str, Query()] = "name",
+    sort_dir: Annotated[str, Query()] = "asc",
+) -> Response:
+    default_from, default_to = _default_month_bounds()
+    payload = UserActivityService(db).export_xlsx(
+        ctx,
+        from_date=from_date or default_from,
+        to_date=to_date or default_to,
+        signed_in=signed_in,
+        channel=channel,
+        status=status,
+        q=q,
+        module_key=module_key,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
+    filename = f"erp-users-activity-{default_from.isoformat()}.xlsx"
+    if from_date:
+        filename = f"erp-users-activity-{from_date.isoformat()}.xlsx"
+    return Response(
+        content=payload,
+        media_type=(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ),
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

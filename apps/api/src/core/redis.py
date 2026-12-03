@@ -248,3 +248,85 @@ class SessionStore:
         except RedisError as exc:
             logger.warning("Redis unavailable for has_user_avatar_miss: %s", exc)
             return False
+
+    # -- ERP web password reset (link token) ---------------------------------
+
+    def set_password_reset(
+        self, token: str, user_id: UUID, *, ttl_seconds: int = 1800
+    ) -> None:
+        try:
+            self._client.setex(
+                f"auth:password_reset:{token}",
+                ttl_seconds,
+                str(user_id),
+            )
+        except RedisError as exc:
+            logger.error("Redis unavailable for set_password_reset: %s", exc)
+            raise RedisUnavailableException(
+                "Password reset temporarily unavailable"
+            ) from exc
+
+    def pop_password_reset(self, token: str) -> UUID | None:
+        key = f"auth:password_reset:{token}"
+        try:
+            raw = cast(str | None, self._client.get(key))
+            if raw is None:
+                return None
+            self._client.delete(key)
+            return UUID(raw)
+        except (RedisError, ValueError) as exc:
+            logger.error("Redis unavailable for pop_password_reset: %s", exc)
+            raise RedisUnavailableException(
+                "Password reset temporarily unavailable"
+            ) from exc
+
+    # -- ESS mobile password reset (email OTP) -------------------------------
+
+    def set_ess_password_otp(
+        self,
+        *,
+        employee_id: UUID,
+        payload: dict[str, Any],
+        ttl_seconds: int = 600,
+    ) -> None:
+        try:
+            self._client.setex(
+                f"auth:ess_password_otp:{employee_id}",
+                ttl_seconds,
+                json.dumps(payload),
+            )
+        except RedisError as exc:
+            logger.error("Redis unavailable for set_ess_password_otp: %s", exc)
+            raise RedisUnavailableException(
+                "Password reset temporarily unavailable"
+            ) from exc
+
+    def get_ess_password_otp(self, employee_id: UUID) -> dict[str, Any] | None:
+        try:
+            raw = cast(
+                str | None, self._client.get(f"auth:ess_password_otp:{employee_id}")
+            )
+            if raw is None:
+                return None
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+        except RedisError as exc:
+            logger.error("Redis unavailable for get_ess_password_otp: %s", exc)
+            raise RedisUnavailableException(
+                "Password reset temporarily unavailable"
+            ) from exc
+
+    def delete_ess_password_otp(self, employee_id: UUID) -> None:
+        try:
+            self._client.delete(f"auth:ess_password_otp:{employee_id}")
+        except RedisError as exc:
+            logger.warning("Redis unavailable for delete_ess_password_otp: %s", exc)
+
+    def set_ess_otp_cooldown(self, employee_id: UUID, *, ttl_seconds: int = 60) -> bool:
+        """Return True if cooldown was set (allowed to send); False if still cooling down."""
+        key = f"auth:ess_password_otp_cd:{employee_id}"
+        try:
+            return bool(self._client.set(key, "1", nx=True, ex=ttl_seconds))
+        except RedisError as exc:
+            logger.warning("Redis unavailable for set_ess_otp_cooldown: %s", exc)
+            return True

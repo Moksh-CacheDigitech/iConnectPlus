@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppHeader } from "@/components/AppHeader";
 import { TaskComposer } from "@/components/task/TaskComposer";
@@ -27,12 +27,13 @@ import { TAB_CLEARANCE } from "@/theme/tokens";
 import { formatDateTime } from "@/utils/datetime";
 import type { EssTaskItem } from "@/types/api";
 
-type Scope = "all" | "assigned" | "created";
+type Scope = "all" | "assigned" | "created" | "transferred";
 
 /** Workplace tasks — assign, accept (starts timer), proof, verify. */
 export default function TaskScreen() {
   const { me } = useAuth();
   const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ taskId?: string | string[] }>();
   const listBottomPad = TAB_CLEARANCE + Math.max(0, insets.bottom);
   const [scope, setScope] = useState<Scope>("all");
   const [tasks, setTasks] = useState<EssTaskItem[]>([]);
@@ -41,6 +42,15 @@ export default function TaskScreen() {
   const [error, setError] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const raw = params.taskId;
+    const id = Array.isArray(raw) ? raw[0] : raw;
+    if (id) {
+      setScope("assigned");
+      setDetailId(id);
+    }
+  }, [params.taskId]);
 
   const load = useCallback(async (opts?: { soft?: boolean }) => {
     if (!opts?.soft) setLoading(true);
@@ -88,6 +98,7 @@ export default function TaskScreen() {
             ["all", "All"],
             ["assigned", "Assigned to me"],
             ["created", "Created by me"],
+            ["transferred", "Transferred to me"],
           ] as const
         ).map(([key, label]) => (
           <Pressable
@@ -131,7 +142,7 @@ export default function TaskScreen() {
           ListEmptyComponent={
             <EmptyState
               title="No tasks yet"
-              description="Assign work to anyone in the company or to a department manager. Assignees accept to start the timer, then submit proof for your review."
+              description="Assign work to anyone in the company or to a department manager. Assignees accept, start work when ready, then submit proof for your review."
               icon={<IconTask size={28} color={colors.primary} />}
             />
           }

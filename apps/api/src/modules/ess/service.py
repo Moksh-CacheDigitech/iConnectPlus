@@ -214,8 +214,11 @@ class EssService:
         pending_approvals_count = (
             self.count_pending_approvals(ctx) if can_approve_team_leave else 0
         )
-        user = self._db.get(SecUser, ctx.user_id)
-        must_change_password = bool(user and getattr(user, "must_change_password", False))
+        from modules.ess.ess_credential_service import EssCredentialService
+
+        must_change_password = EssCredentialService(self._db).must_change_password(
+            emp.id
+        )
         pending_policy_count = self._compliance().pending_policy_count(ctx)
         is_ess_admin = ess_role == "admin"
 
@@ -235,6 +238,12 @@ class EssService:
             manager = self._db.get(MasterEmployee, manager_id)
             if manager and not getattr(manager, "is_deleted", False):
                 manager_name = f"{manager.first_name} {manager.last_name}".strip()
+
+        profile = self._profiles.get_orm_by_employee_id(ctx, emp.id)
+        photo_uri = getattr(profile, "profile_photo_storage_uri", None) if profile else None
+        photo_updated = (
+            getattr(profile, "profile_photo_updated_at", None) if profile else None
+        )
 
         return EssMeResponse(
             employee_id=emp.id,
@@ -262,6 +271,8 @@ class EssService:
             pending_policy_count=pending_policy_count,
             is_ess_admin=is_ess_admin,
             admin_use_web_portal=is_ess_admin,
+            has_profile_photo=bool(photo_uri),
+            profile_photo_updated_at=photo_updated,
         )
 
     def update_me(self, ctx: TenantContext, *, mobile: str | None = None) -> EssMeResponse:
@@ -277,6 +288,333 @@ class EssService:
 
             EmployeeService(self._db).update_employee(ctx, emp.id, **fields)
         return self.get_me(ctx)
+
+    def _face_runtime(self, ctx: TenantContext):
+        from modules.ess.face_settings import resolve_face_settings
+
+        return resolve_face_settings(self._db, ctx.tenant_id)
+
+    def check_face_preview(
+        self,
+        ctx: TenantContext,
+        *,
+        image_base64: str,
+        challenge_id: str | None = None,
+        session_token: str | None = None,
+    ) -> tuple[bool, int | None]:
+        """Detect face in a probe frame for live selfie UX. Does not store anything.
+
+        When challenge_id + session_token are provided, stamps the live camera
+        session so submit can prove the in-app camera was used.
+        """
+        from modules.ess.face_capture_challenge import stamp_live_probe
+        from modules.ess.face_match import FaceMatchUnavailableError, face_present
+        from modules.ess.face_utils import _decode_image_bytes
+
+        emp = self.resolve_employee(ctx)
+        face_cfg = self._face_runtime(ctx)
+        try:
+            raw = _decode_image_bytes(image_base64)
+        except ValueError as exc:
+            raise AppException(str(exc)) from exc
+        if len(raw) > 2 * 1024 * 1024:
+            raise AppException("Preview image too large")
+        try:
+            found = face_present(raw)
+        except FaceMatchUnavailableError as exc:
+            raise AppException(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise AppException(f"Face preview failed ({exc})") from exc
+
+        probe_count: int | None = None
+        if found and challenge_id and session_token:
+            probe_count = stamp_live_probe(
+                tenant_id=ctx.tenant_id,
+                employee_id=emp.id,
+                challenge_id=challenge_id,
+                session_token=session_token,
+                capture_security=face_cfg.capture_security,
+            )
+        return found, probe_count
+
+    def create_face_capture_challenge(
+        self, ctx: TenantContext, *, purpose: str
+    ):
+        from modules.ess.face_capture_challenge import issue_challenge
+        from modules.ess.schemas import EssFaceCaptureChallengeResponse
+
+        emp = self.resolve_employee(ctx)
+        face_cfg = self._face_runtime(ctx)
+        purpose_norm = (purpose or "").strip().lower()
+        if purpose_norm not in {"enroll", "punch", "verify"}:
+            raise AppException("purpose must be enroll, punch, or verify")
+        # Attendance / login verify: camera + 1:1 match only (no pose challenge).
+        # Enroll may still use capture_security when enabled in settings.
+        secured = (
+            face_cfg.capture_security if purpose_norm == "enroll" else False
+        )
+        chal = issue_challenge(
+            tenant_id=ctx.tenant_id,
+            employee_id=emp.id,
+            user_id=ctx.user_id,
+            purpose=purpose_norm,  # type: ignore[arg-type]
+            capture_security=secured,
+            challenge_ttl_seconds=face_cfg.challenge_ttl_seconds,
+            min_live_probes=face_cfg.min_live_probes if secured else 0,
+        )
+        return EssFaceCaptureChallengeResponse(
+            challenge_id=chal.challenge_id,
+            nonce=chal.nonce,
+            session_token=chal.session_token,
+            purpose=chal.purpose,
+            instruction=chal.instruction,
+            instruction_text=chal.instruction_text,
+            expires_in_seconds=chal.expires_in_seconds,
+            min_live_probes=chal.min_live_probes,
+            capture_security_enabled=secured,
+        )
+
+    def _require_live_capture(
+        self,
+        ctx: TenantContext,
+        emp,
+        *,
+        purpose: str,
+        image_base64: str,
+        image_base64_prev: str | None,
+        challenge_id: str | None,
+        nonce: str | None,
+        session_token: str | None,
+        reject_enrolled_fingerprint: bool = False,
+        enrolled_fingerprint: str | None = None,
+        face_cfg=None,
+    ) -> tuple[bytes, str]:
+        """Challenge + pose/motion liveness + replay binding. Returns (raw, fingerprint)."""
+        from modules.ess.face_capture_challenge import (
+            assert_fingerprint_not_replayed,
+            consume_challenge,
+        )
+        from modules.ess.face_liveness import (
+            is_near_enrolled_fingerprint,
+            verify_capture_liveness,
+        )
+        from modules.ess.face_match import (
+            FaceMatchUnavailableError,
+            FaceNotDetectedError,
+            require_quality_face,
+        )
+        from modules.ess.face_utils import _decode_image_bytes, image_fingerprint
+
+        cfg = face_cfg or self._face_runtime(ctx)
+        try:
+            raw = _decode_image_bytes(image_base64)
+            fp = image_fingerprint(image_base64)
+        except ValueError as exc:
+            raise AppException(str(exc)) from exc
+
+        # Punch/verify product path: live camera image + face match only.
+        purpose_norm = (purpose or "").strip().lower()
+        match_only = purpose_norm in {"punch", "verify"} or not cfg.capture_security
+
+        if match_only:
+            # Soft gate: enrollment/match path already requires a detectable face.
+            try:
+                require_quality_face(raw, strict=False)
+            except FaceNotDetectedError as exc:
+                raise AppException(str(exc)) from exc
+            except FaceMatchUnavailableError as exc:
+                raise AppException(str(exc)) from exc
+            return raw, fp
+
+        instruction = consume_challenge(
+            tenant_id=ctx.tenant_id,
+            employee_id=emp.id,
+            user_id=ctx.user_id,
+            purpose=purpose,  # type: ignore[arg-type]
+            challenge_id=challenge_id,
+            nonce=nonce,
+            session_token=session_token,
+            capture_security=cfg.capture_security,
+            min_live_probes=cfg.min_live_probes,
+        )
+        if not image_base64_prev:
+            raise ForbiddenException(
+                "Live dual-frame capture required. Use the in-app camera."
+            )
+        try:
+            prev_raw = _decode_image_bytes(image_base64_prev)
+        except ValueError as exc:
+            raise AppException(str(exc)) from exc
+
+        try:
+            verify_capture_liveness(
+                instruction=instruction,
+                primary_bytes=raw,
+                secondary_bytes=prev_raw,
+                motion_min_hamming=cfg.motion_min_hamming,
+                motion_min_center_delta=cfg.motion_min_center_delta,
+                pose_yaw_threshold=cfg.pose_yaw_threshold,
+                pose_pitch_threshold=cfg.pose_pitch_threshold,
+            )
+            if cfg.strict_quality_gate:
+                require_quality_face(raw, strict=True)
+        except FaceNotDetectedError as exc:
+            raise AppException(str(exc)) from exc
+        except FaceMatchUnavailableError as exc:
+            raise AppException(str(exc)) from exc
+        except ValueError as exc:
+            raise ForbiddenException(str(exc)) from exc
+
+        from modules.ess.review_demo import is_review_demo_employee
+
+        review_demo = is_review_demo_employee(emp)
+        if (
+            reject_enrolled_fingerprint
+            and not review_demo
+            and is_near_enrolled_fingerprint(
+                enrolled_fingerprint,
+                fp,
+                max_hamming=cfg.enrolled_fp_max_hamming,
+            )
+        ):
+            raise ForbiddenException(
+                "Punch selfie looks like your saved profile photo file. "
+                "Capture a fresh live photo from the camera."
+            )
+
+        if not review_demo:
+            assert_fingerprint_not_replayed(
+                tenant_id=ctx.tenant_id,
+                employee_id=emp.id,
+                fingerprint=fp,
+                capture_security=cfg.capture_security,
+                replay_ttl_seconds=cfg.replay_ttl_seconds,
+            )
+        return raw, fp
+
+    def upload_profile_photo(
+        self,
+        ctx: TenantContext,
+        *,
+        image_base64: str,
+        file_name: str | None = None,
+        challenge_id: str | None = None,
+        nonce: str | None = None,
+        session_token: str | None = None,
+        image_base64_prev: str | None = None,
+    ) -> EssMeResponse:
+        """Save a centered-face selfie and enroll face embedding (fail if no face)."""
+        from modules.ess.face_match import (
+            FaceMatchUnavailableError,
+            FaceNotDetectedError,
+            build_embedding_store,
+            embed_face_bytes,
+        )
+        from modules.ess.profile_photo_storage import save_profile_photo_bytes
+
+        emp = self.resolve_employee(ctx)
+        profile = self._profile_orm(ctx, emp)
+        face_cfg = self._face_runtime(ctx)
+        raw, fp = self._require_live_capture(
+            ctx,
+            emp,
+            purpose="enroll",
+            image_base64=image_base64,
+            image_base64_prev=image_base64_prev,
+            challenge_id=challenge_id,
+            nonce=nonce,
+            session_token=session_token,
+            face_cfg=face_cfg,
+        )
+
+        try:
+            embedding = embed_face_bytes(raw)
+        except FaceNotDetectedError as exc:
+            raise AppException(str(exc)) from exc
+        except FaceMatchUnavailableError as exc:
+            raise AppException(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 — surface OpenCV/runtime faults to the app
+            raise AppException(
+                f"Could not enroll face from selfie ({exc})"
+            ) from exc
+
+        existing = getattr(profile, "face_embedding", None)
+        store = build_embedding_store(
+            existing,
+            embedding,
+            fingerprint=fp,
+            max_templates=face_cfg.max_templates,
+        )
+
+        name = (file_name or "selfie.jpg").strip() or "selfie.jpg"
+        if "." not in name:
+            name = f"{name}.jpg"
+
+        uri, content_type, _size = save_profile_photo_bytes(
+            company_id=emp.company_id,
+            employee_id=emp.id,
+            file_name=name,
+            raw=raw,
+        )
+        now = datetime.now(timezone.utc)
+        self._profiles.update(
+            ctx,
+            profile.id,
+            profile_photo_storage_uri=uri,
+            profile_photo_content_type=content_type,
+            profile_photo_updated_at=now,
+            face_auth_fingerprint=fp,
+            face_embedding=store,
+            face_embedding_updated_at=now,
+            face_auth_enabled=True,
+        )
+        return self.get_me(ctx)
+
+    def resolve_profile_photo_download(self, ctx: TenantContext):
+        from modules.ess.profile_photo_storage import load_profile_photo_download
+
+        emp = self.resolve_employee(ctx)
+        profile = self._profile_orm(ctx, emp)
+        uri = getattr(profile, "profile_photo_storage_uri", None)
+        if not uri:
+            raise NotFoundException("Profile photo not found")
+        return load_profile_photo_download(
+            uri,
+            content_type=getattr(profile, "profile_photo_content_type", None),
+        )
+
+    def resolve_colleague_profile_photo_download(
+        self, ctx: TenantContext, employee_id: UUID
+    ):
+        """Same-company ESS selfie — visible on iConnect+ profiles / feed avatars."""
+        from sqlalchemy import select
+
+        from modules.ess.profile_photo_storage import load_profile_photo_download
+        from modules.hr.models.employee_profile import HrEmployeeProfile
+        from modules.master_data.models.employee import MasterEmployee
+
+        me = self.resolve_employee(ctx)
+        target = self._db.get(MasterEmployee, employee_id)
+        if (
+            target is None
+            or target.is_deleted
+            or target.tenant_id != ctx.tenant_id
+            or target.company_id != me.company_id
+        ):
+            raise NotFoundException("Profile photo not found")
+        profile = self._db.scalar(
+            select(HrEmployeeProfile).where(
+                HrEmployeeProfile.employee_id == target.id,
+                HrEmployeeProfile.is_deleted.is_(False),
+            )
+        )
+        uri = getattr(profile, "profile_photo_storage_uri", None) if profile else None
+        if not uri:
+            raise NotFoundException("Profile photo not found")
+        return load_profile_photo_download(
+            uri,
+            content_type=getattr(profile, "profile_photo_content_type", None),
+        )
 
     def get_hrms_profile(self, ctx: TenantContext, *, refresh: bool = False) -> HrmsUserProfileResponse:
         """Caller's profile + leave balances from the remote HRMS configured by the tenant admin."""
@@ -398,25 +736,84 @@ class EssService:
         emp = self.resolve_employee(ctx)
         rule = self._att_rules.get_active(ctx, emp.company_id)
         profile = self._profiles.get_orm_by_employee_id(ctx, emp.id)
-        face_enrolled = bool(getattr(profile, "face_auth_fingerprint", None))
-        face_enabled = bool(getattr(profile, "face_auth_enabled", False))
-        selfie = bool(rule and getattr(rule, "ess_selfie_required", False))
-        face_punch = bool(rule and getattr(rule, "ess_face_at_punch_required", False))
+        face_enrolled = self._is_face_enrolled(profile)
         from core.config import settings
 
-        if settings.ess_store_review_mode:
+        face_cfg = self._face_runtime(ctx)
+        threshold = face_cfg.match_threshold
+        secured = face_cfg.capture_security
+        from modules.ess.review_demo import is_review_demo_employee
+
+        # Review demo users keep real face-match gates so QA can retest N times.
+        # Global store-review mode still relaxes geofence / face for other accounts.
+        if settings.ess_store_review_mode and not is_review_demo_employee(emp):
             return EssPunchPolicyResponse(
                 geofence_required=False,
                 selfie_required=False,
                 face_at_punch_required=False,
                 face_enrolled=False,
+                face_match_threshold=threshold,
+                enrollment_required_message=None,
+                capture_security_enabled=False,
+            )
+        enroll_msg = None
+        if not face_enrolled:
+            enroll_msg = (
+                "Upload a clear profile selfie first (Profile → tap photo). "
+                "Attendance requires face match against your enrolled selfie."
             )
         return EssPunchPolicyResponse(
-            geofence_required=bool(rule and rule.geofence_required),
-            selfie_required=selfie,
-            face_at_punch_required=face_punch or face_enabled,
+            geofence_required=(
+                False
+                if is_review_demo_employee(emp)
+                else bool(rule and rule.geofence_required)
+            ),
+            selfie_required=True,
+            face_at_punch_required=True,
             face_enrolled=face_enrolled,
+            face_match_threshold=threshold,
+            enrollment_required_message=enroll_msg,
+            capture_security_enabled=secured,
         )
+
+    @staticmethod
+    def _is_face_enrolled(profile) -> bool:
+        if profile is None:
+            return False
+        # Keep this import-light: punch-policy must not require numpy/OpenCV at import time.
+        uri = getattr(profile, "profile_photo_storage_uri", None)
+        if not uri:
+            return False
+        raw = getattr(profile, "face_embedding", None)
+        if raw is None:
+            return False
+        if isinstance(raw, list):
+            if raw and isinstance(raw[0], (int, float)):
+                return len(raw) >= 64
+            return any(
+                (isinstance(item, list) and len(item) >= 64)
+                or (
+                    isinstance(item, dict)
+                    and isinstance(item.get("embedding"), list)
+                    and len(item["embedding"]) >= 64
+                )
+                for item in raw
+            )
+        if isinstance(raw, dict):
+            templates = raw.get("templates")
+            if isinstance(templates, list):
+                return any(
+                    (isinstance(item, list) and len(item) >= 64)
+                    or (
+                        isinstance(item, dict)
+                        and isinstance(item.get("embedding"), list)
+                        and len(item["embedding"]) >= 64
+                    )
+                    for item in templates
+                )
+            emb = raw.get("embedding")
+            return isinstance(emb, list) and len(emb) >= 64
+        return False
 
     def _approved_wfh_today(self, ctx: TenantContext, emp, day: date) -> bool:
         from modules.hr.service.wfh_service import WfhRequestService
@@ -424,9 +821,17 @@ class EssService:
         rows = WfhRequestService(self._db).list(ctx, emp.company_id)
         return WfhRequestService.is_approved_wfh_day(rows, emp.id, day)
 
-    def _validate_punch_image(self, ctx: TenantContext, body: EssPunchRequest | None, policy) -> str | None:
-        """Returns selfie fingerprint hash when image provided / required."""
-        from modules.ess.face_utils import fingerprints_match, image_fingerprint
+    def _validate_punch_image(
+        self, ctx: TenantContext, body: EssPunchRequest | None, policy
+    ) -> tuple[str | None, Decimal | None]:
+        """Validate punch selfie. Returns (legacy_hash, face_match_score). Fail-closed."""
+        from modules.ess.face_capture_challenge import (
+            bump_match_fail_streak,
+            clear_match_fail_streak,
+            record_near_miss,
+        )
+        from modules.ess.face_match import FaceMatchUnavailableError, compare_faces
+        from modules.ess.profile_photo_storage import load_profile_photo_download
 
         image = body.image_base64 if body else None
         need_selfie = policy.selfie_required
@@ -434,18 +839,144 @@ class EssService:
         if (need_selfie or need_face) and not image:
             raise AppException("Camera capture required for punch")
         if not image:
-            return None
+            return None, None
+
+        emp = self.resolve_employee(ctx)
+        profile = self._profiles.get_orm_by_employee_id(ctx, emp.id)
+        face_cfg = self._face_runtime(ctx)
+
+        if need_face and not self._is_face_enrolled(profile):
+            raise AppException(
+                policy.enrollment_required_message
+                or "Upload a profile selfie before punching attendance"
+            )
+
+        enrolled_fp = (
+            getattr(profile, "face_auth_fingerprint", None) if profile else None
+        )
+        # Attendance gate is 1:1 match vs enrolled selfie — do not reject
+        # captures that "look like" the profile photo (same person is expected).
+        probe_raw, fp = self._require_live_capture(
+            ctx,
+            emp,
+            purpose="punch",
+            image_base64=image,
+            image_base64_prev=getattr(body, "image_base64_prev", None) if body else None,
+            challenge_id=getattr(body, "challenge_id", None) if body else None,
+            nonce=getattr(body, "nonce", None) if body else None,
+            session_token=getattr(body, "session_token", None) if body else None,
+            reject_enrolled_fingerprint=False,
+            enrolled_fingerprint=enrolled_fp if isinstance(enrolled_fp, str) else None,
+            face_cfg=face_cfg,
+        )
+
+        if not need_face:
+            return fp, None
+
+        uri = getattr(profile, "profile_photo_storage_uri", None)
         try:
-            fp = image_fingerprint(image)
-        except ValueError as exc:
+            download = load_profile_photo_download(
+                uri,
+                content_type=getattr(profile, "profile_photo_content_type", None),
+            )
+            if download.content is not None:
+                enrolled_raw = download.content
+            elif download.path:
+                from pathlib import Path as _Path
+
+                enrolled_raw = _Path(download.path).read_bytes()
+            else:
+                raise NotFoundException("Enrolled profile photo missing")
+        except AppException:
+            raise
+        except NotFoundException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise AppException(
+                "Could not load enrolled profile selfie for face match"
+            ) from exc
+
+        # Also reject exact/near reuse of recent punch hashes (DB).
+        # Review demo accounts may retest the same camera setup many times.
+        from modules.ess.review_demo import is_review_demo_employee
+
+        if not is_review_demo_employee(emp):
+            self._reject_recent_attendance_selfie_replay(
+                ctx, emp, fp, max_hamming=face_cfg.recent_punch_fp_max_hamming
+            )
+
+        emb = getattr(profile, "face_embedding", None)
+        try:
+            result = compare_faces(
+                enrolled_raw,
+                probe_raw,
+                enrolled_embedding=emb,
+                threshold=face_cfg.match_threshold,
+            )
+        except FaceMatchUnavailableError as exc:
             raise AppException(str(exc)) from exc
-        if need_face and policy.face_enrolled:
-            emp = self.resolve_employee(ctx)
-            profile = self._profiles.get_orm_by_employee_id(ctx, emp.id)
-            stored = getattr(profile, "face_auth_fingerprint", None)
-            if stored and not fingerprints_match(stored, fp):
-                raise ForbiddenException("Face does not match enrolled profile")
-        return fp
+
+        if not result.enrolled_face_found:
+            raise AppException(
+                "Enrolled selfie has no detectable face. Re-upload your profile photo."
+            )
+        if not result.probe_face_found:
+            raise AppException(
+                "No face detected in punch selfie. Center your face in the circle and retry."
+            )
+        score = Decimal(str(round(result.similarity, 4)))
+        thr = face_cfg.match_threshold
+        if not result.matched:
+            if result.similarity >= face_cfg.near_miss_floor:
+                record_near_miss(
+                    tenant_id=ctx.tenant_id,
+                    employee_id=emp.id,
+                    score=result.similarity,
+                    threshold=thr,
+                    action="punch",
+                )
+            streak = bump_match_fail_streak(
+                tenant_id=ctx.tenant_id, employee_id=emp.id
+            )
+            hint = ""
+            if streak >= face_cfg.reenroll_fail_streak:
+                hint = (
+                    " Multiple failures detected — re-upload a clearer profile selfie "
+                    "(Profile → photo) if your appearance changed."
+                )
+            raise ForbiddenException(
+                "Face does not match. "
+                f"Score {result.similarity:.0%} is below the "
+                f"{thr:.0%} attendance threshold. "
+                f"Center your face with good lighting and try again.{hint}"
+            )
+        clear_match_fail_streak(tenant_id=ctx.tenant_id, employee_id=emp.id)
+        return fp, score
+
+    def _reject_recent_attendance_selfie_replay(
+        self,
+        ctx: TenantContext,
+        emp,
+        fingerprint: str,
+        *,
+        max_hamming: int = 8,
+    ) -> None:
+        from modules.ess.face_utils import fingerprints_match
+
+        rows = [
+            row
+            for row in self._attendance.list(ctx, emp.company_id, employee_id=emp.id)
+        ][:14]
+        for row in rows:
+            for attr in ("check_in_selfie_hash", "check_out_selfie_hash"):
+                stored = getattr(row, attr, None)
+                if stored and fingerprints_match(
+                    stored, fingerprint, max_hamming=max_hamming
+                ):
+                    raise ForbiddenException(
+                        "This selfie matches a recent attendance capture. "
+                        "Take a new live photo."
+                    )
 
     def _geofence_locations(self, ctx: TenantContext, emp: EmployeeEntity) -> list[OrgLocation]:
         stmt = select(OrgLocation).where(
@@ -586,6 +1117,78 @@ class EssService:
             fields["attendance_status"] = "half_day"
         return fields
 
+    def _record_punch_event(
+        self,
+        ctx: TenantContext,
+        emp,
+        *,
+        attendance_id,
+        punch_action: str,
+        punched_at,
+        latitude: float | None,
+        longitude: float | None,
+        client_platform: str | None,
+        capture_mode: str,
+        face_score: Decimal | None,
+        source: str,
+    ) -> None:
+        self._attendance.record_punch_event(
+            ctx,
+            branch_id=emp.branch_id,
+            employee_id=emp.id,
+            company_id=emp.company_id,
+            attendance_id=attendance_id,
+            punch_action=punch_action,
+            punched_at=punched_at,
+            latitude=latitude,
+            longitude=longitude,
+            client_platform=client_platform,
+            client_channel="ess_app",
+            capture_mode=capture_mode,
+            face_match_score=face_score,
+            source=source,
+        )
+
+    def list_punch_events(
+        self,
+        ctx: TenantContext,
+        *,
+        from_date: date | None = None,
+        to_date: date | None = None,
+    ):
+        from modules.ess.schemas import EssPunchEventResponse
+
+        emp = self.resolve_employee(ctx)
+        rows = self._attendance.list_punch_events(
+            ctx,
+            company_id=emp.company_id,
+            employee_id=emp.id,
+            from_date=from_date,
+            to_date=to_date,
+        )
+        out: list[EssPunchEventResponse] = []
+        for row in rows:
+            lat = getattr(row, "latitude", None)
+            lng = getattr(row, "longitude", None)
+            score = getattr(row, "face_match_score", None)
+            out.append(
+                EssPunchEventResponse(
+                    id=row.id,
+                    attendance_id=getattr(row, "attendance_id", None),
+                    punch_action=row.punch_action,
+                    punched_at=row.punched_at,
+                    latitude=float(lat) if lat is not None else None,
+                    longitude=float(lng) if lng is not None else None,
+                    client_platform=getattr(row, "client_platform", None),
+                    client_channel=getattr(row, "client_channel", None) or "ess_app",
+                    capture_mode=getattr(row, "capture_mode", None) or "none",
+                    face_match_score=float(score) if score is not None else None,
+                    source=row.source,
+                    employee_id=row.employee_id,
+                )
+            )
+        return out
+
     def punch(
         self,
         ctx: TenantContext,
@@ -598,11 +1201,14 @@ class EssService:
         local_now = _business_now()
         today = local_now.date()
         policy = self.get_punch_policy(ctx)
-        selfie_hash = self._validate_punch_image(ctx, body, policy)
+        selfie_hash, face_score = self._validate_punch_image(ctx, body, policy)
 
         wfh_day = self._approved_wfh_today(ctx, emp, today)
         latitude = body.latitude if body else None
         longitude = body.longitude if body else None
+        client_platform = (
+            getattr(body, "client_platform", None) if body else None
+        )
         if not wfh_day:
             self._validate_geofence(ctx, emp, latitude, longitude)
 
@@ -613,6 +1219,21 @@ class EssService:
             geo_fields["longitude"] = Decimal(str(longitude))
 
         punch_source = "web" if wfh_day else "mobile"
+        capture_mode = (
+            "face_match"
+            if (
+                policy.face_at_punch_required
+                or policy.selfie_required
+                or face_score is not None
+            )
+            else "none"
+        )
+        check_in_face_fields: dict = {}
+        if face_score is not None:
+            check_in_face_fields["check_in_face_match_score"] = face_score
+        check_out_face_fields: dict = {}
+        if face_score is not None:
+            check_out_face_fields["check_out_face_match_score"] = face_score
 
         shift = self._resolve_shift(ctx, emp, today)
         check_in_fields = self._check_in_status_fields(
@@ -620,6 +1241,24 @@ class EssService:
         )
         if wfh_day:
             check_in_fields["attendance_status"] = "work_from_home"
+
+        def _emit(action: str, attendance_row) -> EssPunchResponse:
+            self._record_punch_event(
+                ctx,
+                emp,
+                attendance_id=getattr(attendance_row, "id", None),
+                punch_action=action,
+                punched_at=now_utc,
+                latitude=latitude,
+                longitude=longitude,
+                client_platform=client_platform,
+                capture_mode=capture_mode,
+                face_score=face_score,
+                source=punch_source,
+            )
+            return EssPunchResponse(
+                action=action, attendance=_attendance_response(attendance_row)
+            )
 
         rows = [
             row
@@ -637,12 +1276,11 @@ class EssService:
                 total_hours=None,
                 source=punch_source,
                 check_in_selfie_hash=selfie_hash,
+                **check_in_face_fields,
                 **check_in_fields,
                 **geo_fields,
             )
-            return EssPunchResponse(
-                action="check_in", attendance=_attendance_response(created)
-            )
+            return _emit("check_in", created)
 
         current = rows[0]
         if getattr(current, "status", None) == "locked":
@@ -653,13 +1291,11 @@ class EssService:
             # Store-review staging / App Review demo accounts: let reviewers
             # re-open a session after checkout so Check In → Check Out can be
             # demonstrated more than once per day.
-            review_emails = {
-                "review.employee@iconnectplus.in",
-                "review.manager@iconnectplus.in",
-            }
-            email = (getattr(emp, "email", None) or "").strip().lower()
+            from modules.ess.review_demo import is_review_demo_employee
+
             allow_repunch = (
-                app_settings.ess_store_review_mode or email in review_emails
+                app_settings.ess_store_review_mode
+                or is_review_demo_employee(emp)
             )
             if allow_repunch:
                 reopened = self._attendance.update(
@@ -671,12 +1307,11 @@ class EssService:
                     source=punch_source,
                     check_in_selfie_hash=selfie_hash,
                     status="recorded",
+                    **check_in_face_fields,
                     **check_in_fields,
                     **geo_fields,
                 )
-                return EssPunchResponse(
-                    action="check_in", attendance=_attendance_response(reopened)
-                )
+                return _emit("check_in", reopened)
             raise ConflictException("Already checked out for today")
 
         check_in = getattr(current, "check_in_at", None)
@@ -688,12 +1323,11 @@ class EssService:
                 total_hours=None,
                 source=punch_source,
                 check_in_selfie_hash=selfie_hash,
+                **check_in_face_fields,
                 **check_in_fields,
                 **geo_fields,
             )
-            return EssPunchResponse(
-                action="check_in", attendance=_attendance_response(updated_in)
-            )
+            return _emit("check_in", updated_in)
 
         total_hours = compute_total_hours(check_in, now_utc)
         checkout_fields = self._check_out_ot_fields(
@@ -710,14 +1344,13 @@ class EssService:
             check_out_at=now_utc,
             total_hours=total_hours,
             check_out_selfie_hash=selfie_hash,
+            **check_out_face_fields,
             **checkout_fields,
             **geo_fields,
         )
         self._maybe_credit_holiday_compoff(ctx, emp, today, updated)
         self._maybe_credit_ot_compoff(ctx, emp, today, updated)
-        return EssPunchResponse(
-            action="check_out", attendance=_attendance_response(updated)
-        )
+        return _emit("check_out", updated)
 
     def _maybe_credit_holiday_compoff(self, ctx: TenantContext, emp, today: date, attendance_row) -> None:
         """If employee worked (checked out) on a published holiday, credit 1 Comp Off day."""
@@ -1805,67 +2438,142 @@ class EssService:
 
         emp = self.resolve_employee(ctx)
         profile = self._profile_orm(ctx, emp)
-        fp = getattr(profile, "face_auth_fingerprint", None)
         enabled = bool(getattr(profile, "face_auth_enabled", False))
-        enrolled = bool(fp)
+        enrolled = self._is_face_enrolled(profile)
+        # Login never re-prompts for face once enrolled — live match is
+        # attendance-only. Keep the field for API compat / security UI.
         return EssFaceStatusResponse(
             enrolled=enrolled,
             enabled=enabled,
-            verification_required=enabled and enrolled,
+            verification_required=False,
         )
 
-    def face_enroll(self, ctx: TenantContext, image_base64: str, *, enable: bool = True):
-        from modules.ess.face_utils import image_fingerprint
+    def face_enroll(
+        self,
+        ctx: TenantContext,
+        image_base64: str,
+        *,
+        enable: bool = True,
+        challenge_id: str | None = None,
+        nonce: str | None = None,
+        session_token: str | None = None,
+        image_base64_prev: str | None = None,
+    ):
+        """Enroll face embedding (stores profile selfie + embedding)."""
         from modules.ess.schemas import EssFaceStatusResponse
 
-        emp = self.resolve_employee(ctx)
-        profile = self._profile_orm(ctx, emp)
-        try:
-            fp = image_fingerprint(image_base64)
-        except ValueError as exc:
-            raise AppException(str(exc)) from exc
-        self._profiles.update(
+        self.upload_profile_photo(
             ctx,
-            profile.id,
-            face_auth_fingerprint=fp,
-            face_auth_enabled=enable,
+            image_base64=image_base64,
+            file_name="face-enroll.jpg",
+            challenge_id=challenge_id,
+            nonce=nonce,
+            session_token=session_token,
+            image_base64_prev=image_base64_prev,
         )
+        if not enable:
+            emp = self.resolve_employee(ctx)
+            profile = self._profile_orm(ctx, emp)
+            self._profiles.update(ctx, profile.id, face_auth_enabled=False)
+        status = self.face_status(ctx)
         return EssFaceStatusResponse(
-            enrolled=True,
-            enabled=enable,
-            verification_required=enable,
+            enrolled=status.enrolled,
+            enabled=enable and status.enrolled,
+            verification_required=False,
         )
 
-    def face_verify(self, ctx: TenantContext, image_base64: str):
-        from modules.ess.face_utils import fingerprints_match, image_fingerprint
+    def face_verify(
+        self,
+        ctx: TenantContext,
+        image_base64: str,
+        *,
+        challenge_id: str | None = None,
+        nonce: str | None = None,
+        session_token: str | None = None,
+        image_base64_prev: str | None = None,
+    ):
+        from modules.ess.face_match import (
+            FaceMatchUnavailableError,
+            compare_faces,
+        )
+        from modules.ess.profile_photo_storage import load_profile_photo_download
         from modules.ess.schemas import EssFaceVerifyResponse
 
         emp = self.resolve_employee(ctx)
         profile = self._profile_orm(ctx, emp)
-        stored = getattr(profile, "face_auth_fingerprint", None)
-        if not stored or not getattr(profile, "face_auth_enabled", False):
-            return EssFaceVerifyResponse(verified=True, message="Face verification not required")
+        if not getattr(profile, "face_auth_enabled", False) or not self._is_face_enrolled(
+            profile
+        ):
+            return EssFaceVerifyResponse(
+                verified=True, message="Face verification not required"
+            )
+
+        face_cfg = self._face_runtime(ctx)
+        enrolled_fp = getattr(profile, "face_auth_fingerprint", None)
+        probe_raw, _fp = self._require_live_capture(
+            ctx,
+            emp,
+            purpose="verify",
+            image_base64=image_base64,
+            image_base64_prev=image_base64_prev,
+            challenge_id=challenge_id,
+            nonce=nonce,
+            session_token=session_token,
+            reject_enrolled_fingerprint=False,
+            enrolled_fingerprint=enrolled_fp if isinstance(enrolled_fp, str) else None,
+            face_cfg=face_cfg,
+        )
+
+        uri = getattr(profile, "profile_photo_storage_uri", None)
+        download = load_profile_photo_download(
+            uri,
+            content_type=getattr(profile, "profile_photo_content_type", None),
+        )
+        if download.content is not None:
+            enrolled_raw = download.content
+        elif download.path:
+            from pathlib import Path as _Path
+
+            enrolled_raw = _Path(download.path).read_bytes()
+        else:
+            raise AppException("Enrolled profile photo missing")
+
+        emb = getattr(profile, "face_embedding", None)
         try:
-            candidate = image_fingerprint(image_base64)
-        except ValueError as exc:
+            result = compare_faces(
+                enrolled_raw,
+                probe_raw,
+                enrolled_embedding=emb,
+                threshold=face_cfg.match_threshold,
+            )
+        except FaceMatchUnavailableError as exc:
             raise AppException(str(exc)) from exc
-        if fingerprints_match(stored, candidate):
-            return EssFaceVerifyResponse(verified=True, message="Face verified")
-        raise ForbiddenException("Face does not match the enrolled profile")
+
+        if result.matched:
+            return EssFaceVerifyResponse(
+                verified=True,
+                message=f"Face verified ({result.similarity:.0%} match)",
+            )
+        thr = face_cfg.match_threshold
+        raise ForbiddenException(
+            "Face does not match. "
+            f"Score {result.similarity:.0%} is below the "
+            f"{thr:.0%} threshold. Try again with better lighting."
+        )
 
     def face_set_enabled(self, ctx: TenantContext, enabled: bool):
         from modules.ess.schemas import EssFaceStatusResponse
 
         emp = self.resolve_employee(ctx)
         profile = self._profile_orm(ctx, emp)
-        if enabled and not getattr(profile, "face_auth_fingerprint", None):
-            raise AppException("Enroll your face before enabling verification")
+        if enabled and not self._is_face_enrolled(profile):
+            raise AppException("Upload a profile selfie before enabling verification")
         self._profiles.update(ctx, profile.id, face_auth_enabled=enabled)
-        enrolled = bool(getattr(profile, "face_auth_fingerprint", None))
+        enrolled = self._is_face_enrolled(profile)
         return EssFaceStatusResponse(
             enrolled=enrolled,
             enabled=enabled,
-            verification_required=enabled and enrolled,
+            verification_required=False,
         )
 
     def _workplace(self):

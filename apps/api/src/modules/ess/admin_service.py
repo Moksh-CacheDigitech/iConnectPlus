@@ -20,6 +20,7 @@ from modules.hr.models.attendance_correction import HrAttendanceCorrection
 from modules.hr.models.compoff_request import HrCompoffRequest
 from modules.hr.models.ess_feed import HrEssFeedPost
 from modules.hr.models.ess_story import HrEssStory
+from modules.hr.repository.ess_feed_repository import EssFeedRepository
 from modules.hr.models.leave_request import HrLeaveRequest
 from modules.hr.models.on_duty_request import HrOnDutyRequest
 from modules.hr.models.wfh_request import HrWfhRequest
@@ -482,10 +483,53 @@ class EssAdminService:
                     "author_name": (
                         f"{emp.first_name} {emp.last_name or ''}".strip() if emp else None
                     ),
+                    "like_count": int(post.like_count or 0),
+                    "comment_count": int(post.comment_count or 0),
                     "created_at": post.created_at.isoformat() if post.created_at else None,
                 }
             )
         return {"items": items, "total": int(total), "page": page, "page_size": page_size}
+
+    def list_feed_post_likes(
+        self, ctx: TenantContext, post_id: UUID
+    ) -> list[dict[str, Any]]:
+        post = self._db.scalar(
+            select(HrEssFeedPost).where(
+                HrEssFeedPost.id == post_id,
+                HrEssFeedPost.tenant_id == ctx.tenant_id,
+                HrEssFeedPost.is_deleted.is_(False),
+            )
+        )
+        if post is None:
+            raise NotFoundException("Feed post not found")
+        likes = EssFeedRepository(self._db).list_likes(post.id)
+        if not likes:
+            return []
+        emp_ids = {row.employee_id for row in likes}
+        employees = {
+            e.id: e
+            for e in self._db.scalars(
+                select(MasterEmployee).where(MasterEmployee.id.in_(emp_ids))
+            ).all()
+        }
+        out: list[dict[str, Any]] = []
+        for like in likes:
+            emp = employees.get(like.employee_id)
+            out.append(
+                {
+                    "id": str(like.id),
+                    "post_id": str(like.post_id),
+                    "employee_id": str(like.employee_id),
+                    "employee_name": (
+                        f"{emp.first_name} {emp.last_name or ''}".strip()
+                        if emp
+                        else "Employee"
+                    ),
+                    "employee_code": emp.employee_code if emp else "",
+                    "created_at": like.created_at.isoformat() if like.created_at else None,
+                }
+            )
+        return out
 
     def hide_feed_post(self, ctx: TenantContext, post_id: UUID) -> dict[str, Any]:
         post = self._db.scalar(
@@ -567,6 +611,25 @@ class EssAdminService:
             actor_user_id=ctx.user_id,
         )
         return self.get_feature_flags(ctx)
+
+    def get_face_settings(self, ctx: TenantContext) -> dict[str, Any]:
+        from modules.ess.face_capture_challenge import list_near_misses
+        from modules.ess.face_settings import admin_face_settings_payload
+
+        payload = admin_face_settings_payload(self._db, ctx.tenant_id)
+        payload["near_misses"] = list_near_misses(tenant_id=ctx.tenant_id, limit=40)
+        return payload
+
+    def put_face_settings(self, ctx: TenantContext, body: dict[str, Any]) -> dict[str, Any]:
+        from modules.ess.face_settings import upsert_face_settings
+
+        upsert_face_settings(
+            self._db,
+            tenant_id=ctx.tenant_id,
+            patch=body,
+            actor_user_id=ctx.user_id,
+        )
+        return self.get_face_settings(ctx)
 
     def list_device_tokens(
         self, ctx: TenantContext, *, page: int = 1, page_size: int = 50

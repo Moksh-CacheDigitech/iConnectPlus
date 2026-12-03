@@ -1,9 +1,9 @@
 """HR employee profile ORM - extends master_employee (C-01)."""
 
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import CheckConstraint, ForeignKey, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -48,4 +48,17 @@ class HrEmployeeProfile(Base, *HrTransactionMixin):
     skills_json: Mapped[dict | list | None] = mapped_column(JSONB, nullable=True)
     face_auth_enabled: Mapped[bool] = mapped_column(nullable=False, default=False)
     face_auth_fingerprint: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    profile_photo_storage_uri: Mapped[str | None] = mapped_column(
+        String(500), nullable=True
+    )
+    profile_photo_content_type: Mapped[str | None] = mapped_column(
+        String(100), nullable=True
+    )
+    profile_photo_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    face_embedding: Mapped[list | dict | None] = mapped_column(JSONB, nullable=True)
+    face_embedding_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="active", index=True)

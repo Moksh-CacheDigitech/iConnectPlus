@@ -147,3 +147,52 @@ class HrEssStoryMention(Base, *HrTransactionMixin):
         index=True,
     )
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class HrEssStoryHighlight(Base, *HrTransactionMixin):
+    """Persistent Instagram-style highlight album on the author's profile."""
+
+    __tablename__ = "hr_ess_story_highlight"
+    __table_args__ = ({"schema": "hr"},)
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    owner_employee_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("master.master_employee.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(40), nullable=False)
+    cover_story_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("hr.hr_ess_story.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
+class HrEssStoryHighlightItem(Base, *HrTransactionMixin):
+    __tablename__ = "hr_ess_story_highlight_item"
+    __table_args__ = (
+        UniqueConstraint(
+            "highlight_id",
+            "story_id",
+            name="uk_hr_ess_story_highlight_item_hl_story",
+        ),
+        {"schema": "hr"},
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    highlight_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("hr.hr_ess_story_highlight.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    story_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("hr.hr_ess_story.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

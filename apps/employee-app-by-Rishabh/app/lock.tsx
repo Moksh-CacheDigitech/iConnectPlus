@@ -9,6 +9,10 @@ import {
   getBiometricCapability,
   markSessionUnlocked,
 } from "@/lib/biometric";
+import {
+  hrefForPostAuthDecision,
+  resolvePostAuthRouteAsync,
+} from "@/lib/post-auth-route";
 import { colors } from "@/theme/colors";
 import { env } from "@/utils/env";
 
@@ -35,7 +39,8 @@ export default function LockScreen() {
         return;
       }
       markSessionUnlocked();
-      router.replace("/(tabs)/feed");
+      const decision = await resolvePostAuthRouteAsync({});
+      router.replace(hrefForPostAuthDecision(decision));
     } catch {
       setError("Biometric unlock is unavailable on this device.");
     } finally {
