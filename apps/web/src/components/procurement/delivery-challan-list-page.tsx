@@ -135,6 +135,38 @@ function formatBillingAmount(value: number | undefined): string {
   });
 }
 
+/** Prefer a completed task that has invoice fields over a newer pending re-bill. */
+function preferInvoiceTask(
+  tasks: ProcInvoiceGenerationTask[],
+): ProcInvoiceGenerationTask | null {
+  if (tasks.length === 0) return null;
+  const withInvoice = tasks.filter((t) => (t.invoice_number || "").trim());
+  const completedWithInvoice = withInvoice.filter(
+    (t) => String(t.status || "").toLowerCase() === "completed",
+  );
+  if (completedWithInvoice.length > 0) {
+    return [...completedWithInvoice].sort((a, b) =>
+      String(b.created_at || "").localeCompare(String(a.created_at || "")),
+    )[0]!;
+  }
+  if (withInvoice.length > 0) {
+    return [...withInvoice].sort((a, b) =>
+      String(b.created_at || "").localeCompare(String(a.created_at || "")),
+    )[0]!;
+  }
+  const completed = tasks.filter(
+    (t) => String(t.status || "").toLowerCase() === "completed",
+  );
+  if (completed.length > 0) {
+    return [...completed].sort((a, b) =>
+      String(b.created_at || "").localeCompare(String(a.created_at || "")),
+    )[0]!;
+  }
+  return [...tasks].sort((a, b) =>
+    String(b.created_at || "").localeCompare(String(a.created_at || "")),
+  )[0]!;
+}
+
 function pickInvoiceTaskForRow(
   row: PendingGrnChallan,
   tasks: ProcInvoiceGenerationTask[],
@@ -142,22 +174,25 @@ function pickInvoiceTaskForRow(
   if (tasks.length === 0) return null;
   const batchId = row.batchKey?.trim() || "";
   if (looksLikeUuid(batchId)) {
-    const byBatch = tasks.find((t) => String(t.receipt_batch_id) === batchId);
-    if (byBatch) return byBatch;
+    const byBatch = tasks.filter((t) => String(t.receipt_batch_id) === batchId);
+    const preferred = preferInvoiceTask(byBatch);
+    if (preferred) return preferred;
   }
   const docNumber = (row.docNumber || "").trim().toLowerCase();
   if (docNumber && docNumber !== "-") {
-    const byInvoice = tasks.find(
+    const byInvoice = tasks.filter(
       (t) => (t.invoice_number || "").trim().toLowerCase() === docNumber,
     );
-    if (byInvoice) return byInvoice;
+    const preferred = preferInvoiceTask(byInvoice);
+    if (preferred) return preferred;
   }
   const summary = stripQuoteTag(row.itemsSummary || "").toLowerCase();
   if (summary && summary !== "-") {
-    const bySummary = tasks.find(
+    const bySummary = tasks.filter(
       (t) => stripQuoteTag(t.items_summary || "").toLowerCase() === summary,
     );
-    if (bySummary) return bySummary;
+    const preferred = preferInvoiceTask(bySummary);
+    if (preferred) return preferred;
   }
   // Only fall back to a lone task for this order — never stamp one completed
   // invoice onto every unmatched billing row (that duplicates invoice numbers).
@@ -172,26 +207,25 @@ function pickInvoiceTaskForRow(
  * GRN save creates server tasks without always writing localStorage rows.
  */
 function syncBillingQueueFromInvoiceTasks(tasks: ProcInvoiceGenerationTask[]): void {
-  const byBatch = new Map<string, ProcInvoiceGenerationTask>();
+  const byBatch = new Map<string, ProcInvoiceGenerationTask[]>();
   for (const task of tasks) {
     const batchId = String(task.receipt_batch_id || "").trim();
     if (!looksLikeUuid(batchId)) continue;
-    const prev = byBatch.get(batchId);
-    const prevAt = prev?.created_at || "";
-    const nextAt = task.created_at || "";
-    if (!prev || nextAt >= prevAt) {
-      byBatch.set(batchId, task);
-    }
+    const list = byBatch.get(batchId) ?? [];
+    list.push(task);
+    byBatch.set(batchId, list);
   }
-  for (const task of byBatch.values()) {
-    const batchId = String(task.receipt_batch_id).trim();
+  for (const [batchId, batchTasks] of byBatch.entries()) {
+    const task = preferInvoiceTask(batchTasks);
+    if (!task) continue;
     const orderId = String(task.order_header_id || "").trim();
     if (!looksLikeUuid(orderId)) continue;
     const companyPo = (task.purchase_order_number || "").trim();
     const invoiceNumber = (task.invoice_number || "").trim();
     const invoiceDate = (task.invoice_date || "").trim().slice(0, 10);
     const completed = String(task.status || "").toLowerCase() === "completed";
-    upsertBillingQueueForOrder({
+    // Never wipe a known invoice with a pending re-bill that has blank fields.
+    const patch: Parameters<typeof upsertBillingQueueForOrder>[0] = {
       orderId,
       batchKey: batchId,
       grnNumber: (task.grn_number || "").trim() || "-",
@@ -202,12 +236,11 @@ function syncBillingQueueFromInvoiceTasks(tasks: ProcInvoiceGenerationTask[]): v
       kind: "billing",
       source: "grn",
       createdAt: task.created_at || undefined,
-      docNumber: invoiceNumber || undefined,
-      docDate: invoiceDate || undefined,
-      ...(completed && invoiceNumber
-        ? { status: "saved" as const }
-        : {}),
-    });
+    };
+    if (invoiceNumber) patch.docNumber = invoiceNumber;
+    if (invoiceDate) patch.docDate = invoiceDate;
+    if (completed && invoiceNumber) patch.status = "saved";
+    upsertBillingQueueForOrder(patch);
     rememberBillingReceiptBatch(
       {
         id: batchId,
@@ -317,7 +350,7 @@ function resolveBillingDispatchChallanId(
       (challan) =>
         challan.grnKind === "billing" &&
         (challan.invoiceNumber || challan.challanNumber || "").trim().toLowerCase() ===
-          invoice,
+        invoice,
     );
     if (byInvoice) return byInvoice.id;
   }
@@ -1020,9 +1053,9 @@ function PendingGrnQueueCard({
                   const openDispatch = Boolean(savedChallan) && !isBilling;
                   const billingDispatchId = isBilling
                     ? resolveBillingDispatchChallanId(
-                        row,
-                        invoiceMeta?.invoiceNumber || row.docNumber,
-                      )
+                      row,
+                      invoiceMeta?.invoiceNumber || row.docNumber,
+                    )
                     : null;
                   const href = isBilling
                     ? billingDispatchId
@@ -1033,13 +1066,18 @@ function PendingGrnQueueCard({
                       : isSaved && row.savedRecordId
                         ? `/procurement/delivery-challan/${row.savedRecordId}`
                         : pendingGrnChallanHref(row);
+                  // Prefer API task meta over local queue — pending re-bills can blank docNumber.
                   const displayInvoiceNumber =
-                    row.docNumber ||
-                    invoiceMeta?.invoiceNumber ||
+                    (invoiceMeta?.invoiceNumber || "").trim() ||
+                    ((row.docNumber || "").trim() !== "-"
+                      ? (row.docNumber || "").trim()
+                      : "") ||
                     "-";
                   const displayInvoiceDate =
-                    row.docDate ||
-                    invoiceMeta?.invoiceDate ||
+                    (invoiceMeta?.invoiceDate || "").trim().slice(0, 10) ||
+                    ((row.docDate || "").trim() !== "-"
+                      ? (row.docDate || "").trim().slice(0, 10)
+                      : "") ||
                     "-";
                   const rawItems =
                     invoiceMeta?.itemsSummary ||
@@ -1161,9 +1199,9 @@ function PendingGrnQueueCard({
                             </span>
                           )}
                           {savedChallan &&
-                          !isBilling &&
-                          challanWasDispatched(savedChallan.id) &&
-                          !invoiceAlreadyCreatedForChallan(savedChallan) ? (
+                            !isBilling &&
+                            challanWasDispatched(savedChallan.id) &&
+                            !invoiceAlreadyCreatedForChallan(savedChallan) ? (
                             <Button
                               type="button"
                               size="sm"
