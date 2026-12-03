@@ -193,7 +193,9 @@ class HrSuperadminService:
             raise AppException(
                 "Email is not configured (SMTP). Cannot send login password by mail."
             )
-        login_url = f"{(settings.frontend_url or 'http://localhost:3000').rstrip('/')}/login"
+        from shared.email_utils import email_app_url
+
+        login_url = email_app_url("/login")
         body = (
             f"Hello {display_name or 'there'},\n\n"
             f"Your HR module login credentials for iConnect Plus:\n\n"

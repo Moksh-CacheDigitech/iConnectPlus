@@ -20,6 +20,24 @@ _LAST_SEND_AT = 0.0
 ICONNECT_PLUS_FROM_BRAND = "iConnect Plus"
 DEFAULT_SMTP_FROM_MODULE_LABEL = "ERP"
 
+
+def email_app_url(path: str = "") -> str:
+    """Build an absolute URL for outbound email links (EMAIL_FRONTEND_URL).
+
+    Does not change stack CORS / cookies / FRONTEND_URL — email deep links only.
+    """
+    from core.config import get_settings
+
+    base = get_settings().resolved_email_frontend_url()
+    raw = (path or "").strip()
+    if not raw:
+        return base
+    if raw.startswith("http://") or raw.startswith("https://"):
+        return raw
+    if not raw.startswith("/"):
+        raw = f"/{raw}"
+    return f"{base}{raw}"
+
 # Vendor / customer correspondence only — uses SMTP_PROCUREMENT_FROM_ADDRESS.
 # Approvals and other internal procurement alerts stay on SMTP_FROM_ADDRESS
 # (connectplus@) with display name "iConnect Plus Procurement".

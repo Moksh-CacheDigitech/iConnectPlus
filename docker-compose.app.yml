@@ -34,6 +34,7 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS}
       CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX:-}
       FRONTEND_URL: ${FRONTEND_URL:-https://172.16.200.26}
+      EMAIL_FRONTEND_URL: ${EMAIL_FRONTEND_URL:-https://erp.iconnectplus.in}
       MICROSOFT_REDIRECT_URI: ${MICROSOFT_REDIRECT_URI:-}
       SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
       REQUESTS_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt

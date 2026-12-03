@@ -1308,11 +1308,10 @@ class SiteInstallationService:
         form_path = str(
             payload.get("form_path") or payload.get("jobs_path") or "/projects/my-jobs"
         )
-        deep_link = f"{settings.frontend_url.rstrip('/')}{form_path}"
-        jobs_link = (
-            f"{settings.frontend_url.rstrip('/')}"
-            f"{payload.get('jobs_path') or '/projects/my-jobs'}"
-        )
+        from shared.email_utils import email_app_url
+
+        deep_link = email_app_url(form_path)
+        jobs_link = email_app_url(payload.get("jobs_path") or "/projects/my-jobs")
 
         body_html = "\n".join(
             [
@@ -1375,8 +1374,10 @@ class SiteInstallationService:
         saved_at = str(payload.get("saved_at") or "")
         remarks = payload.get("remarks")
         form_path = str(payload.get("form_path") or "/projects/my-jobs")
-        deep_link = f"{settings.frontend_url.rstrip('/')}{form_path}"
-        jobs_link = f"{settings.frontend_url.rstrip('/')}/projects/my-jobs"
+        from shared.email_utils import email_app_url
+
+        deep_link = email_app_url(form_path)
+        jobs_link = email_app_url("/projects/my-jobs")
 
         lines = [
             '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;'
@@ -1443,8 +1444,10 @@ class SiteInstallationService:
         yes_answers = payload.get("yes_answers") or []
         no_answers = payload.get("no_answers") or []
         form_path = str(payload.get("form_path") or "/projects/my-jobs")
-        deep_link = f"{settings.frontend_url.rstrip('/')}{form_path}"
-        jobs_link = f"{settings.frontend_url.rstrip('/')}/projects/my-jobs"
+        from shared.email_utils import email_app_url
+
+        deep_link = email_app_url(form_path)
+        jobs_link = email_app_url("/projects/my-jobs")
 
         lines = [
             '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;'

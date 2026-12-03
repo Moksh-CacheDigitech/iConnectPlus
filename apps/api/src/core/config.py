@@ -572,6 +572,9 @@ class Settings(BaseSettings):
     mcp_auth_token: str = Field(default="", alias="MCP_AUTH_TOKEN")
 
     frontend_url: str = Field(default="http://localhost:3000", alias="FRONTEND_URL")
+    # Public origin used only in outbound email deep links (Open / Reset / Login).
+    # Keep FRONTEND_URL as the stack origin (IP / LAN); set this for the customer-facing host.
+    email_frontend_url: str = Field(default="", alias="EMAIL_FRONTEND_URL")
     employee_app_url: str = Field(
         default="http://localhost:3001",
         alias="EMPLOYEE_APP_URL",
@@ -691,6 +694,14 @@ class Settings(BaseSettings):
     @property
     def smtp_configured(self) -> bool:
         return bool(self.smtp_host and self.smtp_from_address)
+
+    def resolved_email_frontend_url(self) -> str:
+        """Public web origin for links inside outbound emails only."""
+        return (
+            self.email_frontend_url.strip()
+            or self.frontend_url.strip()
+            or "http://localhost:3000"
+        ).rstrip("/")
 
     def resolved_procurement_from_address(self) -> str:
         """From address for procurement / SCM mail (SES allows any verified-domain From)."""

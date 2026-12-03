@@ -8,7 +8,6 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from core.config import get_settings
 from modules.foundation.models.security import SecUser
 from modules.foundation.service.engines.email_delivery_engine import render_template
 from modules.foundation.service.notification_service import NotificationService
@@ -66,10 +65,9 @@ PROC_EMAIL_TEMPLATES: dict[str, tuple[str, str, str]] = {
 
 
 def _frontend_url(path: str) -> str:
-    base = get_settings().frontend_url.rstrip("/")
-    if not path.startswith("/"):
-        path = f"/{path}"
-    return f"{base}{path}"
+    from shared.email_utils import email_app_url
+
+    return email_app_url(path)
 
 
 def _user_label(user: SecUser | None) -> str:
