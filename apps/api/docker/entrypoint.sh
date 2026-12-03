@@ -49,7 +49,7 @@ if [ -z "${CELERY_BROKER_URL:-}" ]; then
   export CELERY_BROKER_URL="amqp://${RABBITMQ_USER:-erp}:${RABBITMQ_PASSWORD:-erp_change_me}@rabbitmq:5672//"
 fi
 
-# ESS face models (YuNet + SFace) — download once into /app/var (persisted volume).
+# ESS face models (YuNet + AuraFace-v1) — download once into /app/var (persisted volume).
 if [ "${BOOTSTRAP_FACE_MODELS:-true}" = "true" ]; then
   echo "Ensuring ESS face models under /app/var/face-models…"
   if ! python scripts/bootstrap_face_models.py; then

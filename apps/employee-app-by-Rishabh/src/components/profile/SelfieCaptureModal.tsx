@@ -470,7 +470,7 @@ export function SelfieCaptureModal({
   const processDetail =
     purpose === "enroll"
       ? "Uploading your selfie to enroll it for attendance"
-      : "Comparing with your enrolled profile selfie (≥ 65%)";
+      : "Comparing with your enrolled profile selfie (≥ 45%)";
 
   const processTimer =
     waitSeconds < 1
@@ -492,10 +492,10 @@ export function SelfieCaptureModal({
           : "Face capture";
   const subtitle = matchOnly
     ? purpose === "enroll"
-      ? "Capture a clear selfie. This becomes your enrolled face for attendance match (≥ 65%)."
+      ? "Capture a clear selfie. This becomes your enrolled face for attendance match (≥ 45%)."
       : purpose === "punch"
-        ? "Capture a live selfie. Check-in / check-out is accepted when it matches your profile selfie by at least 65%."
-        : "Capture a live selfie to confirm it matches your enrolled profile selfie (≥ 65%)."
+        ? "Capture a live selfie. Check-in / check-out is accepted when it matches your profile selfie by at least 45%."
+        : "Capture a live selfie to confirm it matches your enrolled profile selfie (≥ 45%)."
     : "Follow the pose instruction, then capture.";
 
   const circleStyle = {

@@ -851,7 +851,7 @@ export const mockApi = {
         selfie_required: true,
         face_at_punch_required: true,
         face_enrolled: true,
-        face_match_threshold: 0.8,
+        face_match_threshold: 0.45,
         enrollment_required_message: null,
       }),
     ),

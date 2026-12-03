@@ -179,7 +179,7 @@ class EssPunchPolicyResponse(BaseModel):
     selfie_required: bool = False
     face_at_punch_required: bool = False
     face_enrolled: bool = False
-    face_match_threshold: float = 0.80
+    face_match_threshold: float = 0.45
     enrollment_required_message: str | None = None
     capture_security_enabled: bool = True
 

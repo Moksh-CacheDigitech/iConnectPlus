@@ -560,7 +560,7 @@ export default function AttendanceScreen() {
             <Text style={styles.punchCopy}>
               {needsSelfie
                 ? faceEnrolled
-                  ? `${punchSheet === "out" ? "Check-out" : "Check-in"}: open the camera and capture a selfie. It must match your enrolled profile selfie by at least ${Math.round((policy?.face_match_threshold ?? 0.65) * 100)}%.`
+                  ? `${punchSheet === "out" ? "Check-out" : "Check-in"}: open the camera and capture a selfie. It must match your enrolled profile selfie by at least ${Math.round((policy?.face_match_threshold ?? 0.45) * 100)}%.`
                   : policy?.enrollment_required_message ||
                     "Complete selfie enrollment first. Then check-in / check-out will match your live face against that selfie."
                 : `Confirm punch${policy?.geofence_required ? " at your work location" : ""}.`}

@@ -181,18 +181,18 @@ class Settings(BaseSettings):
         ),
     )
     ess_face_match_threshold: float = Field(
-        default=0.65,
+        default=0.45,
         alias="ESS_FACE_MATCH_THRESHOLD",
         description=(
             "Minimum cosine similarity (0–1) between enrolled profile selfie "
-            "and attendance capture. Product rule: accept at ≥ 65% match."
+            "and attendance capture. AuraFace ArcFace default: ≥ 45% match."
         ),
     )
     ess_face_model_root: str = Field(
         default="",
         alias="ESS_FACE_MODEL_ROOT",
         description=(
-            "OpenCV YuNet/SFace model root (default: apps/api/var/face-models). "
+            "YuNet + AuraFace model root (default: apps/api/var/face-models). "
             "Run scripts/bootstrap_face_models.py once per environment."
         ),
     )
