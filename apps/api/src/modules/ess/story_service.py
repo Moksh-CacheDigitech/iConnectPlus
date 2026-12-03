@@ -7,6 +7,7 @@ import binascii
 import logging
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -268,27 +269,71 @@ class EssStoryService:
         ensure_ess_social_tables(self._db)
         emp = EssService(self._db).resolve_employee(ctx)
         raw = self._decode_base64(body.content_base64)
+        file_name = body.file_name or (
+            "story.mp4" if body.media_type == "video" else "story.jpg"
+        )
+        width = body.width
+        height = body.height
         if body.media_type == "video":
             duration = body.duration_seconds or 0
             if duration > MAX_VIDEO_SECONDS:
                 raise AppException(
                     f"Story videos must be {MAX_VIDEO_SECONDS} seconds or shorter"
                 )
+            from modules.ess.media_compress import (
+                STORY_VIDEO_CRF,
+                STORY_VIDEO_MAX_SECONDS,
+                STORY_VIDEO_MAX_WIDTH,
+                compress_video_bytes,
+            )
+
+            # Short clips — compress inline so story downloads stay light.
+            compressed_video = compress_video_bytes(
+                raw,
+                max_width=STORY_VIDEO_MAX_WIDTH,
+                crf=STORY_VIDEO_CRF,
+                max_seconds=STORY_VIDEO_MAX_SECONDS,
+                timeout_sec=120,
+            )
+            if compressed_video is not None:
+                raw = compressed_video
+                file_name = f"{Path(file_name).stem}.mp4"
             uri, content_type, size = save_story_media_bytes(
                 company_id=emp.company_id,
                 employee_id=emp.id,
-                file_name=body.file_name or "story.mp4",
+                file_name=file_name,
                 raw=raw,
                 media_kind="video",
             )
+            if compressed_video is not None:
+                content_type = "video/mp4"
         else:
+            from modules.ess.media_compress import (
+                STORY_IMAGE_JPEG_QUALITY,
+                STORY_IMAGE_MAX_EDGE,
+                compress_image_bytes,
+            )
+
+            compressed = compress_image_bytes(
+                raw,
+                file_name=file_name,
+                max_edge=STORY_IMAGE_MAX_EDGE,
+                jpeg_quality=STORY_IMAGE_JPEG_QUALITY,
+            )
+            raw = compressed.raw
+            file_name = compressed.file_name
+            if compressed.width > 0 and compressed.height > 0:
+                width = compressed.width
+                height = compressed.height
             uri, content_type, size = save_story_media_bytes(
                 company_id=emp.company_id,
                 employee_id=emp.id,
-                file_name=body.file_name or "story.jpg",
+                file_name=file_name,
                 raw=raw,
                 media_kind="image",
             )
+            if compressed.content_type.startswith("image/"):
+                content_type = compressed.content_type
 
         now = datetime.now(timezone.utc)
         overlays_payload = [o.model_dump() for o in (body.overlays or [])]
@@ -298,14 +343,14 @@ class EssStoryService:
             branch_id=emp.branch_id,
             author_employee_id=emp.id,
             media_type=body.media_type,
-            file_name=body.file_name or "story",
+            file_name=file_name,
             content_type=content_type,
             storage_uri=uri,
             caption=(body.caption or "").strip() or None,
             overlays_json=overlays_payload or None,
             byte_size=size,
-            width=body.width,
-            height=body.height,
+            width=width,
+            height=height,
             duration_seconds=body.duration_seconds,
             like_count=0,
             status="active",

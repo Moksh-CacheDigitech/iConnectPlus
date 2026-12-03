@@ -5,6 +5,11 @@ import { SubHeader } from "@/components/AppHeader";
 import { IconCalendar, IconLocation, IconUser } from "@/components/icons";
 import { AlertBox, Avatar, Button, Card, ErrorBox, Screen } from "@/components/ui";
 import { useMyProfilePhotoUri } from "@/hooks/use-my-profile-photo";
+import {
+  canonicalLeaveName,
+  leaveFeatureRank,
+  looksLikeUuid,
+} from "@/lib/leave-balance-display";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type { EssMe, HrmsProfile } from "@/types/api";
@@ -142,25 +147,25 @@ export default function PersonalInformationScreen() {
               icon={<IconCalendar size={18} color={colors.primary} />}
               iconBackground={colors.primaryFixed}
             >
-              {hrms.leave_balances
+              {[...hrms.leave_balances]
                 .filter((b) => {
                   const name = (b.leave_type_name || "").trim();
                   const code = (b.leave_type_code || "").trim();
-                  const uuid =
-                    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-                  return (name && !uuid.test(name)) || (code && !uuid.test(code));
+                  return (
+                    (name && !looksLikeUuid(name)) ||
+                    (code && !looksLikeUuid(code))
+                  );
                 })
+                .sort(
+                  (a, b) =>
+                    leaveFeatureRank(a.leave_type_code, a.leave_type_name) -
+                    leaveFeatureRank(b.leave_type_code, b.leave_type_name),
+                )
                 .map((b) => {
-                  const name = (b.leave_type_name || "").trim();
-                  const code = (b.leave_type_code || "").trim();
-                  const uuid =
-                    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-                  const label =
-                    name && !uuid.test(name)
-                      ? name
-                      : code && !uuid.test(code)
-                        ? code
-                        : "Leave";
+                  const label = canonicalLeaveName(
+                    b.leave_type_code,
+                    b.leave_type_name,
+                  );
                   return (
                     <InfoRow
                       key={`${b.leave_type_code}-${b.year ?? ""}`}

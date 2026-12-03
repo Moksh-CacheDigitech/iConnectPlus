@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
   Animated,
+  Platform,
   ScrollView,
   StyleSheet,
   View,
@@ -79,10 +80,10 @@ export function Screen({
     }).start();
   }, [animateEntrance, entrance]);
 
-  // Opacity-only entrance when scrolling — translateY on a ScrollView parent
-  // can eat gestures on native (content looks stuck / unscrollable).
+  // Opacity-only on web / scroll parents — translateY + useNativeDriver on RN-web
+  // can leave the screen stuck offset until a full reload.
   const entranceStyle = animateEntrance
-    ? scroll
+    ? scroll || Platform.OS === "web"
       ? { opacity: entrance }
       : {
           opacity: entrance,

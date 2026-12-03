@@ -34,6 +34,12 @@ import {
 } from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
 import { getLeaveSnapshot, setLeaveSnapshot } from "@/lib/ess-snapshot-cache";
+import {
+  canonicalLeaveName,
+  leaveFeatureRank,
+  looksLikeUuid,
+  pickFeaturedLeaveBalances,
+} from "@/lib/leave-balance-display";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type {
@@ -82,21 +88,16 @@ export default function LeaveScreen() {
       { stroke: "#2563eb", soft: "#dbe1ff" },
       { stroke: "#ba1a1a", soft: "#ffdad6" },
     ];
-    const looksLikeUuid = (value: string) =>
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        value.trim(),
-      );
     const hrmsLabel = (row: HrmsLeaveBalance) => {
-      const name = (row.leave_type_name || "").trim();
-      if (name && !looksLikeUuid(name)) return name;
       const code = (row.leave_type_code || "").trim();
-      if (code && !looksLikeUuid(code)) {
-        const matched = types.find(
-          (t) => (t.leave_type_code ?? "").toUpperCase() === code.toUpperCase(),
-        );
-        return matched?.leave_type_name || code;
-      }
-      return "Leave";
+      const matched = types.find(
+        (t) =>
+          (t.leave_type_code ?? "").toUpperCase() === code.toUpperCase(),
+      );
+      return canonicalLeaveName(
+        code || matched?.leave_type_code,
+        row.leave_type_name || matched?.leave_type_name,
+      );
     };
     if (balances.length === 0 && hrmsBalances.length > 0) {
       // HRMS sometimes returns leave_type.id as leave_type_code with a null name.
@@ -105,7 +106,13 @@ export default function LeaveScreen() {
         const code = (row.leave_type_code || "").trim();
         return (name && !looksLikeUuid(name)) || (code && !looksLikeUuid(code));
       });
-      return usable.slice(0, 2).map((row, index) => {
+      const featured = pickFeaturedLeaveBalances(
+        usable,
+        (row) => row.leave_type_code,
+        (row) => row.leave_type_name,
+        2,
+      );
+      return featured.map((row, index) => {
         const closing = Number(row.closing_balance) || 0;
         const used = Number(row.used) || 0;
         const total = Math.max(closing + used, 1);
@@ -126,26 +133,35 @@ export default function LeaveScreen() {
         };
       });
     }
-    return balances.slice(0, 2).map((row, index) => {
-        const closing = Number(row.closing_balance) || 0;
-        const used = Number(row.used) || 0;
-        const leaveType = types.find((t) => t.id === row.leave_type_id);
-        const total = Math.max(
-          closing + used,
-          Number(leaveType?.max_days_per_year) || closing + used,
-          1,
-        );
-        return {
-          id: row.id,
-          leaveTypeId: row.leave_type_id,
-          name: typeName(row.leave_type_id),
-          closing,
-          total,
-          pct: (closing / total) * 100,
-          perMonth: Number(leaveType?.monthly_credit_days) || 0,
-          ...themes[index % themes.length],
-        };
-      });
+    const featured = pickFeaturedLeaveBalances(
+      balances,
+      (row) => types.find((t) => t.id === row.leave_type_id)?.leave_type_code,
+      (row) => types.find((t) => t.id === row.leave_type_id)?.leave_type_name,
+      2,
+    );
+    return featured.map((row, index) => {
+      const closing = Number(row.closing_balance) || 0;
+      const used = Number(row.used) || 0;
+      const leaveType = types.find((t) => t.id === row.leave_type_id);
+      const total = Math.max(
+        closing + used,
+        Number(leaveType?.max_days_per_year) || closing + used,
+        1,
+      );
+      return {
+        id: row.id,
+        leaveTypeId: row.leave_type_id,
+        name: canonicalLeaveName(
+          leaveType?.leave_type_code,
+          leaveType?.leave_type_name || typeName(row.leave_type_id),
+        ),
+        closing,
+        total,
+        pct: (closing / total) * 100,
+        perMonth: Number(leaveType?.monthly_credit_days) || 0,
+        ...themes[index % themes.length],
+      };
+    });
   }, [balances, hrmsBalances, types, typeName]);
   const pending = requests.filter((r) =>
     ["draft", "submitted", "pending"].includes(r.status.toLowerCase()),
@@ -163,11 +179,20 @@ export default function LeaveScreen() {
       ?.leave_type_name.replace(/ Leave$/i, "") ?? "Leave";
 
   const filterVisibleTypes = useCallback((rows: EssLeaveType[]) => {
-    return rows.filter((row) => {
-      const code = (row.leave_type_code ?? "").toUpperCase();
-      const name = (row.leave_type_name ?? "").toLowerCase();
-      return code !== "CO" && !name.includes("comp off");
-    });
+    return rows
+      .filter((row) => {
+        const code = (row.leave_type_code ?? "").toUpperCase();
+        const name = (row.leave_type_name ?? "").toLowerCase();
+        const status = (row.status ?? "active").toLowerCase();
+        if (status && status !== "active") return false;
+        return code !== "CO" && !name.includes("comp off");
+      })
+      .sort(
+        (a, b) =>
+          leaveFeatureRank(a.leave_type_code, a.leave_type_name) -
+            leaveFeatureRank(b.leave_type_code, b.leave_type_name) ||
+          a.leave_type_name.localeCompare(b.leave_type_name),
+      );
   }, []);
 
   const refresh = useCallback(async () => {
@@ -203,10 +228,8 @@ export default function LeaveScreen() {
         hrmsBalances: nextHrms,
       });
     }
-    if (!leaveTypeId && visibleTypes.length > 0) {
-      setLeaveTypeId(visibleTypes[0].id);
-    }
-  }, [filterVisibleTypes, leaveTypeId, me?.employee_id]);
+    // Do not auto-select a leave type — Apply Leave step 1 must stay explicit.
+  }, [filterVisibleTypes, me?.employee_id]);
 
   useFocusEffect(
     useCallback(() => {
@@ -220,10 +243,6 @@ export default function LeaveScreen() {
             setBalances(cached.balances);
             setRequests(cached.requests);
             setHrmsBalances(cached.hrmsBalances);
-            if (!leaveTypeId && cached.types.length > 0) {
-              const visible = filterVisibleTypes(cached.types);
-              if (visible[0]) setLeaveTypeId(visible[0].id);
-            }
           }
         }
         try {
@@ -241,7 +260,7 @@ export default function LeaveScreen() {
       return () => {
         cancelled = true;
       };
-    }, [filterVisibleTypes, leaveTypeId, me?.employee_id, refresh]),
+    }, [filterVisibleTypes, me?.employee_id, refresh]),
   );
 
   useEffect(() => {
@@ -260,16 +279,37 @@ export default function LeaveScreen() {
     setDaysCount(String(days));
   }, [startDate, endDate]);
 
-  function openApply(typeId?: string) {
-    if (typeId) setLeaveTypeId(typeId);
+  async function openApply(typeId?: string) {
+    setLeaveTypeId(typeId ?? "");
     setStartDate("");
     setEndDate("");
     setDaysCount("1");
     setReason("");
-    setStep(1);
+    // Balance-card shortcut already chose a type → jump to dates.
+    // FAB / generic Apply must stay on Type until the employee picks one.
+    setStep(typeId ? 2 : 1);
     const now = new Date();
     setApplyCalendarCursor(new Date(now.getFullYear(), now.getMonth(), 1));
+    setError(null);
     setShowApply(true);
+    // Re-fetch so ensure_ess_defaults can create CL/SL/EL for companies
+    // that only had HRMS balances (real tenants often hit empty catalogs).
+    try {
+      const t = await essService.leaveTypes();
+      const visibleTypes = filterVisibleTypes(t.data ?? []);
+      setTypes(visibleTypes);
+      if (typeId && !visibleTypes.some((row) => row.id === typeId)) {
+        setLeaveTypeId("");
+        setStep(1);
+      }
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Failed to load leave types",
+      );
+      setStep(1);
+    }
   }
 
   function closeApply() {
@@ -539,7 +579,18 @@ export default function LeaveScreen() {
               ].map((item, index) => (
                 <View key={item.n} style={styles.stepItem}>
                   <Pressable
-                    onPress={() => setStep(item.n)}
+                    onPress={() => {
+                      // Don't skip Type when no leave type is selected / available.
+                      if (item.n > 1 && !leaveTypeId) {
+                        setStep(1);
+                        return;
+                      }
+                      if (item.n === 3 && (!startDate || !endDate)) {
+                        setStep(2);
+                        return;
+                      }
+                      setStep(item.n);
+                    }}
                     style={styles.stepButton}
                   >
                     <View
@@ -580,31 +631,72 @@ export default function LeaveScreen() {
               {step === 1 ? (
                 <View style={styles.stepContent}>
                   <Text style={styles.pickerLabel}>Leave type</Text>
-                  <View style={styles.typeChips}>
-                    {types.map((type) => {
-                      const active = leaveTypeId === type.id;
-                      return (
-                        <Pressable
-                          key={type.id}
-                          onPress={() => setLeaveTypeId(type.id)}
-                          style={[styles.chip, active ? styles.chipActive : null]}
-                        >
-                          <Text
+                  <Text style={styles.pickerHint}>
+                    Choose Casual, Sick, or Earned before dates
+                  </Text>
+                  {types.length === 0 ? (
+                    <EmptyState
+                      title="No leave types yet"
+                      description="Pull to refresh, or ask HR to enable Casual / Sick / Earned leave."
+                      icon={<IconCalendar size={20} color={colors.primary} />}
+                    />
+                  ) : (
+                    <View style={styles.typeList}>
+                      {types.map((type) => {
+                        const active = leaveTypeId === type.id;
+                        const label = canonicalLeaveName(
+                          type.leave_type_code,
+                          type.leave_type_name,
+                        );
+                        const code = (
+                          type.leave_type_code ?? ""
+                        ).toUpperCase();
+                        return (
+                          <Pressable
+                            key={type.id}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}
+                            onPress={() => setLeaveTypeId(type.id)}
                             style={[
-                              styles.chipText,
-                              active ? styles.chipTextActive : null,
+                              styles.typeRow,
+                              active ? styles.typeRowActive : null,
                             ]}
                           >
-                            {type.leave_type_name.replace(/ Leave$/i, "")}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
+                            <View style={styles.typeRowText}>
+                              <Text
+                                style={[
+                                  styles.typeRowTitle,
+                                  active ? styles.typeRowTitleActive : null,
+                                ]}
+                              >
+                                {label}
+                              </Text>
+                              {code ? (
+                                <Text
+                                  style={[
+                                    styles.typeRowCode,
+                                    active ? styles.typeRowCodeActive : null,
+                                  ]}
+                                >
+                                  {code}
+                                </Text>
+                              ) : null}
+                            </View>
+                            <View
+                              style={[
+                                styles.typeRadio,
+                                active ? styles.typeRadioActive : null,
+                              ]}
+                            />
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  )}
                   <Button
                     title="Next: Select dates"
                     icon={<IconChevronRight size={18} color="#ffffff" />}
-                    disabled={!leaveTypeId}
+                    disabled={!leaveTypeId || types.length === 0}
                     onPress={() => setStep(2)}
                   />
                 </View>
@@ -824,6 +916,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 20,
     gap: 12,
+    minHeight: "48%",
     maxHeight: "92%",
   },
   modalHeader: {
@@ -881,21 +974,55 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
     color: colors.onSurfaceVariant,
   },
-  typeChips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: {
-    borderRadius: radii.full,
+  pickerHint: {
+    fontSize: 13,
+    fontWeight: "500",
+    color: colors.onSurfaceVariant,
+    marginTop: -4,
+  },
+  typeList: { gap: 8 },
+  typeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    minHeight: 52,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: radii.md,
     borderWidth: 1,
-    borderColor: "rgba(195,198,215,0.5)",
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    borderColor: "rgba(195,198,215,0.7)",
     backgroundColor: "#fff",
   },
-  chipActive: {
-    backgroundColor: colors.primary,
+  typeRowActive: {
     borderColor: colors.primary,
+    backgroundColor: "#e8f0ff",
   },
-  chipText: { fontSize: 13, fontWeight: "600", color: colors.onSurfaceVariant },
-  chipTextActive: { color: "#fff" },
+  typeRowText: { flex: 1, gap: 2 },
+  typeRowTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: colors.onSurface,
+  },
+  typeRowTitleActive: { color: colors.primary },
+  typeRowCode: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: colors.onSurfaceVariant,
+  },
+  typeRowCodeActive: { color: colors.primary },
+  typeRadio: {
+    width: 18,
+    height: 18,
+    borderRadius: RADIUS_FULL,
+    borderWidth: 2,
+    borderColor: "rgba(195,198,215,0.9)",
+    backgroundColor: "#fff",
+  },
+  typeRadioActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primary,
+  },
   summaryCard: { gap: 4, padding: 14 },
   summaryKicker: {
     fontSize: 10,

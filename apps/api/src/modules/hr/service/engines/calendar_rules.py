@@ -282,31 +282,45 @@ def resolve_status_from_hours(
     """
     Derive attendance_status from worked hours + early-leave policy.
 
-    Rules (enterprise default):
-    - hours < half_day_hours → half_day
+    Rules (enterprise default 4.25h / 8.50h):
+    - hours < half_day_hours → absent
     - half_day_hours <= hours < full_day_hours → half_day
-    - early leave ≥ threshold → half_day
-    - otherwise keep present/late/on_duty
+    - hours >= full_day_hours → present (keeps late when check-in was late)
+    - early leave ≥ threshold and hours < full → half_day
+    - holiday / week_off / on_duty / work_from_home preserved
     """
+    from modules.hr.service.engines.biometric_punch_merge import (
+        FULL_DAY_HOURS_DEFAULT,
+        HALF_DAY_HOURS_DEFAULT,
+        resolve_status_from_span_hours,
+    )
+
     status = (current_status or "present").strip().lower()
-    if status in {"absent", "holiday", "week_off", "on_duty", "work_from_home", "miss_punch"}:
-        # Preserve non-presence intentional statuses except when hours prove half-day work.
-        if status != "on_duty" and status != "work_from_home":
-            return status
+    if status in {"holiday", "week_off", "on_duty", "work_from_home"}:
+        return status
 
-    half = float(half_day_hours if half_day_hours is not None else 4)
-    full = float(full_day_hours if full_day_hours is not None else 8)
+    half = half_day_hours if half_day_hours is not None else HALF_DAY_HOURS_DEFAULT
+    full = full_day_hours if full_day_hours is not None else FULL_DAY_HOURS_DEFAULT
     hours = float(total_hours or 0)
+    full_f = float(full)
 
-    if early_leave_minutes is not None and early_leave_minutes >= int(early_leave_half_day_minutes or 120):
-        if status in {"present", "late", "on_duty", "work_from_home", "half_day"}:
-            return "half_day"
+    if (
+        early_leave_minutes is not None
+        and early_leave_minutes >= int(early_leave_half_day_minutes or 120)
+        and 0 < hours < full_f
+    ):
+        return "half_day"
 
-    if hours > 0 and hours < full:
-        return "half_day"
-    if hours > 0 and hours < half:
-        return "half_day"
-    return status if status else "present"
+    derived = resolve_status_from_span_hours(
+        total_hours,
+        half_day_hours=half,
+        full_day_hours=full,
+        preserve_status=status,
+    )
+    # Keep late marker when a full day was completed after a late check-in.
+    if derived == "present" and status == "late":
+        return "late"
+    return derived
 
 
 def expand_non_working_dates(

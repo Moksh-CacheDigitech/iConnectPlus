@@ -50,6 +50,39 @@ def _looks_like_uuid(value: str) -> bool:
     return all(ch in hexdigits for part in parts for ch in part)
 
 
+def _canonical_leave_type_name(code: str, name: str) -> str:
+    """Map known leave codes to stable labels (HRMS sometimes mislabels SL as Festival)."""
+    code_u = (code or "").strip().upper()
+    name_l = (name or "").strip().lower()
+    if code_u in {"CL", "CASUAL", "CA", "CVL"} or "casual" in name_l:
+        return "Casual Leave"
+    if code_u in {"SL", "SICK", "SI", "SKL", "MEDICAL", "ML"} or "sick" in name_l or "medical" in name_l:
+        return "Sick Leave"
+    if code_u in {"FL", "FH", "RH", "OH", "FESTIVAL", "OPTIONAL", "RESTRICTED"} or (
+        "festival" in name_l or "restricted" in name_l or "optional holiday" in name_l
+    ):
+        if name and "sick" not in name_l and not _looks_like_uuid(name):
+            return name
+        return "Festival Leave"
+    if name and not _looks_like_uuid(name):
+        return name
+    return code or "Leave"
+
+
+def _leave_feature_rank(code: str, name: str) -> int:
+    code_u = (code or "").strip().upper()
+    name_l = (name or "").strip().lower()
+    if code_u in {"CL", "CASUAL", "CA", "CVL"} or "casual" in name_l:
+        return 0
+    if code_u in {"SL", "SICK", "SI", "SKL", "MEDICAL", "ML"} or "sick" in name_l or "medical" in name_l:
+        return 1
+    if code_u in {"FL", "FH", "RH", "OH", "FESTIVAL", "OPTIONAL", "RESTRICTED"} or (
+        "festival" in name_l or "restricted" in name_l or "optional holiday" in name_l
+    ):
+        return 90
+    return 50
+
+
 def _normalize_leave_balances(raw: Any) -> list[dict[str, Any]]:
     """Drop HRMS rows that only expose a leave-type UUID with no human name/code."""
     if not isinstance(raw, list):
@@ -67,13 +100,17 @@ def _normalize_leave_balances(raw: Any) -> list[dict[str, Any]]:
             continue
         row = dict(item)
         row["leave_type_code"] = code
-        row["leave_type_name"] = name if name and not _looks_like_uuid(name) else name
-        if _looks_like_uuid(row.get("leave_type_name") or ""):
-            row["leave_type_name"] = ""
+        if _looks_like_uuid(name):
+            name = ""
+        row["leave_type_name"] = _canonical_leave_type_name(code, name)
         cleaned.append(row)
-    # Prefer human-named / short codes first for ESS balance cards.
+    # Casual + Sick first; festival/optional last for ESS balance cards.
     cleaned.sort(
         key=lambda row: (
+            _leave_feature_rank(
+                _s(row.get("leave_type_code")),
+                _s(row.get("leave_type_name")),
+            ),
             0 if _s(row.get("leave_type_name")) else 1,
             0 if not _looks_like_uuid(_s(row.get("leave_type_code"))) else 1,
             _s(row.get("leave_type_code")),

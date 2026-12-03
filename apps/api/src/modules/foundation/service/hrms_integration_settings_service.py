@@ -979,9 +979,16 @@ class HrmsIntegrationSettingsService:
         default_branch_id: UUID,
         actor_user_id: UUID | None,
     ) -> tuple[int, int, int]:
-        from decimal import Decimal, InvalidOperation
+        from uuid import uuid4
 
         from modules.hr.models.attendance import HrAttendance
+        from modules.hr.models.attendance_punch_event import HrAttendancePunchEvent
+        from modules.hr.models.attendance_rule import HrAttendanceRule
+        from modules.hr.service.engines.biometric_punch_merge import (
+            FULL_DAY_HOURS_DEFAULT,
+            HALF_DAY_HOURS_DEFAULT,
+            apply_biometric_timeline,
+        )
 
         remote_rows = self._fetch_all_attendance(tenant_id)
         upserted = skipped = 0
@@ -990,6 +997,23 @@ class HrmsIntegrationSettingsService:
         emp_cache: dict[str, MasterEmployee | None] = {}
         # Dedupe remote duplicates + pending session inserts before flush.
         pending: dict[tuple[UUID, date], HrAttendance] = {}
+        default_rule = self._db.scalar(
+            select(HrAttendanceRule)
+            .where(
+                HrAttendanceRule.tenant_id == tenant_id,
+                HrAttendanceRule.company_id == company_id,
+                HrAttendanceRule.is_deleted.is_(False),
+                HrAttendanceRule.is_default.is_(True),
+                HrAttendanceRule.status == "active",
+            )
+            .limit(1)
+        )
+        half_hours = (
+            getattr(default_rule, "half_day_hours", None) or HALF_DAY_HOURS_DEFAULT
+        )
+        full_hours = (
+            getattr(default_rule, "full_day_hours", None) or FULL_DAY_HOURS_DEFAULT
+        )
 
         def _emp(code: str) -> MasterEmployee | None:
             key = code.lower()
@@ -1005,6 +1029,44 @@ class HrmsIntegrationSettingsService:
                     .limit(1)
                 )
             return emp_cache[key]
+
+        def _existing_event_times(employee_id: UUID, day: date) -> list[datetime]:
+            day_start = datetime.combine(day, datetime.min.time(), tzinfo=timezone.utc)
+            day_end = day_start + timedelta(days=1)
+            rows = list(
+                self._db.scalars(
+                    select(HrAttendancePunchEvent).where(
+                        HrAttendancePunchEvent.tenant_id == tenant_id,
+                        HrAttendancePunchEvent.company_id == company_id,
+                        HrAttendancePunchEvent.employee_id == employee_id,
+                        HrAttendancePunchEvent.is_deleted.is_(False),
+                        HrAttendancePunchEvent.punched_at >= day_start,
+                        HrAttendancePunchEvent.punched_at < day_end,
+                    )
+                ).all()
+            )
+            return [r.punched_at for r in rows if r.punched_at is not None]
+
+        def _collect_incoming(data: dict[str, Any]) -> list[datetime | str]:
+            times: list[datetime | str] = []
+            for key in ("check_in_at", "check_out_at"):
+                raw = data.get(key)
+                if raw:
+                    times.append(raw)
+            events = data.get("punch_events")
+            if isinstance(events, list):
+                for item in events:
+                    if isinstance(item, dict):
+                        raw = (
+                            item.get("punched_at")
+                            or item.get("punch_time")
+                            or item.get("timestamp")
+                        )
+                        if raw:
+                            times.append(raw)
+                    elif item:
+                        times.append(item)
+            return times
 
         for row in remote_rows:
             # Attendance export rows are flat (not always wrapped in data).
@@ -1022,34 +1084,23 @@ class HrmsIntegrationSettingsService:
                 skipped += 1
                 continue
 
-            status_raw = str(data.get("attendance_status") or "present").strip().lower()
-            status = status_raw if status_raw in _ATTENDANCE_STATUSES else "present"
-            source_raw = str(data.get("source") or "biometric").strip().lower()
-            source = source_raw if source_raw in _ATTENDANCE_SOURCES else "biometric"
+            incoming = _collect_incoming(data)
+            if not incoming:
+                skipped += 1
+                continue
 
-            check_in = _parse_datetime(data.get("check_in_at"))
-            check_out = _parse_datetime(data.get("check_out_at"))
-            late = data.get("late_minutes")
-            ot = data.get("overtime_minutes")
-            try:
-                late_i = int(late) if late is not None and str(late) != "" else None
-            except (TypeError, ValueError):
-                late_i = None
-            try:
-                ot_i = int(ot) if ot is not None and str(ot) != "" else None
-            except (TypeError, ValueError):
-                ot_i = None
-            total_hours = None
-            if data.get("total_hours") is not None and str(data.get("total_hours")) != "":
-                try:
-                    total_hours = Decimal(str(data.get("total_hours")))
-                except (InvalidOperation, ValueError):
-                    total_hours = None
+            # Preserve intentional non-work statuses from remote when no punches
+            # would apply; with punches we always derive from span.
+            remote_status = str(data.get("attendance_status") or "").strip().lower()
+            preserve = (
+                remote_status
+                if remote_status in {"holiday", "week_off", "on_duty", "work_from_home"}
+                else None
+            )
 
             branch_id = getattr(emp, "branch_id", None) or default_branch_id
             dedupe_key = (emp.id, att_date)
 
-            # Unique is (company_id, employee_id, attendance_date) including soft-deleted rows.
             existing = pending.get(dedupe_key)
             if existing is None:
                 existing = self._db.scalar(
@@ -1062,6 +1113,10 @@ class HrmsIntegrationSettingsService:
                     )
                     .limit(1)
                 )
+            if existing is not None and getattr(existing, "status", None) == "locked":
+                skipped += 1
+                continue
+
             if existing is None:
                 existing = HrAttendance(
                     tenant_id=tenant_id,
@@ -1069,32 +1124,69 @@ class HrmsIntegrationSettingsService:
                     branch_id=branch_id,
                     employee_id=emp.id,
                     attendance_date=att_date,
-                    attendance_status=status,
-                    source=source,
+                    attendance_status="absent",
+                    source="biometric",
                     status="recorded",
                     created_at=now,
                     created_by=actor_user_id,
                     version=1,
                 )
                 self._db.add(existing)
+                self._db.flush()
 
             pending[dedupe_key] = existing
             existing.is_deleted = False
             existing.deleted_at = None
             existing.deleted_by = None
-            existing.check_in_at = check_in
-            existing.check_out_at = check_out
-            existing.total_hours = total_hours
-            existing.attendance_status = status
-            existing.source = source
-            existing.late_minutes = late_i
-            existing.overtime_minutes = ot_i
-            existing.updated_at = now
-            existing.updated_by = actor_user_id
             if existing.branch_id is None:
                 existing.branch_id = branch_id
+
+            prior_events = _existing_event_times(emp.id, att_date)
+            merged = apply_biometric_timeline(
+                attendance_date=att_date,
+                existing_check_in_at=existing.check_in_at,
+                existing_check_out_at=existing.check_out_at,
+                existing_source=existing.source,
+                existing_status=preserve or existing.attendance_status,
+                existing_event_times=prior_events,
+                incoming_times=incoming,
+                half_day_hours=half_hours,
+                full_day_hours=full_hours,
+            )
+
+            for spec in merged.events_to_create:
+                self._db.add(
+                    HrAttendancePunchEvent(
+                        id=uuid4(),
+                        tenant_id=tenant_id,
+                        company_id=company_id,
+                        branch_id=existing.branch_id or branch_id,
+                        employee_id=emp.id,
+                        attendance_id=existing.id,
+                        punch_action=spec.punch_action,
+                        punched_at=spec.punched_at,
+                        client_channel="hrms_sync",
+                        capture_mode="none",
+                        source="biometric",
+                        user_id=actor_user_id,
+                        created_at=now,
+                        updated_at=now,
+                        created_by=actor_user_id,
+                        updated_by=actor_user_id,
+                        version=1,
+                    )
+                )
+
+            existing.check_in_at = merged.check_in_at
+            existing.check_out_at = merged.check_out_at
+            existing.total_hours = merged.total_hours
+            existing.attendance_status = merged.attendance_status
+            # Do not clobber app source once the employee punched via ESS.
+            if (existing.source or "").strip().lower() not in {"mobile", "web"}:
+                existing.source = "biometric"
+            existing.updated_at = now
+            existing.updated_by = actor_user_id
             upserted += 1
-            # Flush in batches so one bad row does not blow the whole sync later.
             if upserted % 200 == 0:
                 self._db.flush()
 

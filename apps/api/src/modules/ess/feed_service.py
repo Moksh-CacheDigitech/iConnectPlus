@@ -287,6 +287,9 @@ class EssFeedService:
         saved_media: list[HrEssFeedMedia] = []
         for index, item in enumerate(media_items):
             raw = self._decode_base64(item.content_base64)
+            width = item.width
+            height = item.height
+            file_name = item.file_name or f"media-{index}"
             if item.media_type == "video":
                 duration = item.duration_seconds or 0
                 if duration > MAX_VIDEO_SECONDS:
@@ -296,20 +299,39 @@ class EssFeedService:
                 uri, content_type, size = save_feed_media_bytes(
                     company_id=emp.company_id,
                     employee_id=emp.id,
-                    file_name=item.file_name or "video.mp4",
+                    file_name=file_name or "video.mp4",
                     raw=raw,
                     media_kind="video",
                 )
                 processing = "pending"
                 needs_processing = True
             else:
+                from modules.ess.media_compress import (
+                    FEED_IMAGE_JPEG_QUALITY,
+                    FEED_IMAGE_MAX_EDGE,
+                    compress_image_bytes,
+                )
+
+                compressed = compress_image_bytes(
+                    raw,
+                    file_name=file_name or "photo.jpg",
+                    max_edge=FEED_IMAGE_MAX_EDGE,
+                    jpeg_quality=FEED_IMAGE_JPEG_QUALITY,
+                )
+                raw = compressed.raw
+                file_name = compressed.file_name
+                if compressed.width > 0 and compressed.height > 0:
+                    width = compressed.width
+                    height = compressed.height
                 uri, content_type, size = save_feed_media_bytes(
                     company_id=emp.company_id,
                     employee_id=emp.id,
-                    file_name=item.file_name or "photo.jpg",
+                    file_name=file_name,
                     raw=raw,
                     media_kind="image",
                 )
+                if compressed.content_type.startswith("image/"):
+                    content_type = compressed.content_type
                 processing = "ready"
 
             row = HrEssFeedMedia(
@@ -319,12 +341,12 @@ class EssFeedService:
                 post_id=post.id,
                 media_type=item.media_type,
                 sort_order=index,
-                file_name=item.file_name or f"media-{index}",
+                file_name=file_name,
                 content_type=content_type,
                 storage_uri=uri,
                 byte_size=size,
-                width=item.width,
-                height=item.height,
+                width=width,
+                height=height,
                 duration_seconds=item.duration_seconds,
                 processing_status=processing,
                 created_by=ctx.user_id,

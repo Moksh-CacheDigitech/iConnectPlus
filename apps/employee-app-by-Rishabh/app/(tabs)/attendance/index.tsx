@@ -90,7 +90,9 @@ function punchEvents(row: EssAttendance) {
   return events;
 }
 
-function platformLabel(value?: string | null): string {
+function platformLabel(value?: string | null, source?: string | null): string {
+  const src = (source || "").toLowerCase();
+  if (src === "biometric" || src === "device") return "Biometric / gate";
   switch ((value || "").toLowerCase()) {
     case "ios":
       return "iOS";
@@ -101,6 +103,19 @@ function platformLabel(value?: string | null): string {
     default:
       return value ? value : "Unknown device";
   }
+}
+
+function punchActionLabel(action?: string | null, source?: string | null): string {
+  const a = (action || "").toLowerCase();
+  if (a === "check_in") return "Check in";
+  if (a === "check_out") return "Check out";
+  if (a === "punch") {
+    const src = (source || "").toLowerCase();
+    return src === "biometric" || src === "device"
+      ? "Biometric punch"
+      : "Punch";
+  }
+  return action || "Punch";
 }
 
 function formatCoords(
@@ -691,6 +706,7 @@ export default function AttendanceScreen() {
                 </Text>
                 {selectedEvents.map((event) => {
                   const isIn = event.punch_action === "check_in";
+                  const isMid = event.punch_action === "punch";
                   const coords = formatCoords(event.latitude, event.longitude);
                   const score =
                     event.face_match_score != null
@@ -699,7 +715,7 @@ export default function AttendanceScreen() {
                   return (
                     <View key={event.id} style={styles.eventRow}>
                       <View style={styles.eventIcon}>
-                        {isIn ? (
+                        {isIn || isMid ? (
                           <IconLogin size={18} color={colors.primary} />
                         ) : (
                           <IconLogout size={18} color={colors.primary} />
@@ -707,11 +723,11 @@ export default function AttendanceScreen() {
                       </View>
                       <View style={{ flex: 1, gap: 2 }}>
                         <Text style={styles.eventTitle}>
-                          {isIn ? "Check in" : "Check out"}
+                          {punchActionLabel(event.punch_action, event.source)}
                         </Text>
                         <Text style={styles.eventMeta}>
                           {formatTime(event.punched_at)} ·{" "}
-                          {platformLabel(event.client_platform)}
+                          {platformLabel(event.client_platform, event.source)}
                         </Text>
                         {coords ? (
                           <Text style={styles.eventMeta}>

@@ -632,11 +632,13 @@ class EssService:
 
     def list_leave_types(self, ctx: TenantContext) -> list[EssLeaveTypeResponse]:
         emp = self.resolve_employee(ctx)
-        rows = self._leave_types.list(ctx, emp.company_id)
+        # Real tenants often have HRMS balances but no hr_leave_type rows yet —
+        # ensure CL/SL/EL so Apply Leave chips are never empty.
+        rows = self._leave_types.ensure_ess_defaults(ctx, emp.company_id)
         return [
             EssLeaveTypeResponse.model_validate(row)
             for row in rows
-            if getattr(row, "status", "active") != "archived"
+            if str(getattr(row, "status", "active") or "active").lower() == "active"
         ]
 
     def list_leave_balances(self, ctx: TenantContext) -> list[EssLeaveBalanceResponse]:
@@ -1312,7 +1314,34 @@ class EssService:
                     **geo_fields,
                 )
                 return _emit("check_in", reopened)
-            raise ConflictException("Already checked out for today")
+
+            # Biometric/HRMS may finalize Present + checkout at 8h30m span.
+            # App punch-out must still work afterward (source biometric/device/manual).
+            day_source = (getattr(current, "source", None) or "").strip().lower()
+            biometric_close = day_source in {"biometric", "device"}
+            if not biometric_close:
+                # Last checkout event from biometric also unlocks app punch-out.
+                events = self._attendance.list_punch_events(
+                    ctx,
+                    company_id=emp.company_id,
+                    employee_id=emp.id,
+                    from_date=today,
+                    to_date=today,
+                )
+                outs = [
+                    e
+                    for e in events
+                    if (e.punch_action or "").lower() == "check_out"
+                ]
+                if outs:
+                    last_out = outs[-1]
+                    biometric_close = (last_out.source or "").lower() in {
+                        "biometric",
+                        "device",
+                    }
+            if not biometric_close:
+                raise ConflictException("Already checked out for today")
+            # Fall through to app check-out update below.
 
         check_in = getattr(current, "check_in_at", None)
         if check_in is None:
@@ -1343,6 +1372,7 @@ class EssService:
             current.id,
             check_out_at=now_utc,
             total_hours=total_hours,
+            source=punch_source,
             check_out_selfie_hash=selfie_hash,
             **check_out_face_fields,
             **checkout_fields,
