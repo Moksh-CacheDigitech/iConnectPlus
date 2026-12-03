@@ -22,6 +22,11 @@ import {
 
 const STATUSES = ["", "open", "in_progress", "resolved", "closed"];
 
+function formatTicketTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  return value.slice(0, 19).replace("T", " ");
+}
+
 export function IncidentTicketListPage() {
   const { user, adminModuleKeys } = useAuthUser();
   const canManage =
@@ -96,11 +101,6 @@ export function IncidentTicketListPage() {
     <div className="space-y-4">
       <PageHeader
         title="Incident Tickets"
-        description={
-          canManage
-            ? "Upload Excel, assign HRMS users, and track tickets."
-            : "Tickets assigned to you — open a ticket to Revert Back by email."
-        }
         actions={
           <div className="flex flex-wrap gap-2">
             {canManage ? (
@@ -223,7 +223,7 @@ export function IncidentTicketListPage() {
         </div>
 
         <div className="erp-scroll overflow-x-auto">
-          <table className="w-full min-w-[960px] text-left text-sm">
+          <table className="w-full min-w-[1100px] text-left text-sm">
             <thead>
               <tr className="border-b border-border/70 bg-muted/40 text-[11px] tracking-wide text-muted-foreground uppercase">
                 <th className="px-3 py-2">Ticket #</th>
@@ -232,6 +232,12 @@ export function IncidentTicketListPage() {
                 <th className="px-3 py-2">Email</th>
                 <th className="px-3 py-2">Dept / Module</th>
                 <th className="px-3 py-2">Assigned</th>
+                {canManage ? (
+                  <>
+                    <th className="px-3 py-2">Assigned time</th>
+                    <th className="px-3 py-2">Close time</th>
+                  </>
+                ) : null}
                 <th className="px-3 py-2">Status</th>
                 <th className="px-3 py-2">Created</th>
               </tr>
@@ -239,13 +245,19 @@ export function IncidentTicketListPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="px-3 py-8 text-center text-muted-foreground">
+                  <td
+                    colSpan={canManage ? 10 : 8}
+                    className="px-3 py-8 text-center text-muted-foreground"
+                  >
                     Loading…
                   </td>
                 </tr>
               ) : sorted.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-3 py-12 text-center text-muted-foreground">
+                  <td
+                    colSpan={canManage ? 10 : 8}
+                    className="px-3 py-12 text-center text-muted-foreground"
+                  >
                     <Ticket className="mx-auto mb-2 size-8 opacity-40" />
                     {canManage
                       ? "No incident tickets yet. Create one or upload an Excel file."
@@ -272,6 +284,16 @@ export function IncidentTicketListPage() {
                       {row.department_module ?? row.module_name ?? "—"}
                     </td>
                     <td className="px-3 py-2">{row.assigned_user_name ?? "—"}</td>
+                    {canManage ? (
+                      <>
+                        <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">
+                          {formatTicketTime(row.assigned_at)}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">
+                          {formatTicketTime(row.solved_at)}
+                        </td>
+                      </>
+                    ) : null}
                     <td className="px-3 py-2">
                       <FinanceStatusBadge status={row.status} />
                     </td>

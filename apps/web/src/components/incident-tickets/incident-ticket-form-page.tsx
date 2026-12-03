@@ -71,7 +71,6 @@ export function IncidentTicketFormPage() {
   const [contactName, setContactName] = useState("");
   const [departmentModule, setDepartmentModule] = useState("");
   const [feedback, setFeedback] = useState("");
-  const [feedbackAttachment, setFeedbackAttachment] = useState("");
   const [nameOne, setNameOne] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -103,7 +102,6 @@ export function IncidentTicketFormPage() {
         contact_name: contactName.trim() || null,
         department_module: departmentModule.trim() || null,
         feedback: feedback.trim() || null,
-        feedback_attachment: feedbackAttachment.trim() || null,
         name_one: nameOne.trim() || null,
       });
       router.push(`/incident-tickets/${created.id}`);
@@ -211,14 +209,6 @@ export function IncidentTicketFormPage() {
                 value={feedback}
                 onChange={(e) => setFeedback(e.target.value)}
                 placeholder="Feedback / issue details"
-              />
-            </Field>
-            <Field label="Feedback Attachment" className="sm:col-span-2 lg:col-span-3">
-              <textarea
-                className="min-h-[72px] w-full resize-y rounded-md border border-border bg-background px-2.5 py-2 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap"
-                value={feedbackAttachment}
-                onChange={(e) => setFeedbackAttachment(e.target.value)}
-                placeholder="Attachment name / link / path"
               />
             </Field>
             <Field label="Name One" className="sm:col-span-2 lg:col-span-3">

@@ -67,6 +67,15 @@ function buildSubject(fields: {
   return "Incident ticket";
 }
 
+function isTicketClosed(ticket: IncidentTicket | null | undefined): boolean {
+  if (!ticket) return false;
+  return (
+    ticket.status === "resolved" ||
+    ticket.status === "closed" ||
+    Boolean(ticket.solved_at)
+  );
+}
+
 export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
   const router = useRouter();
   const { user, adminModuleKeys } = useAuthUser();
@@ -87,7 +96,6 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
   const [contactName, setContactName] = useState("");
   const [departmentModule, setDepartmentModule] = useState("");
   const [feedback, setFeedback] = useState("");
-  const [feedbackAttachment, setFeedbackAttachment] = useState("");
   const [nameOne, setNameOne] = useState("");
   const [status, setStatus] = useState("open");
 
@@ -96,6 +104,10 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
   const [replyMessage, setReplyMessage] = useState("");
 
   const currentUserId = user?.id ?? null;
+  const closed = isTicketClosed(ticket);
+  const isAssigned = Boolean(ticket?.assigned_user_id);
+  const canEditFields = canManage && !isAssigned && !closed;
+  const canReassign = canManage && !closed;
 
   const isAssignee = useMemo(() => {
     if (!ticket?.assigned_user_id || !currentUserId) return false;
@@ -115,7 +127,6 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
       setContactName(row.contact_name ?? "");
       setDepartmentModule(row.department_module ?? "");
       setFeedback(row.feedback ?? "");
-      setFeedbackAttachment(row.feedback_attachment ?? "");
       setNameOne(row.name_one ?? "");
       setStatus(row.status);
       setAssigneeId(row.assigned_user_id ?? "");
@@ -137,6 +148,7 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
   }, [load]);
 
   const onSave = async () => {
+    if (!canEditFields) return;
     setSaving(true);
     setError(null);
     setSuccess(null);
@@ -159,13 +171,31 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
         contact_name: contactName.trim() || null,
         department_module: departmentModule.trim() || null,
         feedback: feedback.trim() || null,
-        feedback_attachment: feedbackAttachment.trim() || null,
         name_one: nameOne.trim() || null,
       });
       setTicket(updated);
       setSuccess("Ticket saved");
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Failed to update ticket");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const onStatusChange = async (nextStatus: string) => {
+    setStatus(nextStatus);
+    if (!ticket?.assigned_user_id || closed) return;
+    setSaving(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const updated = await updateIncidentTicket(ticketId, { status: nextStatus });
+      setTicket(updated);
+      setStatus(updated.status);
+      setSuccess(`Status updated to ${formatIncidentLabel(updated.status)}`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Failed to update status");
+      setStatus(ticket.status);
     } finally {
       setSaving(false);
     }
@@ -199,6 +229,8 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
       });
       setTicket(updated);
       setStatus(updated.status);
+      setAssigneeId(updated.assigned_user_id ?? "");
+      setAssignNote("");
       setSuccess(
         `Assigned to ${updated.assigned_user_name} — email sent. They can open Incident Tickets in ERP.`,
       );
@@ -263,7 +295,7 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
     ticket.contact_name || ticket.source_id
       ? [ticket.contact_name, ticket.source_id].filter(Boolean).join(" · ")
       : ticket.ticket_number;
-  const readOnly = !canManage;
+  const fieldsLocked = !canEditFields;
 
   return (
     <div className="space-y-4">
@@ -292,16 +324,18 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
                   <Trash2 className="size-3.5" />
                   Delete
                 </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="cursor-pointer"
-                  disabled={saving}
-                  onClick={() => void onSave()}
-                >
-                  <Save className="size-3.5" />
-                  {saving ? "Saving…" : "Save"}
-                </Button>
+                {canEditFields ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="cursor-pointer"
+                    disabled={saving}
+                    onClick={() => void onSave()}
+                  >
+                    <Save className="size-3.5" />
+                    {saving ? "Saving…" : "Save"}
+                  </Button>
+                ) : null}
               </>
             ) : null}
           </div>
@@ -334,9 +368,16 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             Status
             <select
-              className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground"
+              className="h-8 rounded-md border border-border bg-background px-2 text-sm text-foreground disabled:opacity-70"
               value={status}
-              onChange={(e) => setStatus(e.target.value)}
+              disabled={closed || saving}
+              onChange={(e) => {
+                if (isAssigned) {
+                  void onStatusChange(e.target.value);
+                } else {
+                  setStatus(e.target.value);
+                }
+              }}
             >
               {STATUSES.map((s) => (
                 <option key={s} value={s}>
@@ -356,16 +397,16 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
         </div>
         <div className="grid gap-2 p-4 sm:grid-cols-2 lg:grid-cols-3">
           <Field label="ID">
-            <Input value={sourceId} onChange={(e) => setSourceId(e.target.value)} disabled={readOnly} />
+            <Input value={sourceId} onChange={(e) => setSourceId(e.target.value)} disabled={fieldsLocked} />
           </Field>
           <Field label="Start Time">
-            <Input value={startTime} onChange={(e) => setStartTime(e.target.value)} disabled={readOnly} />
+            <Input value={startTime} onChange={(e) => setStartTime(e.target.value)} disabled={fieldsLocked} />
           </Field>
           <Field label="Completion Time">
             <Input
               value={completionTime}
               onChange={(e) => setCompletionTime(e.target.value)}
-              disabled={readOnly}
+              disabled={fieldsLocked}
             />
           </Field>
           <Field label="Email">
@@ -373,17 +414,17 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
               type="email"
               value={contactEmail}
               onChange={(e) => setContactEmail(e.target.value)}
-              disabled={readOnly}
+              disabled={fieldsLocked}
             />
           </Field>
           <Field label="Name">
-            <Input value={contactName} onChange={(e) => setContactName(e.target.value)} disabled={readOnly} />
+            <Input value={contactName} onChange={(e) => setContactName(e.target.value)} disabled={fieldsLocked} />
           </Field>
           <Field label="Department and Module">
             <Input
               value={departmentModule}
               onChange={(e) => setDepartmentModule(e.target.value)}
-              disabled={readOnly}
+              disabled={fieldsLocked}
             />
           </Field>
           <Field label="Feedback" className="sm:col-span-2 lg:col-span-3">
@@ -391,99 +432,86 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
               className="min-h-[120px] w-full resize-y rounded-md border border-border bg-background px-2.5 py-2 text-sm break-words disabled:opacity-80"
               value={feedback}
               onChange={(e) => setFeedback(e.target.value)}
-              disabled={readOnly}
-            />
-          </Field>
-          <Field label="Feedback Attachment" className="sm:col-span-2 lg:col-span-3">
-            <textarea
-              className="min-h-[72px] w-full resize-y rounded-md border border-border bg-background px-2.5 py-2 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap disabled:opacity-80"
-              value={feedbackAttachment}
-              onChange={(e) => setFeedbackAttachment(e.target.value)}
-              disabled={readOnly}
+              disabled={fieldsLocked}
             />
           </Field>
           <Field label="Name One" className="sm:col-span-2 lg:col-span-3">
-            <Input value={nameOne} onChange={(e) => setNameOne(e.target.value)} disabled={readOnly} />
+            <Input value={nameOne} onChange={(e) => setNameOne(e.target.value)} disabled={fieldsLocked} />
           </Field>
         </div>
       </section>
 
-      {canManage ? (
+      {canReassign ? (
         <section className="overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm">
           <div className="border-b border-border/60 bg-muted/35 px-4 py-2.5">
             <h2 className="text-xs font-semibold tracking-[0.08em] text-foreground uppercase">
-              {ticket.assigned_user_id
-                ? "Assigned"
-                : "Assign & Send Email (HRMS users)"}
+              {isAssigned ? "Reassign & Send Email" : "Assign & Send Email (HRMS users)"}
             </h2>
           </div>
-          {ticket.assigned_user_id ? (
-            <div className="space-y-1 p-4 text-sm">
-              <p>
-                Assigned to{" "}
-                <span className="font-medium text-foreground">
-                  {ticket.assigned_user_name || ticket.assigned_user_email}
-                </span>
-                {ticket.assigned_user_email ? (
-                  <span className="text-muted-foreground"> · {ticket.assigned_user_email}</span>
+          <div className="grid gap-2 p-4 sm:grid-cols-2">
+            {isAssigned ? (
+              <div className="sm:col-span-2 space-y-1 text-sm">
+                <p>
+                  Currently assigned to{" "}
+                  <span className="font-medium text-foreground">
+                    {ticket.assigned_user_name || ticket.assigned_user_email}
+                  </span>
+                  {ticket.assigned_user_email ? (
+                    <span className="text-muted-foreground"> · {ticket.assigned_user_email}</span>
+                  ) : null}
+                </p>
+                {ticket.assigned_at ? (
+                  <p className="text-xs text-muted-foreground">
+                    Assigned {ticket.assigned_at.slice(0, 19).replace("T", " ")}. You can reassign
+                    until the ticket is closed.
+                  </p>
                 ) : null}
-              </p>
-              {ticket.assigned_at ? (
-                <p className="text-xs text-muted-foreground">
-                  Assigned {ticket.assigned_at.slice(0, 19).replace("T", " ")}. Reassign is not
-                  allowed.
-                </p>
-              ) : (
-                <p className="text-xs text-muted-foreground">Reassign is not allowed.</p>
-              )}
-            </div>
-          ) : (
-            <div className="grid gap-2 p-4 sm:grid-cols-2">
-              <Field label="Assign to HRMS user">
-                <select
-                  className="h-9 w-full rounded-md border border-border bg-background px-2.5 text-sm"
-                  value={assigneeId}
-                  onChange={(e) => setAssigneeId(e.target.value)}
-                >
-                  <option value="">Select HRMS user…</option>
-                  {assignees.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.employee_code
-                        ? `${u.display_name} · ${u.employee_code} · ${u.email}`
-                        : `${u.display_name} · ${u.email}`}
-                    </option>
-                  ))}
-                </select>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Showing {assignees.length} HRMS-synced user(s). Sending also grants them Incident
-                  Tickets module access. Once assigned, the ticket cannot be reassigned.
-                </p>
-              </Field>
-              <Field label="Optional note to assignee">
-                <Input
-                  value={assignNote}
-                  onChange={(e) => setAssignNote(e.target.value)}
-                  placeholder="Short note for the assignee"
-                />
-              </Field>
-              <div className="sm:col-span-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  className="cursor-pointer"
-                  disabled={saving || !assigneeId}
-                  onClick={() => void onAssignSend()}
-                >
-                  <Send className="size-3.5" />
-                  Send to assignee email
-                </Button>
               </div>
+            ) : null}
+            <Field label={isAssigned ? "Reassign to HRMS user" : "Assign to HRMS user"}>
+              <select
+                className="h-9 w-full rounded-md border border-border bg-background px-2.5 text-sm"
+                value={assigneeId}
+                onChange={(e) => setAssigneeId(e.target.value)}
+              >
+                <option value="">Select HRMS user…</option>
+                {assignees.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.employee_code
+                      ? `${u.display_name} · ${u.employee_code} · ${u.email}`
+                      : `${u.display_name} · ${u.email}`}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Optional note to assignee">
+              <Input
+                value={assignNote}
+                onChange={(e) => setAssignNote(e.target.value)}
+                placeholder="Short note for the assignee"
+              />
+            </Field>
+            <div className="sm:col-span-2">
+              <Button
+                type="button"
+                size="sm"
+                className="cursor-pointer"
+                disabled={
+                  saving ||
+                  !assigneeId ||
+                  (isAssigned && assigneeId === ticket.assigned_user_id)
+                }
+                onClick={() => void onAssignSend()}
+              >
+                <Send className="size-3.5" />
+                {isAssigned ? "Reassign & send email" : "Send to assignee email"}
+              </Button>
             </div>
-          )}
+          </div>
         </section>
       ) : null}
 
-      {isAssignee ? (
+      {isAssignee && !closed ? (
         <section className="overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm">
           <div className="border-b border-border/60 bg-muted/35 px-4 py-2.5">
             <h2 className="text-xs font-semibold tracking-[0.08em] text-foreground uppercase">
@@ -559,11 +587,24 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
                 <p className="mt-1 whitespace-pre-wrap">{ticket.reply_message}</p>
               </div>
             ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      {closed && ticket.reply_message ? (
+        <section className="overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm">
+          <div className="border-b border-border/60 bg-muted/35 px-4 py-2.5">
+            <h2 className="text-xs font-semibold tracking-[0.08em] text-foreground uppercase">
+              Closed
+            </h2>
+          </div>
+          <div className="space-y-2 p-4 text-sm">
             {ticket.solved_at ? (
               <p className="text-xs text-muted-foreground">
-                Solved at {ticket.solved_at.slice(0, 19).replace("T", " ")}
+                Closed at {ticket.solved_at.slice(0, 19).replace("T", " ")}
               </p>
             ) : null}
+            <p className="whitespace-pre-wrap">{ticket.reply_message}</p>
           </div>
         </section>
       ) : null}

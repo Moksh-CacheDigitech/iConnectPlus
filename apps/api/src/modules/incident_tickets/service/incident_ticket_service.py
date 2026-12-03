@@ -95,7 +95,6 @@ _FIXED_TEMPLATE_HEADERS = [
     "Name",
     "Department and Module",
     "Feedback",
-    "Feedback Attachment",
     "Name One",
 ]
 
@@ -397,7 +396,6 @@ class IncidentTicketService:
         contact_name: str | None = None,
         department_module: str | None = None,
         feedback: str | None = None,
-        feedback_attachment: str | None = None,
         name_one: str | None = None,
     ) -> IncIncidentTicket:
         self.require_module_admin(ctx)
@@ -440,7 +438,7 @@ class IncidentTicketService:
             contact_name=(contact_name or "").strip()[:200] or None,
             department_module=dept,
             feedback=(feedback or "").strip() or None,
-            feedback_attachment=(feedback_attachment or "").strip() or None,
+            feedback_attachment=None,
             name_one=(name_one or "").strip()[:200] or None,
         )
         self._audit.log_entity_change(
@@ -454,7 +452,30 @@ class IncidentTicketService:
 
     def update(self, ctx: TenantContext, row_id: UUID, **fields) -> IncIncidentTicket:
         self.require_module_admin(ctx)
-        self.get(ctx, row_id)
+        existing = self.get(ctx, row_id)
+        is_closed = existing.status in {"resolved", "closed"} or existing.solved_at is not None
+        if is_closed:
+            raise ConflictException("Closed tickets cannot be edited")
+        # After assign, ticket fields are locked — only status (e.g. close) may change.
+        if existing.assigned_user_id is not None:
+            locked_keys = {
+                k
+                for k in fields
+                if k
+                not in {
+                    "status",
+                    "solved_at",
+                    "solved_by",
+                    "resolution_notes",
+                    "reply_message",
+                }
+            }
+            if locked_keys:
+                raise ConflictException(
+                    "Assigned tickets cannot be edited — reassign or update status only"
+                )
+        # Never accept / refresh feedback attachment via API.
+        fields.pop("feedback_attachment", None)
         if "category" in fields and fields["category"] is not None:
             cat = str(fields["category"]).strip().lower()
             if cat not in ALLOWED_CATEGORIES:
@@ -470,6 +491,10 @@ class IncidentTicketService:
             if st not in ALLOWED_STATUSES:
                 raise AppException(f"Invalid status: {st}")
             fields["status"] = st
+            # Closing/resolving via admin edit stamps close time once.
+            if st in {"resolved", "closed"} and existing.solved_at is None:
+                fields.setdefault("solved_at", utcnow())
+                fields.setdefault("solved_by", ctx.user_id)
         if "subject" in fields and fields["subject"] is not None:
             subject = str(fields["subject"]).strip()
             if not subject:
@@ -498,10 +523,9 @@ class IncidentTicketService:
             if key in fields and fields[key] is not None:
                 text = str(fields[key]).strip()
                 fields[key] = text[:limit] or None
-        for key in ("feedback", "feedback_attachment"):
-            if key in fields and fields[key] is not None:
-                text = str(fields[key]).strip()
-                fields[key] = text or None
+        if "feedback" in fields and fields["feedback"] is not None:
+            text = str(fields["feedback"]).strip()
+            fields["feedback"] = text or None
 
         row = self._repo.update(ctx, row_id, **fields)
         if row is None:
@@ -540,10 +564,8 @@ class IncidentTicketService:
     ) -> IncIncidentTicket:
         self.require_module_admin(ctx)
         row = self.get(ctx, row_id)
-        if row.assigned_user_id is not None:
-            raise ConflictException(
-                "This incident ticket is already assigned and cannot be reassigned"
-            )
+        if row.status in {"resolved", "closed"} or row.solved_at is not None:
+            raise ConflictException("Closed tickets cannot be reassigned")
         user = self._db.scalar(
             select(SecUser).where(
                 SecUser.id == assignee_user_id,
@@ -643,11 +665,12 @@ class IncidentTicketService:
         fields: dict[str, Any] = {
             "reply_message": reply,
             "resolution_notes": reply,
+            # Close time = first Revert Back mail (or mark-solved / status close).
+            "solved_at": row.solved_at or now,
+            "solved_by": row.solved_by or ctx.user_id,
         }
         if mark_solved:
             fields["status"] = "resolved"
-            fields["solved_at"] = now
-            fields["solved_by"] = ctx.user_id
 
         row = self._repo.update(ctx, row_id, **fields)
         if row is None:
@@ -698,7 +721,6 @@ class IncidentTicketService:
                 "Riya Sharma",
                 "Finance / AR",
                 "Unable to export customer statement PDF.",
-                "",
                 "Support Desk",
             ]
         )
@@ -711,7 +733,6 @@ class IncidentTicketService:
                 "Amit Verma",
                 "HR / Leave",
                 "Leave balance shows wrong days after approval.",
-                "screenshot.png",
                 "",
             ]
         )
@@ -769,7 +790,7 @@ class IncidentTicketService:
         if not has_fixed and "subject" not in mapping:
             raise AppException(
                 "Excel must include fixed headers: ID, Start Time, Completion Time, Email, "
-                "Name, Department and Module, Feedback, Feedback Attachment, Name One"
+                "Name, Department and Module, Feedback, Name One"
             )
 
         default_reporter = (reporter_name or "").strip() or None
@@ -798,7 +819,6 @@ class IncidentTicketService:
             contact_name = _pick(cells, mapping, "contact_name")
             department_module = _pick(cells, mapping, "department_module")
             feedback = _pick(cells, mapping, "feedback")
-            feedback_attachment = _pick(cells, mapping, "feedback_attachment")
             name_one = _pick(cells, mapping, "name_one")
             legacy_subject = _pick(cells, mapping, "subject")
             category = _pick(cells, mapping, "category") or "other"
@@ -829,7 +849,6 @@ class IncidentTicketService:
                 f"Email: {contact_email or '—'}",
                 f"Name: {contact_name or '—'}",
                 f"Department and Module: {department_module or '—'}",
-                f"Feedback Attachment: {feedback_attachment or '—'}",
                 f"Name One: {name_one or '—'}",
             ]
             description = "\n\n".join(
@@ -857,7 +876,6 @@ class IncidentTicketService:
                     contact_name=contact_name or None,
                     department_module=department_module or None,
                     feedback=feedback or None,
-                    feedback_attachment=feedback_attachment or None,
                     name_one=name_one or None,
                 )
                 created.append(ticket)
@@ -902,7 +920,6 @@ class IncidentTicketService:
             <tr><td><strong>Name</strong></td><td>{_escape(row.contact_name)}</td></tr>
             <tr><td><strong>Department and Module</strong></td><td>{_escape(row.department_module)}</td></tr>
             <tr><td><strong>Feedback</strong></td><td>{_escape(row.feedback)}</td></tr>
-            <tr><td><strong>Feedback Attachment</strong></td><td>{_escape(row.feedback_attachment)}</td></tr>
             <tr><td><strong>Name One</strong></td><td>{_escape(row.name_one)}</td></tr>
           </table>
           {note_block}

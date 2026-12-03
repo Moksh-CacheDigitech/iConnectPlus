@@ -25,7 +25,6 @@ export type IncidentTicket = {
   contact_name: string | null;
   department_module: string | null;
   feedback: string | null;
-  feedback_attachment: string | null;
   name_one: string | null;
   assigned_user_id: string | null;
   assigned_user_name: string | null;
@@ -63,7 +62,6 @@ export type IncidentTicketCreateInput = {
   contact_name?: string | null;
   department_module?: string | null;
   feedback?: string | null;
-  feedback_attachment?: string | null;
   name_one?: string | null;
 };
 
@@ -82,7 +80,6 @@ export type IncidentTicketUpdateInput = {
   contact_name?: string | null;
   department_module?: string | null;
   feedback?: string | null;
-  feedback_attachment?: string | null;
   name_one?: string | null;
 };
 

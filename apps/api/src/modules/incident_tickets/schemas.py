@@ -25,7 +25,6 @@ class IncidentTicketCreate(BaseModel):
     contact_name: str | None = None
     department_module: str | None = None
     feedback: str | None = None
-    feedback_attachment: str | None = None
     name_one: str | None = None
 
 
@@ -44,7 +43,6 @@ class IncidentTicketUpdate(BaseModel):
     contact_name: str | None = None
     department_module: str | None = None
     feedback: str | None = None
-    feedback_attachment: str | None = None
     name_one: str | None = None
     version: int | None = None
 
@@ -68,7 +66,6 @@ class IncidentTicketResponse(OrmModel):
     contact_name: str | None = None
     department_module: str | None = None
     feedback: str | None = None
-    feedback_attachment: str | None = None
     name_one: str | None = None
     assigned_user_id: UUID | None = None
     assigned_user_name: str | None = None
