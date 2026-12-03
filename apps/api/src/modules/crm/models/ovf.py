@@ -281,6 +281,8 @@ class CrmOvfLine(Base, *CrmTransactionMixin):
     side: Mapped[str] = mapped_column(String(20), nullable=False, default="customer_po")
     line_no: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
     product_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Copied from quote line when CRM entered one; optional for SCM overview.
+    item_code: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     distributor_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     contact_person: Mapped[str | None] = mapped_column(String(255), nullable=True)

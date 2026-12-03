@@ -39,6 +39,7 @@ export type ErpModule = {
   | "asset"
   | "service"
   | "helpdesk"
+  | "incident"
   | "document"
   | "marketing"
   | "analytics"
@@ -1625,6 +1626,23 @@ export const erpModules: ErpModule[] = [
         title: "Feedback",
         description: "Customer CSAT feedback",
         apiPath: "/service/service-feedback",
+      },
+    ],
+  },
+  {
+    key: "incident-tickets",
+    title: "Incident Tickets",
+    description:
+      "Standalone Excel feedback tickets — separate from Service Management. Visible only when this module is assigned.",
+    href: "/incident-tickets",
+    group: "operations",
+    icon: "incident",
+    resources: [
+      {
+        key: "tickets",
+        title: "Tickets",
+        description: "Create and view incident tickets",
+        apiPath: "/incident-tickets/tickets",
       },
     ],
   },

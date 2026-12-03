@@ -1,5 +1,6 @@
 """SCM handoff service - Finance-approved OVF queue → vendor PO → GRN tracking."""
 
+import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -35,6 +36,10 @@ from modules.procurement.domain.service_po import ORDER_KIND_PRODUCT
 from modules.procurement.models.inventory_adjustment import ProcInventoryStockAdjustment
 from modules.procurement.models.inventory_import import ProcInventoryImportLine
 from modules.procurement.models.inventory_stock import ProcInventoryStockUnit
+from modules.procurement.service.inventory_item_code_service import (
+    InventoryItemCodeService,
+    inventory_product_key,
+)
 from modules.procurement.models.order import ProcOrderHeader, ProcOrderLine
 from modules.procurement.models.ovf_stock_allocation import ProcOvfStockAllocation
 from modules.procurement.models.receipt_batch import (
@@ -4095,6 +4100,9 @@ class ScmHandoffService:
             "owner_assigned_at": utcnow() if owner_employee_id else None,
             "source_ovf_id": source_ovf_id,
         }
+        item_code = InventoryItemCodeService(self._db).code_for(
+            ctx, product, company_id=order.company_id
+        )
 
         for i in range(whole):
             serial_idx = start_serial + i
@@ -4105,6 +4113,7 @@ class ScmHandoffService:
                 order_line_id=line.id,
                 receipt_batch_id=batch_id,
                 product_name=product,
+                item_code=item_code,
                 grn_number=grn_label,
                 receipt_at=receipt_at,
                 unit_index=unit_index,
@@ -4127,6 +4136,7 @@ class ScmHandoffService:
                 order_line_id=line.id,
                 receipt_batch_id=batch_id,
                 product_name=product,
+                item_code=item_code,
                 grn_number=grn_label,
                 receipt_at=receipt_at,
                 unit_index=unit_index,
@@ -4682,6 +4692,7 @@ class ScmHandoffService:
                         "company_po_number": po_number,
                         "vendor_id": order.vendor_id if order else None,
                         "product_name": stock.product_name,
+                        "item_code": (getattr(stock, "item_code", None) or "").strip() or None,
                         "line_number": line_number,
                         "unit_index": stock.unit_index,
                         "serial_number": stock.serial_number,
@@ -4968,6 +4979,7 @@ class ScmHandoffService:
                         "company_po_number": po_label,
                         "vendor_id": vendor_id,
                         "product_name": row.product_name,
+                        "item_code": (getattr(row, "item_code", None) or "").strip() or None,
                         "line_number": 0,
                         "unit_index": 1,
                         "serial_number": row.serial_number,
@@ -4985,14 +4997,37 @@ class ScmHandoffService:
                     }
                 )
 
+        # Ensure ITM-### codes for every unique product (backfills old stock on read).
+        if result and cid is not None:
+            code_map = InventoryItemCodeService(self._db).ensure_codes(
+                ctx,
+                [str(row.get("product_name") or "") for row in result],
+                company_id=cid,
+            )
+            for row in result:
+                key = inventory_product_key(str(row.get("product_name") or ""))
+                code = (row.get("item_code") or "").strip() or code_map.get(key)
+                if code:
+                    row["item_code"] = code
+            self._db.flush()
+
+        def _item_code_sort_key(row: dict) -> tuple[int, int, str]:
+            code = str(row.get("item_code") or "").strip()
+            match = re.match(r"^ITM-(\d+)$", code, re.IGNORECASE)
+            if match:
+                return (0, int(match.group(1)), code.upper())
+            # Missing / non-ITM codes after numbered catalog codes.
+            return (1, 0, code.upper())
+
         result.sort(
             key=lambda r: (
+                *_item_code_sort_key(r),
+                str(r.get("product_name") or "").lower(),
                 r["grn_number"] or "",
                 r["company_po_number"] or "",
                 r["line_number"],
                 r["unit_index"],
             ),
-            reverse=True,
         )
         return result
 
@@ -5012,6 +5047,11 @@ class ScmHandoffService:
         cid = company_id or ctx.company_id
         created = 0
         order_po_cache: dict[UUID, str | None] = {}
+        item_code_map = InventoryItemCodeService(self._db).ensure_codes(
+            ctx,
+            [str(raw.get("product_name") or "") for raw in lines],
+            company_id=cid,
+        )
 
         def _parse_optional_date(value) -> date_cls | None:
             if isinstance(value, date_cls):
@@ -5082,6 +5122,7 @@ class ScmHandoffService:
                     ),
                     vendor_invoice_date=vendor_invoice_date,
                     part_no=_optional_text(raw.get("part_no"), limit=120),
+                    item_code=item_code_map.get(inventory_product_key(product)),
                     customer_name=_optional_text(raw.get("customer_name"), limit=255),
                     sales_spoc=_optional_text(raw.get("sales_spoc"), limit=255),
                     payment_terms=_optional_text(raw.get("payment_terms"), limit=120),

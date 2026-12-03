@@ -109,11 +109,9 @@ class DisposalApprovalNotifier:
         disposal,
         requested_by_label: str,
     ) -> int:
-        settings = get_settings()
-        approval_url = (
-            f"{settings.frontend_url.rstrip('/')}/assets/asset-disposals"
-            f"?id={disposal.id}"
-        )
+        from shared.email_utils import email_app_url
+
+        approval_url = email_app_url(f"/assets/asset-disposals?id={disposal.id}")
         payload = build_ceo_approval_email_payload(
             asset=asset,
             disposal=disposal,

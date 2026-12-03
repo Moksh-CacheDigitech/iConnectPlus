@@ -81,13 +81,21 @@ export function mapInboxHref(href: string | null | undefined, kind: string): str
       if (key.startsWith("hr.") || key.startsWith("hr_")) return "/hr/ess-inbox";
       if (key.startsWith("crm.") || key.startsWith("crm_")) return "/crm/my-jobs";
       if (key.startsWith("project.") || key.startsWith("project_")) return "/projects/my-jobs";
+      if (
+        key.startsWith("service.") ||
+        key.startsWith("svc.") ||
+        key.startsWith("ticket_") ||
+        key.includes("service_request")
+      ) {
+        return "/service";
+      }
       if (key.includes("procurement") || key.includes("scm") || key.includes("delivery")) {
         return "/procurement";
       }
       if (key.includes("finance")) return "/finance";
       if (key.includes("asset")) return "/assets";
       return "/home";
-  }
+    }
 }
 
 /** Resolve which module's notifications the shell bell should show. */
@@ -141,6 +149,18 @@ function matchesModule(item: InboxNotification, scope: NotificationModuleScope):
     );
   }
 
+  if (scopeKey === "service") {
+    return (
+      href.startsWith("/service") ||
+      kind.startsWith("service.") ||
+      kind.startsWith("svc.") ||
+      kind.startsWith("ticket_") ||
+      kind.includes("service_request") ||
+      kind.includes("roster_open") ||
+      kind.includes("email_ticket")
+    );
+  }
+
   const root = CUSTOM_ROOTS.find((entry) => entry.scope === scopeKey)?.root ?? `/${scopeKey}`;
   return href.startsWith(root) || kind.includes(scopeKey) || text.includes(scopeKey);
 }
@@ -168,6 +188,8 @@ export function notificationBellFooter(
       return { href: "/projects/my-jobs", label: "Project my jobs" };
     case "procurement":
       return { href: "/procurement/approval", label: "Procurement approvals" };
+    case "service":
+      return { href: "/service/service-slas", label: "Service SLAs" };
     default: {
       const root = CUSTOM_ROOTS.find((entry) => entry.scope === scope)?.root ?? `/${scope}`;
       const title = scope.charAt(0).toUpperCase() + scope.slice(1);

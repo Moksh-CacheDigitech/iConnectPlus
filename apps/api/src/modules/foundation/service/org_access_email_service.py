@@ -150,7 +150,9 @@ def role_display_name(role: str) -> str:
 
 
 def login_url() -> str:
-    return f"{get_settings().frontend_url.rstrip('/')}/login"
+    from shared.email_utils import email_app_url
+
+    return email_app_url("/login")
 
 
 class OrgAccessEmailService:

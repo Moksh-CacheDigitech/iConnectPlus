@@ -140,6 +140,8 @@ class CrmQuoteLine(Base, *CrmTransactionMixin):
         nullable=True,
     )
     product_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Optional catalog / CRM-entered code (e.g. ITM-001). Never required on quotes.
+    item_code: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     hsn_sac: Mapped[str | None] = mapped_column(String(20), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Selected from the lead's sub-product categor(ies) at quote line entry.

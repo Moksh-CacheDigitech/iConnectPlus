@@ -7,7 +7,7 @@ import smtplib
 import threading
 import time
 from email.message import EmailMessage
-from email.utils import parseaddr
+from email.utils import formataddr, parseaddr
 
 from core.config import settings
 
@@ -16,6 +16,138 @@ _ADDR_RE = re.compile(r"<?([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})>?")
 # Shared with SmtpEmailAdapter pacing so Hostinger rate limits stay consistent.
 _SEND_LOCK = threading.Lock()
 _LAST_SEND_AT = 0.0
+
+ICONNECT_PLUS_FROM_BRAND = "iConnect Plus"
+DEFAULT_SMTP_FROM_MODULE_LABEL = "ERP"
+
+
+def email_app_url(path: str = "") -> str:
+    """Build an absolute URL for outbound email links (EMAIL_FRONTEND_URL).
+
+    Does not change stack CORS / cookies / FRONTEND_URL — email deep links only.
+    """
+    from core.config import get_settings
+
+    base = get_settings().resolved_email_frontend_url()
+    raw = (path or "").strip()
+    if not raw:
+        return base
+    if raw.startswith("http://") or raw.startswith("https://"):
+        return raw
+    if not raw.startswith("/"):
+        raw = f"/{raw}"
+    return f"{base}{raw}"
+
+# Vendor / customer correspondence only — uses SMTP_PROCUREMENT_FROM_ADDRESS.
+# Approvals and other internal procurement alerts stay on SMTP_FROM_ADDRESS
+# (connectplus@) with display name "iConnect Plus Procurement".
+PROCUREMENT_EXTERNAL_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "procurement.order_acknowledged",
+        "procurement.etd_reminder",
+        "procurement.delivery_date_shared",
+        "procurement.po_sent_to_vendor",
+        "procurement.order_processed",
+        "procurement.customer_dispatch_shared",
+        "procurement.vendor_po_issued",
+        "proc.email.vendor.po_issued",
+    }
+)
+PROCUREMENT_EXTERNAL_AUDIENCES: frozenset[str] = frozenset({"vendor", "customer"})
+
+
+def uses_procurement_mailbox(
+    *,
+    event_type: str | None = None,
+    payload: dict | None = None,
+) -> bool:
+    """True for vendor/customer outbound mail (not approver / internal notify)."""
+    data = payload or {}
+    mailbox = str(data.get("_from_mailbox") or "").strip().lower()
+    if mailbox in {"procurement", "scm"}:
+        return True
+    if mailbox in {"connectplus", "default", "erp"}:
+        return False
+    audience = str(data.get("_mail_audience") or data.get("audience") or "").strip().lower()
+    if audience in PROCUREMENT_EXTERNAL_AUDIENCES:
+        return True
+    et = (event_type or "").strip().lower()
+    return et in PROCUREMENT_EXTERNAL_EVENT_TYPES
+
+
+# Longest prefixes first. Maps notification event_type → display module label.
+# Final From display: "iConnect Plus {label}" (e.g. "iConnect Plus CRM").
+_EVENT_PREFIX_MODULE_LABELS: tuple[tuple[str, str], ...] = (
+    ("domain.finance.", "Finance"),
+    ("domain.inventory.", "Inventory"),
+    ("procurement.", "Procurement"),
+    ("recruitment.", "Recruitment"),
+    ("manufacturing.", "Manufacturing"),
+    ("master_data.", "Master Data"),
+    ("organization.", "Organization"),
+    ("integration.", "Integration"),
+    ("ecommerce.", "Ecommerce"),
+    ("documents.", "Documents"),
+    ("document.", "Documents"),
+    ("analytics.", "Analytics"),
+    ("marketing.", "Marketing"),
+    ("inventory.", "Inventory"),
+    ("helpdesk.", "Helpdesk"),
+    ("projects.", "Projects"),
+    ("project.", "Projects"),
+    ("payroll.", "HRMS"),
+    ("finance.", "Finance"),
+    ("quality.", "Quality"),
+    ("service.", "Service"),
+    ("portal.", "Portal"),
+    ("assets.", "Assets"),
+    ("asset.", "Assets"),
+    ("sales.", "Sales"),
+    ("master.", "Master Data"),
+    ("hrms.", "HRMS"),
+    ("proc.", "Procurement"),
+    ("rec.", "Recruitment"),
+    ("crm.", "CRM"),
+    ("ess.", "ESS"),
+    ("hr.", "HRMS"),
+    # Platform / security / org access → generic ERP sender
+    ("auth.", "ERP"),
+    ("org.", "ERP"),
+    ("audit.", "ERP"),
+    ("notify.", "ERP"),
+    ("foundation.", "ERP"),
+    ("email.compose", "ERP"),
+)
+
+
+def resolve_smtp_from_display_name(
+    *,
+    event_type: str | None = None,
+    payload: dict | None = None,
+) -> str:
+    """Outlook-facing From display name: ``iConnect Plus {Module}``."""
+    data = payload or {}
+    override = str(data.get("_from_name") or "").strip()
+    if override:
+        return override
+    et = (event_type or "").strip().lower()
+    label = DEFAULT_SMTP_FROM_MODULE_LABEL
+    for prefix, module_label in _EVENT_PREFIX_MODULE_LABELS:
+        if et.startswith(prefix):
+            label = module_label
+            break
+    return f"{ICONNECT_PLUS_FROM_BRAND} {label}"
+
+
+def format_smtp_from_header(*, display_name: str | None, address: str) -> str:
+    """RFC 5322 From value with optional display name."""
+    addr = (address or "").strip()
+    name = (display_name or "").strip()
+    if not addr:
+        return name
+    if not name:
+        return addr
+    return formataddr((name, addr))
 
 
 def parse_email_address(raw: str | None) -> tuple[str, str]:
@@ -79,7 +211,10 @@ def send_smtp_email(
         return
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = settings.smtp_from_address
+    msg["From"] = format_smtp_from_header(
+        display_name=resolve_smtp_from_display_name(event_type="email.compose"),
+        address=settings.smtp_from_address,
+    )
     msg["To"] = to_address
     if reply_to:
         msg["Reply-To"] = reply_to

@@ -17,6 +17,7 @@ import { ReportsListPage } from "@/components/crm/sales/reports-list-page";
 import { CrmAdminOnly } from "@/components/crm/crm-admin-only";
 import { SalesPerformancePage } from "@/components/crm/sales/sales-performance-page";
 import { InventoryAgingPage } from "@/components/procurement/inventory-aging-page";
+import { ProcurementInventoryListPage } from "@/components/procurement/procurement-inventory-list-page";
 import { ResourceListView } from "@/components/module/resource-list-view";
 import { getModule, getResource } from "@/config/modules";
 
@@ -52,6 +53,9 @@ export default async function CrmResourcePage({ params }: PageProps) {
           <SalesPerformancePage />
         </CrmAdminOnly>
       );
+    case "inventory":
+      // CRM workspace link — view stock only (no Add stock / Import / Delivery challan).
+      return <ProcurementInventoryListPage readOnly />;
     case "inventory-aging":
     case "stock-aging":
       return (

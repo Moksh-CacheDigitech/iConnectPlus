@@ -16,7 +16,6 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from core.config import get_settings
 from modules.crm.adapters.user_lookup_adapter import CrmUserLookupAdapter
 from modules.crm.service.crm_module_admin import CrmModuleAdminService
 from modules.foundation.models.security import SecUser
@@ -209,10 +208,9 @@ CRM_EMAIL_TEMPLATES: dict[str, tuple[str, str, str]] = {
 
 
 def _frontend_url(path: str) -> str:
-    base = get_settings().frontend_url.rstrip("/")
-    if not path.startswith("/"):
-        path = f"/{path}"
-    return f"{base}{path}"
+    from shared.email_utils import email_app_url
+
+    return email_app_url(path)
 
 
 def _fmt_money(value: object | None) -> str:

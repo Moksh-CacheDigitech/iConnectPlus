@@ -36,6 +36,8 @@ class ProcInventoryImportLine(Base, *ProcTransactionMixin):
     vendor_invoice_number: Mapped[str | None] = mapped_column(String(120), nullable=True)
     vendor_invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     part_no: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Stable catalog code (ITM-001…) for the unique product_name within the company.
+    item_code: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     customer_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     sales_spoc: Mapped[str | None] = mapped_column(String(255), nullable=True)
     payment_terms: Mapped[str | None] = mapped_column(String(120), nullable=True)

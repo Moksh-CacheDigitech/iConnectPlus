@@ -1475,6 +1475,7 @@ class QuoteSplitBalanceRow(BaseModel):
 class QuoteLineCreate(BaseModel):
     product_id: UUID | None = None
     product_name: str
+    item_code: str | None = Field(default=None, max_length=32)
     hsn_sac: str | None = None
     description: str | None = None
     sub_product_category: str | None = None
@@ -1489,6 +1490,7 @@ class QuoteLineCreate(BaseModel):
 
 class QuoteLineUpdate(BaseModel):
     product_name: str | None = None
+    item_code: str | None = Field(default=None, max_length=32)
     hsn_sac: str | None = None
     description: str | None = None
     sub_product_category: str | None = None
@@ -1507,6 +1509,7 @@ class QuoteLineResponse(OrmModel):
     line_no: int
     product_id: UUID | None
     product_name: str
+    item_code: str | None = None
     hsn_sac: str | None
     description: str | None = None
     sub_product_category: str | None = None
@@ -2019,6 +2022,7 @@ class OvfLineCreate(BaseModel):
     side: str = "customer_po"
     source_line_id: UUID | None = None
     product_name: str
+    item_code: str | None = Field(default=None, max_length=32)
     description: str | None = None
     distributor_name: str | None = None
     contact_person: str | None = None
@@ -2031,6 +2035,7 @@ class OvfLineCreate(BaseModel):
 
 class OvfLineUpdate(BaseModel):
     product_name: str | None = None
+    item_code: str | None = Field(default=None, max_length=32)
     description: str | None = None
     distributor_name: str | None = None
     contact_person: str | None = None
@@ -2048,6 +2053,7 @@ class OvfLineResponse(OrmModel):
     side: str
     line_no: int
     product_name: str
+    item_code: str | None = None
     description: str | None = None
     distributor_name: str | None = None
     contact_person: str | None = None

@@ -178,8 +178,9 @@ class PublicBgCheckService:
                 app.updated_by = ctx.user_id
                 self._db.flush()
 
-        base = (settings.frontend_url or "http://localhost:3000").rstrip("/")
-        portal_url = f"{base}/bg-check/{token}"
+        from shared.email_utils import email_app_url
+
+        portal_url = email_app_url(f"/bg-check/{token}")
         email_sent = False
         email_error: str | None = None
         # When send_email=False, portal + credentials are returned for bundling
@@ -508,8 +509,10 @@ class PublicBgCheckService:
             row = existing
 
         docs = self._collect_vendor_documents(row)
-        base = (settings.frontend_url or "http://localhost:3000").rstrip("/")
-        portal_url = f"{base}/bg-vendor/{token}"
+        from shared.email_utils import email_app_url
+
+        # Returned for HR to paste into partner email — use public email origin.
+        portal_url = email_app_url(f"/bg-vendor/{token}")
         return {
             "bgv_id": str(row.id),
             "application_id": str(app.id),

@@ -35,4 +35,4 @@ Copy-Item $pdfTemp "docs\user-manuals\hrms\HRMS-Module-User-Manual.pdf" -Force
 
 ## Audience
 
-HR admins and assigned members. Sign in with Microsoft Entra SSO.
+HR admins and assigned members. Sign in with local login (email / employee code + password).

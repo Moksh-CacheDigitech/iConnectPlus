@@ -1544,6 +1544,14 @@ class ScmReceiptBatchLineResponse(BaseModel):
         return out or None
 
 
+class ScmInventoryItemCodeCatalogResponse(BaseModel):
+    """Company ITM catalog for Add-stock preview (continues existing series)."""
+
+    codes_by_product: dict[str, str] = Field(default_factory=dict)
+    next_code: str = "ITM-001"
+    max_sequence: int = 0
+
+
 class ScmProcurementInventoryRowResponse(BaseModel):
     order_id: UUID | None = None
     order_line_id: UUID | None = None
@@ -1559,6 +1567,7 @@ class ScmProcurementInventoryRowResponse(BaseModel):
     vendor_invoice_date: date | None = None
     product_name: str | None = None
     part_no: str | None = None
+    item_code: str | None = None
     customer_name: str | None = None
     sales_spoc: str | None = None
     line_number: int = 0

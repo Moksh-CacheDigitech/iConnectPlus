@@ -475,7 +475,9 @@ class AuthService:
         token = secrets.token_urlsafe(32)
         minutes = max(5, int(settings.password_reset_token_minutes or 30))
         self._store.set_password_reset(token, user.id, ttl_seconds=minutes * 60)
-        reset_url = f"{settings.frontend_url.rstrip('/')}/reset-password?token={token}"
+        from shared.email_utils import email_app_url
+
+        reset_url = email_app_url(f"/reset-password?token={token}")
         self._audit.log_security_event(
             tenant_id=user.tenant_id,
             event_type="auth.password_reset_requested",

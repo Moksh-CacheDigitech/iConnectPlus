@@ -152,6 +152,17 @@ export function InventoryProductDetailDialog({
             >
               {product.productName}
             </h2>
+            {(() => {
+              const code =
+                product.lines
+                  .map((row) => (row.item_code || "").trim())
+                  .find(Boolean) || "";
+              return code ? (
+                <p className="mt-1 font-mono text-xs tabular-nums text-muted-foreground">
+                  Item code: {code}
+                </p>
+              ) : null;
+            })()}
           </div>
           <Button
             type="button"

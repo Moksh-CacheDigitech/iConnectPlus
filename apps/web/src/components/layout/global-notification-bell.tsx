@@ -23,6 +23,10 @@ import {
   X,
 } from "lucide-react";
 
+import {
+  isServiceAlertInboxId,
+  loadServiceInboxNotifications,
+} from "@/components/layout/service-notifications-bell";
 import { Button } from "@/components/ui/button";
 import { useAuthUser } from "@/hooks/use-auth-user";
 import { useNotificationInbox } from "@/hooks/use-notification-inbox";
@@ -115,6 +119,8 @@ export function GlobalNotificationBell({ variant = "topbar", className, moduleSc
   const [open, setOpen] = useState(false);
   const [panelStyle, setPanelStyle] = useState<CSSProperties>({});
   const [poItems, setPoItems] = useState<InboxNotification[]>([]);
+  const [serviceRaw, setServiceRaw] = useState<InboxNotification[]>([]);
+  const [serviceReadIds, setServiceReadIds] = useState<Set<string>>(() => new Set());
   const rootRef = useRef<HTMLDivElement>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -123,6 +129,7 @@ export function GlobalNotificationBell({ variant = "topbar", className, moduleSc
   });
 
   const includeProcurementLocal = scope === "all" || scope === "procurement";
+  const includeServiceFeed = scope === "all" || scope === "service";
 
   const refreshPo = useCallback(() => {
     if (!includeProcurementLocal || typeof window === "undefined") {
@@ -132,6 +139,15 @@ export function GlobalNotificationBell({ variant = "topbar", className, moduleSc
     setPoItems(listPoApprovalDecisionNotifications().map(mapPoDecision));
   }, [includeProcurementLocal]);
 
+  const refreshService = useCallback(async () => {
+    if (!includeServiceFeed || !inboxEnabled) {
+      setServiceRaw([]);
+      return;
+    }
+    const rows = await loadServiceInboxNotifications(8);
+    setServiceRaw(rows);
+  }, [includeServiceFeed, inboxEnabled]);
+
   useEffect(() => {
     refreshPo();
     if (!includeProcurementLocal) return;
@@ -139,13 +155,33 @@ export function GlobalNotificationBell({ variant = "topbar", className, moduleSc
     return () => window.removeEventListener(PROCUREMENT_APPROVAL_NOTIFICATIONS_EVENT, refreshPo);
   }, [includeProcurementLocal, refreshPo]);
 
+  useEffect(() => {
+    void refreshService();
+  }, [refreshService]);
+
+  const serviceItems = useMemo(
+    () =>
+      serviceRaw.map((item) => {
+        const read = serviceReadIds.has(item.id);
+        return {
+          ...item,
+          unread: !read,
+          read_at: read ? item.created_at : null,
+        };
+      }),
+    [serviceRaw, serviceReadIds],
+  );
+
   const scopedItems = useMemo(() => {
     const fromApi = filterInboxForModule(items, scope);
-    if (!includeProcurementLocal || poItems.length === 0) return fromApi;
-    const merged = [...fromApi, ...poItems];
+    const extras: InboxNotification[] = [];
+    if (includeProcurementLocal && poItems.length > 0) extras.push(...poItems);
+    if (includeServiceFeed && serviceItems.length > 0) extras.push(...serviceItems);
+    if (extras.length === 0) return fromApi;
+    const merged = [...fromApi, ...extras];
     merged.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
     return merged;
-  }, [items, poItems, scope, includeProcurementLocal]);
+  }, [items, poItems, serviceItems, scope, includeProcurementLocal, includeServiceFeed]);
 
   const unread = useMemo(
     () => scopedItems.filter((item) => item.unread).length,
@@ -177,6 +213,7 @@ export function GlobalNotificationBell({ variant = "topbar", className, moduleSc
     placePanel();
     void refresh();
     refreshPo();
+    void refreshService();
     function onDoc(e: MouseEvent) {
       const t = e.target as Node;
       if (rootRef.current?.contains(t) || panelRef.current?.contains(t)) return;
@@ -198,7 +235,7 @@ export function GlobalNotificationBell({ variant = "topbar", className, moduleSc
       window.removeEventListener("resize", onReposition);
       window.removeEventListener("scroll", onReposition, true);
     };
-  }, [open, refresh, refreshPo, placePanel]);
+  }, [open, refresh, refreshPo, refreshService, placePanel]);
 
   const onMarkRead = useCallback(
     async (item: InboxNotification) => {
@@ -206,6 +243,15 @@ export function GlobalNotificationBell({ variant = "topbar", className, moduleSc
         const localId = item.id.slice("po-decision:".length);
         markPoApprovalDecisionNotificationRead(localId);
         refreshPo();
+        return;
+      }
+      if (isServiceAlertInboxId(item.id)) {
+        setServiceReadIds((prev) => {
+          if (prev.has(item.id)) return prev;
+          const next = new Set(prev);
+          next.add(item.id);
+          return next;
+        });
         return;
       }
       await markRead(item.id);
@@ -218,8 +264,15 @@ export function GlobalNotificationBell({ variant = "topbar", className, moduleSc
       markAllPoApprovalDecisionNotificationsRead();
       refreshPo();
     }
+    if (includeServiceFeed && serviceRaw.length > 0) {
+      setServiceReadIds((prev) => {
+        const next = new Set(prev);
+        for (const item of serviceRaw) next.add(item.id);
+        return next;
+      });
+    }
     await markAllRead();
-  }, [includeProcurementLocal, markAllRead, refreshPo]);
+  }, [includeProcurementLocal, includeServiceFeed, markAllRead, refreshPo, serviceRaw]);
 
   if (authLoading) {
     return (

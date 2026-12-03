@@ -60,6 +60,7 @@ from modules.procurement.schemas import (
     ScmNextCompanyPoResponse,
     ScmOvfHoldRequest,
     ScmOvfPreviewResponse,
+    ScmInventoryItemCodeCatalogResponse,
     ScmProcurementInventoryRowResponse,
     ScmQueueItemResponse,
     ScmReceiptBatchAttachmentCreate,
@@ -85,6 +86,7 @@ from modules.procurement.service.scm_delivery_notification_service import (
     ScmDeliveryNotificationService,
 )
 from modules.procurement.service.scm_fulfillment_service import ScmFulfillmentService
+from modules.procurement.service.inventory_item_code_service import InventoryItemCodeService
 from modules.procurement.service.scm_handoff_service import ScmHandoffService
 from shared.schemas import APIResponse
 
@@ -1285,9 +1287,28 @@ def list_procurement_inventory(
     company_id: UUID | None = None,
 ) -> APIResponse[list[ScmProcurementInventoryRowResponse]]:
     rows = ScmHandoffService(db).list_procurement_inventory(ctx, company_id)
+    # Persist wave-GRN repairs and any ITM-### catalog allocations from the read path.
+    db.commit()
     return APIResponse(
         message="Procurement inventory retrieved",
         data=[ScmProcurementInventoryRowResponse.model_validate(r) for r in rows],
+    )
+
+
+@scm_router.get(
+    "/inventory/item-codes",
+    response_model=APIResponse[ScmInventoryItemCodeCatalogResponse],
+)
+def get_procurement_inventory_item_codes(
+    ctx: Annotated[TenantContext, Depends(require_permission("procurement.order:read"))],
+    db: Annotated[Session, Depends(get_db)],
+    company_id: UUID | None = None,
+) -> APIResponse[ScmInventoryItemCodeCatalogResponse]:
+    """Next ITM-### in the company catalog series (does not allocate)."""
+    preview = InventoryItemCodeService(db).catalog_preview(ctx, company_id=company_id)
+    return APIResponse(
+        message="Inventory item code catalog retrieved",
+        data=ScmInventoryItemCodeCatalogResponse.model_validate(preview),
     )
 
 

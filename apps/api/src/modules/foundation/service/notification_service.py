@@ -100,6 +100,7 @@ class NotificationService:
             "provider": "smtp",
             "configured": self._smtp.configured,
             "from_email": self._smtp.from_email or None,
+            "procurement_from_email": settings.resolved_procurement_from_address() or None,
             "delivery_mode": settings.email_delivery_mode,
             "host": diag.get("host"),
             "port": diag.get("port"),
@@ -266,6 +267,8 @@ class NotificationService:
         payload_json: dict | None = None,
         created_by: UUID | None = None,
         attachments: list[dict] | None = None,
+        from_address: str | None = None,
+        from_name: str | None = None,
     ):
         to = (to_address or "").strip()
         if not to:
@@ -288,6 +291,10 @@ class NotificationService:
 
         payload["_subject"] = subject
         payload["_body"] = body_html
+        if from_address and str(from_address).strip():
+            payload["_from_address"] = str(from_address).strip()
+        if from_name and str(from_name).strip():
+            payload["_from_name"] = str(from_name).strip()
         if attachments:
             # Stored on the event payload for the delivery engine (base64).
             payload["_attachments"] = attachments[:10]

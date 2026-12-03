@@ -45,4 +45,4 @@ Screenshots: use the locked browser session against the running app, then `_save
 
 ## Audience
 
-Module admins and assigned SCM members. Sign in with Microsoft Entra SSO.
+Module admins and assigned SCM members. Sign in with local login (email / employee code + password).

@@ -448,6 +448,8 @@ class ScmDeliveryNotificationService:
             "order_id": str(order.id),
             "company_po_number": order.company_po_number,
             "kind": kind,
+            "audience": meta.get("audience"),
+            "_mail_audience": meta.get("audience"),
             "company_account_id": str(company_account_id) if company_account_id else None,
             "sent_by_user_id": str(ctx.user_id) if ctx.user_id else None,
             "sent_by_name": sent_by_name,

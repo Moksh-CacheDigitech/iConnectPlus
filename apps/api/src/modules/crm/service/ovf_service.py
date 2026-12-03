@@ -324,6 +324,9 @@ class OvfService:
             stored_desc = (getattr(ln, "description", None) or "").strip()
             quote_desc = (getattr(ql, "description", None) if ql else None) or None
             desc = stored_desc or quote_desc or ln.product_name
+            stored_code = (getattr(ln, "item_code", None) or "").strip() or None
+            quote_code = (getattr(ql, "item_code", None) or "").strip() if ql else None
+            item_code = stored_code or quote_code or None
             line_gst = float(getattr(ln, "gst_pct", 0) or 0)
             if line_gst <= 0:
                 quote_gst = float(getattr(ql, "gst_pct", 0) or 0) if ql else 0.0
@@ -338,6 +341,7 @@ class OvfService:
                 "line_id": ln.id,
                 "line_no": ln.line_no,
                 "product_name": ln.product_name,
+                "item_code": item_code,
                 "description": desc,
                 "distributor_name": getattr(ln, "distributor_name", None),
                 "contact_person": getattr(ln, "contact_person", None),
@@ -931,6 +935,7 @@ class OvfService:
                     side="customer_po",
                     line_no=line_no,
                     product_name=quote_line.product_name,
+                    item_code=(getattr(quote_line, "item_code", None) or "").strip() or None,
                     description=(quote_line.description or None),
                     qty=quote_line.qty,
                     unit_price=unit_price,
@@ -956,6 +961,7 @@ class OvfService:
                     side="vendor",
                     line_no=vendor_line_no,
                     product_name=quote_line.product_name,
+                    item_code=(getattr(quote_line, "item_code", None) or "").strip() or None,
                     description=desc or None,
                     qty=quote_line.qty,
                     unit_price=unit_price,
@@ -2020,6 +2026,8 @@ class OvfService:
                     side="vendor",
                     line_no=customer_line.line_no,
                     product_name=customer_line.product_name,
+                    item_code=(getattr(customer_line, "item_code", None) or "").strip()
+                    or (str(split.get("item_code") or "").strip() or None),
                     description=split.get("description") or customer_line.description,
                     distributor_name=split["distributor_name"].strip(),
                     contact_person=split.get("contact_person"),

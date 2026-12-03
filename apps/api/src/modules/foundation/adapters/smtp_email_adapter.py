@@ -10,7 +10,7 @@ from email.message import EmailMessage
 from typing import Sequence
 
 from core.config import get_settings, settings
-from shared.email_utils import strip_html
+from shared.email_utils import format_smtp_from_header, strip_html
 
 # Process-wide spacing between sends to avoid SMTP provider rate limits
 _SEND_LOCK = threading.Lock()
@@ -133,6 +133,8 @@ class SmtpEmailAdapter:
         subject: str,
         body_html: str,
         attachments: Sequence[EmailAttachment] | None = None,
+        from_address: str | None = None,
+        from_name: str | None = None,
     ) -> EmailSendResult:
         recipient = (to_address or "").strip()
         if not recipient:
@@ -140,9 +142,10 @@ class SmtpEmailAdapter:
         if not self.configured:
             return EmailSendResult(False, 503, "SMTP is not configured", "smtp_not_configured")
 
+        sender = (from_address or "").strip() or self._from_email
         msg = EmailMessage()
         msg["Subject"] = subject or "(no subject)"
-        msg["From"] = self._from_email
+        msg["From"] = format_smtp_from_header(display_name=from_name, address=sender)
         msg["To"] = recipient
         msg.set_content(strip_html(body_html or "") or " ")
         if body_html:

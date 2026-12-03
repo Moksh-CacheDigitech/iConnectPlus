@@ -141,14 +141,14 @@ table.data tr:nth-child(even) td{background:#f7fafb}
 
 <h2>Who this manual is for and access</h2>
 <p>This manual is for <strong>Service Heads (module admins)</strong>, <strong>Service Engineers</strong>, and <strong>Field Engineers</strong> who intake, assign, work, and close service request tickets under SLA.</p>
-<div class="callout warn">Sign in with <strong>Microsoft Entra SSO</strong>. Passwords are not stored in iConnect Plus for Entra users. If Service is missing from your module hub, ask a Service Head or ERP admin to assign you on Users.</div>
+<div class="callout warn">Sign in with your <strong>work email ID or employee code</strong> and password at <code>/login</code> (ERP admins may use <code>/admin-login</code>). Forgot password and optional MFA are available on the login screen. If Service is missing from Operations, ask a Service Head or ERP admin to assign you on Users.</div>
 <ol class="steps">
-  <li>Open iConnect Plus and complete Entra sign-in.</li>
+  <li>Open iConnect Plus and sign in with your work email ID or employee code and password.</li>
   <li>Open Service from the ERP module hub.</li>
-  <li>Use the left sidebar: Dashboard, Request Tickets, SLAs, Resolved, Users (and Mailbox / Field Engineer when your role allows).</li>
+  <li>Use the left sidebar: Overview, Request Tickets, Mailbox, Field Engineer (FE roles), SLAs, Resolved, Users (admins).</li>
   <li>Service Heads assign engineers on Users before routing tickets.</li>
 </ol>
-<div class="callout">Pane visibility: <strong>Mailbox</strong> needs service.request update/approve permission. <strong>Field Engineer</strong> appears only for Field Engineer roles (field-only users see a reduced workspace). Demo screenshots use a Service Head session with five primary panes plus Mailbox via direct URL.</div>
+<div class="callout">Pane visibility: <strong>Mailbox</strong> is shown to all non–Field-Engineer-only users (email-to-ticket). <strong>Field Engineer</strong> appears only for Field Engineer roles (field-only users see a reduced workspace).</div>
 
 <h2>End-to-end ticket path overview</h2>
 <p>Part A walks New Ticket through assignment, engineer work, SLA monitoring, and resolved history.</p>
@@ -196,8 +196,8 @@ table.data tr:nth-child(even) td{background:#f7fafb}
 </ul>
 
     <div class="figure-group">
-      <h3>Step 01 - Service Dashboard</h3>
-      <p>Open <strong>Dashboard</strong> for ticket status mix, SLA breach vs within-SLA, and remote vs onsite support mode. Service Heads start here before working the queue.</p>
+      <h3>Step 01 - Service Overview</h3>
+      <p>Open <strong>Overview</strong> for ticket status mix, SLA breach vs within-SLA, and remote vs onsite support mode. Service Heads start here before working the queue.</p>
       <figure class="screenshot">
         <img src="assets/screenshots/process/process-01-dashboard.png" alt="Step 01 - Service Dashboard" />
         <figcaption>Figure A-01 - Service Dashboard with ticket status, SLA, and support mode charts.</figcaption>
@@ -233,7 +233,7 @@ table.data tr:nth-child(even) td{background:#f7fafb}
 
     <div class="figure-group">
       <h3>Step 05 - Service team Users</h3>
-      <p>On <strong>Users</strong>, assign Entra users as Service Engineer or Field Engineer. Module admins (Service Head) are set by the ERP admin under Organization - Users.</p>
+      <p>On <strong>Users</strong>, assign organization users as Service Engineer or Field Engineer. Module admins (Service Head) are set by the ERP admin under Organization - Users.</p>
       <figure class="screenshot">
         <img src="assets/screenshots/process/process-05-users.png" alt="Step 05 - Service team Users" />
         <figcaption>Figure A-05 - Service team membership assignment.</figcaption>
@@ -260,7 +260,7 @@ table.data tr:nth-child(even) td{background:#f7fafb}
 
     <div class="figure-group">
       <h3>Step 08 - Support Mailbox</h3>
-      <p>Users with mailbox permissions open <strong>Mailbox</strong> to read inbound support mail that can become tickets. Configure mail credentials before the inbox populates.</p>
+      <p>Open <strong>Mailbox</strong> (after Request Tickets on the rail) to read inbound support mail and convert email to tickets. Configure mail credentials before the inbox populates.</p>
       <figure class="screenshot">
         <img src="assets/screenshots/process/process-08-mailbox.png" alt="Step 08 - Support Mailbox" />
         <figcaption>Figure A-08 - Support Mailbox inbox UI.</figcaption>
@@ -277,14 +277,14 @@ table.data tr:nth-child(even) td{background:#f7fafb}
     </div>
 
 <h2>Part B - Sidebar reference</h2>
-<p>Pane-by-pane glossary matching the Service left navigation. Mailbox is role-gated; Field Engineer is role-gated and not shown for Service Head-only sessions.</p>
+<p>Pane order matches the Service left navigation. <strong>Mailbox</strong> is visible to all non–Field-Engineer-only users. <strong>Field Engineer</strong> appears only for Field Engineer roles (field-only users see a reduced workspace).</p>
 
     <div class="figure-group">
-      <h3>B.01 Dashboard</h3>
-      <p>Service Head overview - status, SLA, support mode.</p>
+      <h3>B.01 Overview</h3>
+      <p>Service Head overview — ticket status, SLA, support mode (sidebar label <strong>Overview</strong>; formerly Dashboard).</p>
       <figure class="screenshot">
-        <img src="assets/screenshots/sidebar/01-dashboard.png" alt="Service sidebar - Dashboard" />
-        <figcaption>Figure B-01 - Dashboard pane.</figcaption>
+        <img src="assets/screenshots/sidebar/01-dashboard.png" alt="Service sidebar - Overview" />
+        <figcaption>Figure B-01 - Overview pane.</figcaption>
       </figure>
     </div>
 
@@ -298,38 +298,44 @@ table.data tr:nth-child(even) td{background:#f7fafb}
     </div>
 
     <div class="figure-group">
-      <h3>B.03 SLAs</h3>
+      <h3>B.03 Mailbox</h3>
+      <p>Support inbox and email-to-ticket intake. Visible to all non–FE-only users; configure mail credentials before the inbox populates.</p>
+      <figure class="screenshot">
+        <img src="assets/screenshots/sidebar/06-mailbox.png" alt="Service sidebar - Mailbox" />
+        <figcaption>Figure B-03 - Mailbox pane.</figcaption>
+      </figure>
+    </div>
+
+    <div class="figure-group">
+      <h3>B.04 Field Engineer</h3>
+      <p>Reduced Field Engineer workspace for onsite / FE roles (<code>/service/field-engineer</code>).</p>
+      <div class="callout">Screenshot refresh pending for FE-only sessions.</div>
+    </div>
+
+    <div class="figure-group">
+      <h3>B.05 SLAs</h3>
       <p>Active ticket SLA clocks and SLA Policies tab.</p>
       <figure class="screenshot">
         <img src="assets/screenshots/sidebar/03-slas.png" alt="Service sidebar - SLAs" />
-        <figcaption>Figure B-03 - SLAs pane.</figcaption>
+        <figcaption>Figure B-05 - SLAs pane.</figcaption>
       </figure>
     </div>
 
     <div class="figure-group">
-      <h3>B.04 Resolved</h3>
+      <h3>B.06 Resolved</h3>
       <p>Closed and resolved ticket history.</p>
       <figure class="screenshot">
         <img src="assets/screenshots/sidebar/04-resolved.png" alt="Service sidebar - Resolved" />
-        <figcaption>Figure B-04 - Resolved pane.</figcaption>
+        <figcaption>Figure B-06 - Resolved pane.</figcaption>
       </figure>
     </div>
 
     <div class="figure-group">
-      <h3>B.05 Users</h3>
-      <p>Assign Service / Field Engineers from Entra.</p>
+      <h3>B.07 Users</h3>
+      <p>Assign Service / Field Engineers from the organization user directory. Hidden for FE-only sessions.</p>
       <figure class="screenshot">
         <img src="assets/screenshots/sidebar/05-users.png" alt="Service sidebar - Users" />
-        <figcaption>Figure B-05 - Users pane.</figcaption>
-      </figure>
-    </div>
-
-    <div class="figure-group">
-      <h3>B.06 Mailbox</h3>
-      <p>Support inbox (shown when mailbox permission is granted).</p>
-      <figure class="screenshot">
-        <img src="assets/screenshots/sidebar/06-mailbox.png" alt="Service sidebar - Mailbox" />
-        <figcaption>Figure B-06 - Mailbox pane.</figcaption>
+        <figcaption>Figure B-07 - Users pane.</figcaption>
       </figure>
     </div>
 

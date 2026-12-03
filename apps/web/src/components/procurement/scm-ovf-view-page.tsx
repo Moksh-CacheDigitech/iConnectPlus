@@ -419,6 +419,7 @@ function ChargeTable({
           <colgroup>
             <col className="w-12" />
             <col className="min-w-[120px]" />
+            <col className="w-[6.5rem]" />
             <col className="min-w-[140px]" />
             <col className="w-16" />
             <col className="w-[7.25rem]" />
@@ -430,6 +431,7 @@ function ChargeTable({
             <tr>
               <th className="px-3 py-2 text-left font-medium">S No.</th>
               <th className="px-3 py-2 text-left font-medium">Product name</th>
+              <th className="px-3 py-2 text-left font-medium">Item Code</th>
               <th className="px-3 py-2 text-left font-medium">Item description</th>
               <th className="px-3 py-2 text-right font-medium tabular-nums">Qty</th>
               <th className="px-3 py-2 text-right font-medium tabular-nums whitespace-nowrap">
@@ -449,7 +451,7 @@ function ChargeTable({
           <tbody>
             {orderedRows.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-3 py-6 text-center text-muted-foreground">
+                <td colSpan={9} className="px-3 py-6 text-center text-muted-foreground">
                   {emptyLabel}
                 </td>
               </tr>
@@ -458,6 +460,9 @@ function ChargeTable({
                 <tr key={row.line_id} className="border-b border-border/70">
                   <td className="px-3 py-2 tabular-nums text-muted-foreground">{index + 1}</td>
                   <td className="px-3 py-2 font-medium">{textOrDash(row.product_name)}</td>
+                  <td className="px-3 py-2 font-mono text-xs tabular-nums text-muted-foreground">
+                    {textOrDash(row.item_code)}
+                  </td>
                   <td className="max-w-[280px] px-3 py-2 text-muted-foreground">
                     {textOrDash(row.description)}
                   </td>
@@ -481,7 +486,7 @@ function ChargeTable({
           {orderedRows.length > 0 ? (
             <tfoot className="border-t border-border bg-muted/30 text-sm font-semibold">
               <tr>
-                <td colSpan={5} className="px-3 py-2 text-right">
+                <td colSpan={6} className="px-3 py-2 text-right">
                   Totals
                 </td>
                 <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
@@ -531,94 +536,99 @@ function VendorPurchaseTable({
     <div className="overflow-hidden rounded-md border border-border">
       <div className="overflow-x-auto">
         <table className="w-full min-w-[872px] table-fixed text-sm">
-            <colgroup>
-              <col className="w-12" />
-              <col className="min-w-[120px]" />
-              <col className="min-w-[120px]" />
-              <col className="w-16" />
-              <col className="min-w-[120px]" />
-              <col className="w-[7.5rem]" />
-              <col className="w-[7.25rem]" />
-              <col className="w-[7.25rem]" />
-              <col className="w-[8.5rem]" />
-            </colgroup>
-            <thead className="border-b border-border bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
+          <colgroup>
+            <col className="w-12" />
+            <col className="min-w-[120px]" />
+            <col className="w-[6.5rem]" />
+            <col className="min-w-[120px]" />
+            <col className="w-16" />
+            <col className="min-w-[120px]" />
+            <col className="w-[7.5rem]" />
+            <col className="w-[7.25rem]" />
+            <col className="w-[7.25rem]" />
+            <col className="w-[8.5rem]" />
+          </colgroup>
+          <thead className="border-b border-border bg-muted/40 text-xs uppercase tracking-wide text-muted-foreground">
+            <tr>
+              <th className="px-3 py-2 text-left font-medium">S No.</th>
+              <th className="px-3 py-2 text-left font-medium">Product name</th>
+              <th className="px-3 py-2 text-left font-medium">Item Code</th>
+              <th className="px-3 py-2 text-left font-medium">Item description</th>
+              <th className="px-3 py-2 text-right font-medium tabular-nums">Qty</th>
+              <th className="px-3 py-2 text-left font-medium">Distributor</th>
+              <th className="px-3 py-2 text-right font-medium tabular-nums whitespace-nowrap">
+                Unit (INR)
+              </th>
+              <th className="px-3 py-2 text-right font-medium tabular-nums whitespace-nowrap">
+                Total (INR)
+              </th>
+              <th className="px-3 py-2 text-right font-medium tabular-nums whitespace-nowrap">
+                Tax amount
+              </th>
+              <th className="px-3 py-2 text-right font-medium tabular-nums whitespace-nowrap">
+                With GST (INR)
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {orderedRows.length === 0 ? (
               <tr>
-                <th className="px-3 py-2 text-left font-medium">S No.</th>
-                <th className="px-3 py-2 text-left font-medium">Product name</th>
-                <th className="px-3 py-2 text-left font-medium">Item description</th>
-                <th className="px-3 py-2 text-right font-medium tabular-nums">Qty</th>
-                <th className="px-3 py-2 text-left font-medium">Distributor</th>
-                <th className="px-3 py-2 text-right font-medium tabular-nums whitespace-nowrap">
-                  Unit (INR)
-                </th>
-                <th className="px-3 py-2 text-right font-medium tabular-nums whitespace-nowrap">
-                  Total (INR)
-                </th>
-                <th className="px-3 py-2 text-right font-medium tabular-nums whitespace-nowrap">
-                  Tax amount
-                </th>
-                <th className="px-3 py-2 text-right font-medium tabular-nums whitespace-nowrap">
-                  With GST (INR)
-                </th>
+                <td colSpan={10} className="px-3 py-6 text-center text-muted-foreground">
+                  {emptyLabel}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {orderedRows.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="px-3 py-6 text-center text-muted-foreground">
-                    {emptyLabel}
+            ) : (
+              orderedRows.map((row, index) => (
+                <tr key={row.line_id} className="border-b border-border/70">
+                  <td className="px-3 py-2 tabular-nums text-muted-foreground">{index + 1}</td>
+                  <td className="px-3 py-2 font-medium">{textOrDash(row.product_name)}</td>
+                  <td className="px-3 py-2 font-mono text-xs tabular-nums text-muted-foreground">
+                    {textOrDash(row.item_code)}
+                  </td>
+                  <td className="max-w-[220px] px-3 py-2 text-muted-foreground">
+                    {textOrDash(row.description)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">{row.qty}</td>
+                  <td className="px-3 py-2 font-medium text-slate-700">
+                    {textOrDash(row.distributor_name)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {moneyPrecise(row.unit_price)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {moneyPrecise(row.line_total)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
+                    {moneyPrecise(row.gst_amount)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap font-medium">
+                    {moneyPrecise(row.total_with_gst)}
                   </td>
                 </tr>
-              ) : (
-                orderedRows.map((row, index) => (
-                  <tr key={row.line_id} className="border-b border-border/70">
-                    <td className="px-3 py-2 tabular-nums text-muted-foreground">{index + 1}</td>
-                    <td className="px-3 py-2 font-medium">{textOrDash(row.product_name)}</td>
-                    <td className="max-w-[220px] px-3 py-2 text-muted-foreground">
-                      {textOrDash(row.description)}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">{row.qty}</td>
-                    <td className="px-3 py-2 font-medium text-slate-700">
-                      {textOrDash(row.distributor_name)}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {moneyPrecise(row.unit_price)}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {moneyPrecise(row.line_total)}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
-                      {moneyPrecise(row.gst_amount)}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap font-medium">
-                      {moneyPrecise(row.total_with_gst)}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-            {orderedRows.length > 0 ? (
-              <tfoot className="border-t border-border bg-muted/30 text-sm font-semibold">
-                <tr>
-                  <td colSpan={6} className="px-3 py-2 text-right">
-                    Totals
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
-                    {moneyPrecise(totals.total)}
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
-                    {moneyPrecise(totals.gst)}
-                  </td>
-                  <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
-                    {moneyPrecise(totals.withGst)}
-                  </td>
-                </tr>
-              </tfoot>
-            ) : null}
-          </table>
-        </div>
+              ))
+            )}
+          </tbody>
+          {orderedRows.length > 0 ? (
+            <tfoot className="border-t border-border bg-muted/30 text-sm font-semibold">
+              <tr>
+                <td colSpan={7} className="px-3 py-2 text-right">
+                  Totals
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
+                  {moneyPrecise(totals.total)}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
+                  {moneyPrecise(totals.gst)}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
+                  {moneyPrecise(totals.withGst)}
+                </td>
+              </tr>
+            </tfoot>
+          ) : null}
+        </table>
       </div>
+    </div>
   );
 }
 

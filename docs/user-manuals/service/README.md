@@ -37,7 +37,7 @@ Copy-Item $pdfTemp "docs\user-manuals\service\Service-Module-User-Manual.pdf" -F
 
 ## Audience
 
-Service Heads, Service Engineers, and Field Engineers. Sign in with Microsoft Entra SSO.
+Service Heads, Service Engineers, and Field Engineers. Sign in with local login (email / employee code + password).
 
 ## Role-gated panes
 
