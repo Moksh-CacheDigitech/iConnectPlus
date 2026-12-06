@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   Building2,
@@ -38,6 +38,7 @@ import {
   buildQuotePrintPdfAttachment,
   downloadQuoteExport,
 } from "@/lib/crm/crm-record-actions";
+import { companySectionBackHref } from "@/lib/crm/company-workspace-href";
 import { formatCrmCode } from "@/lib/crm/format-crm-code";
 import { ApiClientError } from "@/services/api-client";
 import {
@@ -104,6 +105,12 @@ function formatQuoteStage(stage: string): string {
 
 export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const companyFromQuery = searchParams.get("company");
+  const backHref = useMemo(
+    () => companySectionBackHref("quotes", companyFromQuery, "/crm/quotes"),
+    [companyFromQuery],
+  );
   const [quote, setQuote] = useState<Quote | null>(null);
   const [blueprint, setBlueprint] = useState<BlueprintState | null>(null);
   const [lines, setLines] = useState<QuoteLine[]>([]);
@@ -288,7 +295,7 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
   if (error && !quote) {
     return (
       <CrmPage className="space-y-3">
-        <Link href="/crm/quotes" className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary">
+        <Link href={backHref} className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary">
           <ArrowLeft className="size-3.5" /> Quotes
         </Link>
         <CrmErrorBanner>{error}</CrmErrorBanner>
@@ -494,7 +501,7 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
   return (
     <CrmPage>
       <div>
-        <Link href="/crm/quotes" className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary transition-opacity duration-200 hover:opacity-80">
+        <Link href={backHref} className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary transition-opacity duration-200 hover:opacity-80">
           <ArrowLeft className="size-3.5" /> Quotes
         </Link>
       </div>

@@ -380,6 +380,27 @@ export function vendorRowsFromQuoteLines(
   return quoteLines.map((quoteLine) => vendorFromQuote(quoteLine, undefined, quoteNo));
 }
 
+/** Prefer persisted OVF customer lines; fall back to quote lines for Zoho imports that never seeded ovf_line. */
+export function resolveCustomerChargeRows(
+  lines: OvfLine[],
+  quoteLines: QuoteLine[] = [],
+): CustomerChargeRow[] {
+  const fromOvf = customerRowsFromOvfLines(lines, quoteLines);
+  if (fromOvf.length > 0) return fromOvf;
+  return customerRowsFromQuoteLines(quoteLines);
+}
+
+/** Prefer persisted OVF vendor lines; fall back to quote cost lines when ovf_line was never seeded. */
+export function resolveVendorChargeRows(
+  lines: OvfLine[],
+  quoteLines: QuoteLine[] = [],
+  quoteNo?: string,
+): VendorChargeRow[] {
+  const fromOvf = vendorRowsFromOvfLines(lines, quoteLines);
+  if (fromOvf.length > 0) return fromOvf;
+  return vendorRowsFromQuoteLines(quoteLines, quoteNo);
+}
+
 export function customerRowsFromOvfLines(
   lines: OvfLine[],
   quoteLines: QuoteLine[] = [],

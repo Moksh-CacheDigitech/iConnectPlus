@@ -250,7 +250,9 @@ class LeadResponse(OrmModel):
     presales_call_aligned: bool | None = None
     presales_call_contact_name: str | None = None
     presales_call_by_product: str | None = None
+    custom_fields: dict[str, Any] | None = None
     version: int
+    created_at: datetime | None = None
 
 
 class OpportunityCreate(BaseModel):
@@ -317,9 +319,12 @@ class OpportunityResponse(OrmModel):
     owner_employee_id: UUID
     status: str
     current_stage: str
+    document_date: date | None = None
+    expected_close_date: date | None = None
     expected_revenue: Decimal
     probability_percent: Decimal
     forecast_amount: Decimal | None
+    deal_won_amount: Decimal | None = None
     customer_id: UUID | None
     sales_quotation_id: UUID | None
     sales_order_id: UUID | None
@@ -329,7 +334,9 @@ class OpportunityResponse(OrmModel):
     sow_attached: bool = False
     boq_approved: bool = False
     sow_approved: bool = False
+    sow_skipped: bool = False
     oem_quote_attached: bool = False
+    oem_quotation_received: bool = False
     customer_po_attached: bool = False
     customer_po_approved: bool = False
     po_finance_status: str = "not_required"
@@ -368,6 +375,11 @@ class OpportunityResponse(OrmModel):
     lease_interest_rate_pct: Decimal | None = None
     lease_tenure_months: int | None = None
     lease_monthly_rental: Decimal | None = None
+    notes: str | None = None
+    custom_fields: dict[str, Any] | None = None
+    won_at: datetime | None = None
+    lost_at: datetime | None = None
+    lost_reason: str | None = None
     version: int
     created_at: datetime | None = None
 
@@ -1712,6 +1724,7 @@ class OvfResponse(OrmModel):
     freight_medium: str | None = None
     freight_weight_kg: Decimal | None = None
     freight_insurance: bool = False
+    custom_fields: dict[str, Any] | None = None
     version: int
     created_at: datetime | None = None
 
@@ -2389,3 +2402,26 @@ class ReportRunResponse(BaseModel):
     record_count: int
     primary_module: str
     module_label: str
+
+
+class GlobalSearchHit(BaseModel):
+    id: str
+    kind: str
+    title: str
+    subtitle: str
+    href: str
+    meta: dict[str, Any] = Field(default_factory=dict)
+
+
+class GlobalSearchResponse(BaseModel):
+    query: str
+    companies: list[GlobalSearchHit] = Field(default_factory=list)
+    codes: list[GlobalSearchHit] = Field(default_factory=list)
+    leads: list[GlobalSearchHit] = Field(default_factory=list)
+    opportunities: list[GlobalSearchHit] = Field(default_factory=list)
+    quotes: list[GlobalSearchHit] = Field(default_factory=list)
+    ovfs: list[GlobalSearchHit] = Field(default_factory=list)
+    contacts: list[GlobalSearchHit] = Field(default_factory=list)
+    products: list[GlobalSearchHit] = Field(default_factory=list)
+    oems: list[GlobalSearchHit] = Field(default_factory=list)
+    totals: dict[str, int] = Field(default_factory=dict)

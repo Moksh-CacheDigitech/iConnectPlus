@@ -12,15 +12,15 @@ import {
   OvfOrderLinesSection,
   buildAdditionalChargeVerticals,
   computeOvfMargins,
-  customerRowsFromOvfLines,
   customerRowsFromQuoteLines,
   mergeCustomerRowsWithPoAttachments,
   mergeVendorRowsWithQuoteAttachments,
   persistOvfOrderLinesAfterCreate,
   persistOvfOrderLinesOnUpdate,
+  resolveCustomerChargeRows,
+  resolveVendorChargeRows,
   sumLineTotals,
   validateChargeAttachments,
-  vendorRowsFromOvfLines,
   vendorRowsFromQuoteLines,
   dedupeAttachmentsByFileName,
   supportingRowsFromOvfLines,
@@ -315,14 +315,14 @@ export function OvfFormPage({ quoteId, ovfId }: { quoteId?: string; ovfId?: stri
         setVendorNameOptions(await distributorOptionsForOpportunity(opportunityRow));
         setCustomerRows(
           mergeCustomerRowsWithPoAttachments(
-            customerRowsFromOvfLines(ovfLines, quoteLines),
+            resolveCustomerChargeRows(ovfLines, quoteLines),
             poAttachments,
             { copyOnSave: copyPriorPo },
           ),
         );
         setVendorRows(
           mergeVendorRowsWithQuoteAttachments(
-            vendorRowsFromOvfLines(ovfLines, quoteLines),
+            resolveVendorChargeRows(ovfLines, quoteLines, quoteRow?.quote_no),
             quoteAttachments,
             { copyOnSave: copyPriorQuote },
           ),

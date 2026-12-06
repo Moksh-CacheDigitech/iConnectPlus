@@ -111,7 +111,14 @@ export function LeadListPage({
     switch (col) {
       case "lead":
         return (
-          <Link href={`/crm/leads/${row.id}`} className="cursor-pointer hover:underline">
+          <Link
+            href={
+              companyAccountId
+                ? `/crm/leads/${row.id}?company=${encodeURIComponent(companyAccountId)}`
+                : `/crm/leads/${row.id}`
+            }
+            className="cursor-pointer hover:underline"
+          >
             {fullName(row)} · {formatCrmCode(row.lead_code)}
           </Link>
         );
@@ -219,7 +226,11 @@ export function LeadListPage({
                     ))}
                     <td className="px-4 py-2.5">
                       <Link
-                        href={`/crm/leads/${row.id}`}
+                        href={
+                          companyAccountId
+                            ? `/crm/leads/${row.id}?company=${encodeURIComponent(companyAccountId)}`
+                            : `/crm/leads/${row.id}`
+                        }
                         className="inline-flex h-7 cursor-pointer items-center rounded-md border border-border/80 bg-background px-2.5 text-xs font-medium transition-colors duration-200 hover:bg-muted/50"
                       >
                         Open

@@ -146,7 +146,14 @@ export function OpportunityListPage({
                   <tr key={row.id} className="border-b border-border/50 last:border-0 hover:bg-accent/30">
                     <CrmSerialTd index={index} />
                     <td className="px-4 py-2.5 font-medium text-foreground">
-                      <Link href={`/crm/opportunities/${row.id}`} className="cursor-pointer hover:underline">
+                      <Link
+                        href={
+                          companyAccountId
+                            ? `/crm/opportunities/${row.id}?company=${encodeURIComponent(companyAccountId)}`
+                            : `/crm/opportunities/${row.id}`
+                        }
+                        className="cursor-pointer hover:underline"
+                      >
                         {row.opportunity_name}
                       </Link>
                       <span className="mt-0.5 block text-[11px] font-normal text-muted-foreground">
