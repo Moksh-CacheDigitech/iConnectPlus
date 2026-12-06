@@ -82,6 +82,13 @@ if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
       echo "ERROR: could not widen alembic_version.version_num." >&2
       exit 1
     fi
+    # If a multi-head stamp was later linearized, ancestor+descendant rows
+    # crash ``upgrade heads`` with "overlaps with other requested revisions".
+    echo "Healing overlapping alembic_version rows (if any)…"
+    if ! python -m scripts.heal_alembic_version_overlap; then
+      echo "ERROR: could not heal alembic_version overlap." >&2
+      exit 1
+    fi
     echo "Running Alembic migrations (connect_timeout=10)…"
     # ``heads`` (plural) upgrades every branch tip — survives accidental
     # divergent migrations until a merge revision lands.
