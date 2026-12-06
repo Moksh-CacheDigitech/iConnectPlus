@@ -29,6 +29,7 @@ import {
 import { ApprovalBanner } from "@/components/crm/sales/approval-banner";
 import { CrmEntityRejectionAlert } from "@/components/crm/sales/crm-approval-inbox-listener";
 import { BlueprintActions } from "@/components/crm/sales/blueprint-actions";
+import { EntityAttachmentsList } from "@/components/crm/sales/entity-attachments-list";
 import { resolveSalesStageLabel } from "@/lib/crm/sales-blueprint-stages";
 import { QuoteLineTable } from "@/components/crm/sales/quote-line-table";
 import { QuoteSplitPanel } from "@/components/crm/sales/quote-split-panel";
@@ -53,12 +54,15 @@ import {
   getQuoteBlueprint,
   discardQuoteCurrentRevision,
   getQuoteRevisionPrintPayload,
+  listAttachments,
   listContacts,
   listQuoteLines,
   listQuoteRevisions,
   listQuotes,
   listOvfs,
+  quoteLineMarkupPct,
   sendQuoteForApproval,
+  type Attachment,
   type BlueprintActionPayload,
   type BlueprintState,
   type Contact,
@@ -68,6 +72,29 @@ import {
   type QuoteLine,
   type QuoteRevisionRow,
 } from "@/services/sales-crm-service";
+
+function mergeQuoteAttachments(...groups: Attachment[][]): Attachment[] {
+  const byId = new Map<string, Attachment>();
+  for (const group of groups) {
+    for (const row of group) byId.set(row.id, row);
+  }
+  const byName = new Map<string, Attachment>();
+  const rank = (category: string) =>
+    category === "vendor_quote" || category === "oem_quote" || category === "boq"
+      ? 2
+      : 1;
+  for (const row of byId.values()) {
+    const key = row.file_name.trim().toLowerCase();
+    if (!key) continue;
+    const existing = byName.get(key);
+    if (!existing || rank(row.category) > rank(existing.category)) {
+      byName.set(key, row);
+    }
+  }
+  return Array.from(byName.values()).sort((a, b) =>
+    a.file_name.localeCompare(b.file_name, undefined, { sensitivity: "base" }),
+  );
+}
 
 const QUOTE_APPROVED_STAGES = new Set([
   "approved_internal",
@@ -121,6 +148,7 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
   const [siblingQuotes, setSiblingQuotes] = useState<Quote[]>([]);
   const [opportunityOvfs, setOpportunityOvfs] = useState<Ovf[]>([]);
   const [revisions, setRevisions] = useState<QuoteRevisionRow[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ text: string; tone: "error" | "success" } | null>(null);
@@ -132,24 +160,27 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
     setLoading(true);
     setError(null);
     try {
-      const [quoteRow, bp, lineRows, revisionRows] = await Promise.all([
+      const [quoteRow, bp, lineRows, revisionRows, quoteAttachments] = await Promise.all([
         getQuote(quoteId),
         getQuoteBlueprint(quoteId),
         listQuoteLines(quoteId).catch(() => []),
         listQuoteRevisions(quoteId).catch(() => [] as QuoteRevisionRow[]),
+        listAttachments("quote", quoteId).catch(() => [] as Attachment[]),
       ]);
       setQuote(quoteRow);
       setBlueprint(bp);
       setLines(lineRows);
       setRevisions(revisionRows);
-      const [opp, ovfRows, oppBp, siblingQuotes] = await Promise.all([
+      const [opp, ovfRows, oppBp, siblingQuotes, opportunityAttachments] = await Promise.all([
         getOpportunity(quoteRow.opportunity_id).catch(() => null),
         listOvfs({ opportunity_id: quoteRow.opportunity_id }).catch(() => []),
         getOpportunityBlueprint(quoteRow.opportunity_id).catch(() => null),
         listQuotes({ opportunity_id: quoteRow.opportunity_id }).catch(() => []),
+        listAttachments("opportunity", quoteRow.opportunity_id).catch(() => [] as Attachment[]),
       ]);
       setOpportunity(opp);
       setOppBlueprint(oppBp);
+      setAttachments(mergeQuoteAttachments(quoteAttachments, opportunityAttachments));
       setContacts(
         opp?.company_account_id
           ? await listContacts(opp.company_account_id).catch(() => [] as Contact[])
@@ -282,6 +313,55 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
       setBusy(false);
     }
   }
+
+  const displayGrandTotal = useMemo(() => {
+    if (!quote) return 0;
+    const fromQuote = Number(quote.grand_total) || 0;
+    if (fromQuote > 0) return fromQuote;
+    const linesSum = lines.reduce((sum, line) => sum + (Number(line.line_total) || 0), 0);
+    return linesSum + (Number(quote.freight) || 0);
+  }, [quote, lines]);
+
+  const displayAvgMarginPct = useMemo(() => {
+    if (!quote) return 0;
+    const fromQuote = Number(quote.avg_margin_pct) || 0;
+    if (fromQuote !== 0) return fromQuote;
+    if (lines.length === 0) return 0;
+    const sum = lines.reduce(
+      (acc, line) =>
+        acc + quoteLineMarkupPct(line.unit_cost, line.unit_sell, line.margin_pct),
+      0,
+    );
+    return sum / lines.length;
+  }, [quote, lines]);
+
+  const versionRows = useMemo(() => {
+    if (revisions.length === 0 && quote) {
+      return [
+        {
+          revision_no: Math.max(1, Number(quote.quote_revision) || 1),
+          avg_margin_pct: displayAvgMarginPct,
+          grand_total: displayGrandTotal,
+          total_margin_amount: Number(quote.total_margin_amount) || 0,
+          negotiation_pct: 0,
+          is_current: true,
+          snapshotted_at: null,
+          remark: null,
+          has_print_payload: true,
+        } satisfies QuoteRevisionRow,
+      ];
+    }
+    return revisions.map((row) => {
+      if (!row.is_current) return row;
+      const grand =
+        Number(row.grand_total) > 0 ? Number(row.grand_total) : displayGrandTotal;
+      const avg =
+        Number(row.avg_margin_pct) !== 0
+          ? Number(row.avg_margin_pct)
+          : displayAvgMarginPct;
+      return { ...row, grand_total: grand, avg_margin_pct: avg };
+    });
+  }, [revisions, quote, displayGrandTotal, displayAvgMarginPct]);
 
   if (loading && !quote) {
     return (
@@ -590,14 +670,14 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
               </tr>
             </thead>
             <tbody>
-              {revisions.length === 0 ? (
+              {versionRows.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-3 py-6 text-center text-muted-foreground">
                     No quote versions yet.
                   </td>
                 </tr>
               ) : (
-                revisions.map((row) => (
+                versionRows.map((row) => (
                   <tr
                     key={row.revision_no}
                     className={`border-b border-border/50 last:border-0 ${row.is_current ? "bg-primary/5" : ""}`}
@@ -688,6 +768,7 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
             value={formatQuoteStage(quote.quote_stage)}
           />
           <CrmReadOnlyField label="Quote Version" value={`V${quote.quote_revision ?? 1}`} />
+          <CrmReadOnlyField label="Grand Total" value={formatInrPrecise(displayGrandTotal)} />
         </div>
       </CrmSection>
 
@@ -751,6 +832,18 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
           product_name: "",
           line_type: "hardware",
         }}
+        grandTotal={displayGrandTotal}
+        attachmentsPanel={
+          <EntityAttachmentsList
+            attachments={attachments}
+            entityType="quote"
+            entityId={quote.id}
+            branchId={quote.branch_id}
+            companyId={quote.company_id}
+            readOnly
+            onChanged={load}
+          />
+        }
         onChanged={() => void load()}
       />
 

@@ -64,7 +64,7 @@ class EssFeedService:
     def _profile_photo_map(
         self, employee_ids: set[UUID]
     ) -> dict[UUID, datetime | None]:
-        """employee_id → profile_photo_updated_at when a selfie is enrolled."""
+        """employee_id → social_photo_updated_at when an iConnect+ avatar is set."""
         if not employee_ids:
             return {}
         from sqlalchemy import select
@@ -75,13 +75,13 @@ class EssFeedService:
             select(HrEmployeeProfile).where(
                 HrEmployeeProfile.employee_id.in_(tuple(employee_ids)),
                 HrEmployeeProfile.is_deleted.is_(False),
-                HrEmployeeProfile.profile_photo_storage_uri.is_not(None),
+                HrEmployeeProfile.social_photo_storage_uri.is_not(None),
             )
         ).all()
         return {
-            row.employee_id: getattr(row, "profile_photo_updated_at", None)
+            row.employee_id: getattr(row, "social_photo_updated_at", None)
             for row in rows
-            if getattr(row, "profile_photo_storage_uri", None)
+            if getattr(row, "social_photo_storage_uri", None)
         }
 
     @staticmethod
@@ -444,13 +444,22 @@ class EssFeedService:
         if post is None or post.company_id != emp.company_id:
             raise NotFoundException("Post not found")
         rows = self._feed.list_comments(post.id)
-        authors = self._author_map({r.author_employee_id for r in rows})
+        author_ids = {r.author_employee_id for r in rows}
+        authors = self._author_map(author_ids)
+        photos = self._profile_photo_map(author_ids)
         return [
             EssFeedCommentItem(
                 id=r.id,
                 post_id=r.post_id,
                 author_employee_id=r.author_employee_id,
                 author_name=authors.get(r.author_employee_id, ("Employee", ""))[0],
+                author_has_profile_photo=r.author_employee_id in photos,
+                author_profile_photo_url=(
+                    self._photo_url(r.author_employee_id)
+                    if r.author_employee_id in photos
+                    else None
+                ),
+                author_profile_photo_updated_at=photos.get(r.author_employee_id),
                 body=r.body,
                 is_edited=r.is_edited,
                 created_at=r.created_at,
@@ -487,11 +496,16 @@ class EssFeedService:
         post.comment_count = int(post.comment_count) + 1
         post.updated_by = ctx.user_id
         self._db.flush()
+        photos = self._profile_photo_map({emp.id})
+        has_photo = emp.id in photos
         return EssFeedCommentItem(
             id=row.id,
             post_id=row.post_id,
             author_employee_id=row.author_employee_id,
             author_name=f"{emp.first_name} {emp.last_name or ''}".strip(),
+            author_has_profile_photo=has_photo,
+            author_profile_photo_url=self._photo_url(emp.id) if has_photo else None,
+            author_profile_photo_updated_at=photos.get(emp.id),
             body=row.body,
             is_edited=False,
             created_at=row.created_at,

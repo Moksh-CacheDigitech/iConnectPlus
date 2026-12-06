@@ -4,7 +4,11 @@ Rules (same calendar day):
 - Capture every biometric time as a punch event (deduped).
 - First punch of the day sets check_in_at when empty (or earlier than current).
 - Intermediate punches are action=punch and do not set check_out_at.
-- Span = last − first. Status: <4h15m absent, <8h30m half_day, else present.
+- Span = last − first. Status:
+  - no check-in → absent
+  - check-in but <4h15m → checked_in
+  - ≥4h15m and <8h30m → half_day
+  - ≥8h30m → present
 - When span ≥ full day, last punch may set check_out_at (biometric close).
 - App-owned checkout (source mobile/web) is not cleared by mid-day biometrics.
 """
@@ -81,8 +85,9 @@ def resolve_status_from_span_hours(
     half_day_hours: Decimal | float | None = None,
     full_day_hours: Decimal | float | None = None,
     preserve_status: str | None = None,
+    has_check_in: bool = False,
 ) -> str:
-    """Three-tier span status: absent / half_day / present."""
+    """Span status: absent (no show) / checked_in / half_day / present."""
     preserved = (preserve_status or "").strip().lower()
     if preserved in {"holiday", "week_off", "on_duty", "work_from_home"}:
         return preserved
@@ -97,10 +102,10 @@ def resolve_status_from_span_hours(
         half, full = full, half
 
     hours = float(total_hours or 0)
-    if hours <= 0:
-        return "absent"
+    showed_up = has_check_in or hours > 0
     if hours < half:
-        return "absent"
+        # Arrived but has not yet earned a half day — never mark absent.
+        return "checked_in" if showed_up else "absent"
     if hours < full:
         return "half_day"
     return "present"
@@ -167,6 +172,7 @@ def apply_biometric_timeline(
     all_times = sorted(seed)
 
     if not all_times:
+        had_in = _as_aware(existing_check_in_at) is not None
         return BiometricTimelineResult(
             check_in_at=_as_aware(existing_check_in_at),
             check_out_at=_as_aware(existing_check_out_at),
@@ -176,6 +182,7 @@ def apply_biometric_timeline(
                 half_day_hours=half,
                 full_day_hours=full,
                 preserve_status=existing_status,
+                has_check_in=had_in,
             ),
             events_to_create=(),
             biometric_closed=False,
@@ -189,6 +196,7 @@ def apply_biometric_timeline(
         half_day_hours=half,
         full_day_hours=full,
         preserve_status=existing_status,
+        has_check_in=True,
     )
 
     check_in = _as_aware(existing_check_in_at)

@@ -16,7 +16,12 @@ import {
 } from "@/components/icons";
 import { Card, ErrorBox, Screen } from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
-import { getHomeSnapshot, setHomeSnapshot } from "@/lib/ess-snapshot-cache";
+import {
+  getHomeSnapshot,
+  markEssScopeWarm,
+  setHomeSnapshot,
+  shouldSkipEssRefetch,
+} from "@/lib/ess-snapshot-cache";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type { EssAttendance } from "@/types/api";
@@ -30,7 +35,7 @@ import {
   todayLocalDate,
 } from "@/utils/datetime";
 
-const DAILY_GOAL_H = 8;
+const DAILY_GOAL_H = 8.5;
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -67,6 +72,7 @@ export default function HomeScreen() {
           attendance,
           unreadCount: unreadRes.data?.unread_count ?? 0,
         });
+        markEssScopeWarm("home", employeeId);
       }
     } catch (err) {
       setError(
@@ -80,11 +86,16 @@ export default function HomeScreen() {
       let cancelled = false;
       (async () => {
         const employeeId = me?.employee_id;
+        let savedAt: string | undefined;
         if (employeeId) {
           const cached = await getHomeSnapshot(employeeId);
           if (!cancelled && cached) {
             applyAttendance(cached.attendance);
             setUnread(cached.unreadCount);
+            savedAt = cached.savedAt;
+          }
+          if (shouldSkipEssRefetch("home", employeeId, savedAt)) {
+            return;
           }
         }
         if (!cancelled) await load();

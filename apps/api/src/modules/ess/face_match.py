@@ -4,7 +4,7 @@ Pipeline:
   YuNet (OpenCV) → 5-point align → AuraFace-v1 ``glintr100.onnx`` (Apache-2.0)
   → L2-normalized 512-D embedding → cosine similarity.
 
-Fail-closed if models are missing. Default attendance threshold is **0.45**
+Fail-closed if models are missing. Default attendance threshold is **0.40**
 (ArcFace operating band; override via ``ESS_FACE_MATCH_THRESHOLD``).
 
 Legacy OpenCV SFace (128-D) templates are ignored; punch falls back to
@@ -26,8 +26,8 @@ from core.logging import get_logger
 
 logger = get_logger(__name__)
 
-# ArcFace cosine: ~0.30–0.45 is the usual 1:1 band; 0.45 balances security vs UX.
-DEFAULT_THRESHOLD = 0.45
+# ArcFace cosine: ~0.30–0.45 is the usual 1:1 band; 0.40 balances security vs UX.
+DEFAULT_THRESHOLD = 0.40
 EMBEDDING_DIM = 512
 ENGINE_NAME = "yunet-auraface-v1"
 DET_NAME = "face_detection_yunet_2023mar.onnx"

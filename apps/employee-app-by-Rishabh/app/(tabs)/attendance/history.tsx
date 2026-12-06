@@ -14,7 +14,9 @@ import {
 import { useAuth } from "@/context/auth-context";
 import {
   getAttendanceSnapshot,
+  markEssScopeWarm,
   setAttendanceSnapshot,
+  shouldSkipEssRefetch,
 } from "@/lib/ess-snapshot-cache";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
@@ -112,6 +114,20 @@ export default function AttendanceHistoryScreen() {
         const cached = await getAttendanceSnapshot(employeeId);
         if (!cancelled && cached?.attendance?.length) {
           setRows(cached.attendance);
+          if (cached.punchEvents?.length) {
+            setPunchEventLog(cached.punchEvents);
+          }
+        }
+        if (
+          cached?.monthKey &&
+          shouldSkipEssRefetch(
+            "attendance",
+            employeeId,
+            cached.savedAt,
+            cached.monthKey,
+          )
+        ) {
+          return;
         }
       }
       try {
@@ -121,15 +137,22 @@ export default function AttendanceHistoryScreen() {
         ]);
         if (cancelled) return;
         const attendance = res.data ?? [];
+        const events = punchEv.data ?? [];
         setRows(attendance);
-        setPunchEventLog(punchEv.data ?? []);
+        setPunchEventLog(events);
         setError(null);
         if (employeeId) {
           const prev = await getAttendanceSnapshot(employeeId);
+          const monthKey =
+            prev?.monthKey ?? new Date().toISOString().slice(0, 7);
           void setAttendanceSnapshot(employeeId, {
             attendance,
             summary: prev?.summary ?? null,
+            monthKey,
+            punchEvents: events,
+            policy: prev?.policy ?? null,
           });
+          markEssScopeWarm("attendance", employeeId, monthKey);
         }
       } catch (err) {
         if (!cancelled) {
@@ -251,7 +274,13 @@ export default function AttendanceHistoryScreen() {
                       </Text>
                     </View>
                     <View style={styles.badges}>
-                      <Text style={styles.status}>{row.attendance_status}</Text>
+                      <Text style={styles.status}>
+                        {row.attendance_status === "checked_in"
+                          ? "Checked in"
+                          : row.attendance_status === "half_day"
+                            ? "Half day"
+                            : row.attendance_status.replace(/_/g, " ")}
+                      </Text>
                       {late ? <Text style={styles.lateBadge}>Late</Text> : null}
                       {overtime ? (
                         <Text style={styles.otBadge}>OT</Text>

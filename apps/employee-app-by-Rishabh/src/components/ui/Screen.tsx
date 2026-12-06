@@ -28,7 +28,7 @@ type Props = {
   overlay?: ReactNode;
   /**
    * Extra bottom padding for tab-root screens so content clears BottomNav.
-   * Also includes the device home-indicator inset.
+   * Includes safe-area — nav is absolute sticky and does not reserve layout.
    */
   tabClearance?: boolean;
   /** Soft fade/slide-in on mount. Disable on tab roots to avoid switch jitter. */
@@ -46,9 +46,9 @@ function resolveBottomPad(
   const stylePad =
     typeof flat?.paddingBottom === "number" ? flat.paddingBottom : 0;
   const safe = Math.max(0, insetsBottom);
+  // Absolute sticky nav overlays the scene — pad content by track + safe area.
   const base = tabClearance ? TAB_CLEARANCE + safe : 24 + safe;
-  // Always win over contentStyle.paddingBottom — screens often set 20–32
-  // which would otherwise sit clickable rows under the floating nav pill.
+  // Always win over contentStyle.paddingBottom so last rows stay reachable.
   return Math.max(base, stylePad);
 }
 

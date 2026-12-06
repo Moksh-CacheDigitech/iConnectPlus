@@ -1015,6 +1015,8 @@ type OvfOrderLinesSectionProps = {
    * Distributor Name and file uploads stay editable unless `disabled` is also set.
    */
   readOnlyLines?: boolean;
+  /** Optional panel rendered beside Customer PO Summary (e.g. related attachments). */
+  attachmentsPanel?: ReactNode;
 };
 
 export function OvfOrderLinesSection({
@@ -1030,6 +1032,7 @@ export function OvfOrderLinesSection({
   additionalChargeRows,
   disabled = false,
   readOnlyLines = false,
+  attachmentsPanel,
 }: OvfOrderLinesSectionProps) {
   const linesLocked = disabled || readOnlyLines;
   /** Distributor can still be set while quote-derived line amounts stay locked. */
@@ -1109,6 +1112,13 @@ export function OvfOrderLinesSection({
       </div>
 
       <div className="space-y-10 px-4 py-5">
+        <div
+          className={
+            attachmentsPanel
+              ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(240px,300px)] xl:items-start"
+              : undefined
+          }
+        >
         <ChargesTableShell
           title="Customer PO Summary"
           totalLabel="Total Sale Value"
@@ -1250,6 +1260,14 @@ export function OvfOrderLinesSection({
             </tbody>
           </table>
         </ChargesTableShell>
+
+          {attachmentsPanel ? (
+            <aside className="rounded-md border border-[#e2e8f0] bg-[#f8fafc] p-3 xl:sticky xl:top-3">
+              <h3 className="mb-2 text-[15px] font-semibold text-foreground">Attachments</h3>
+              {attachmentsPanel}
+            </aside>
+          ) : null}
+        </div>
 
         <ChargesTableShell
           title="Vendor PO Summary"

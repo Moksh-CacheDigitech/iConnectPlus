@@ -181,11 +181,11 @@ class Settings(BaseSettings):
         ),
     )
     ess_face_match_threshold: float = Field(
-        default=0.45,
+        default=0.40,
         alias="ESS_FACE_MATCH_THRESHOLD",
         description=(
             "Minimum cosine similarity (0–1) between enrolled profile selfie "
-            "and attendance capture. AuraFace ArcFace default: ≥ 45% match."
+            "and attendance capture. AuraFace ArcFace default: ≥ 40% match."
         ),
     )
     ess_face_model_root: str = Field(

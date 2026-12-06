@@ -102,6 +102,9 @@ export API_PORT="$PORT"
 case "${ROLE}" in
   api)
     echo "Starting uvicorn on 0.0.0.0:${PORT}"
+    if [ "${UVICORN_RELOAD:-false}" = "true" ]; then
+      exec uvicorn main:app --reload --reload-dir src --host "${API_HOST:-0.0.0.0}" --port "$PORT" --app-dir src
+    fi
     exec uvicorn main:app --host "${API_HOST:-0.0.0.0}" --port "$PORT" --app-dir src
     ;;
   worker)

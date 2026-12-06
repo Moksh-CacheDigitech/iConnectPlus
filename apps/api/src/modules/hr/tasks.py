@@ -370,9 +370,12 @@ def attendance_auto_absent() -> dict:
             if row.check_in_at is not None and row.check_out_at is None:
                 hours = span_total_hours(row.check_in_at, day_end) or 0
                 status = resolve_status_from_span_hours(
-                    hours, half_day_hours=half, full_day_hours=full
+                    hours,
+                    half_day_hours=half,
+                    full_day_hours=full,
+                    has_check_in=True,
                 )
-                if status == "absent" and float(hours or 0) <= 0:
+                if status == "checked_in" and float(hours or 0) <= 0:
                     row.attendance_status = "miss_punch"
                     marker = "auto-miss-punch: no checkout"
                     miss_punch += 1

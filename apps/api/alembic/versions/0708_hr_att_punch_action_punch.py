@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0708_hr_att_punch_action_punch"
-down_revision: str | Sequence[str] | None = "0706_merge_crm_item_code_hr_punch_heads"
+down_revision: str | Sequence[str] | None = "0707_hr_att_punch_event_audit_defaults"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

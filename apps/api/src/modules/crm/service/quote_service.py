@@ -937,8 +937,61 @@ class QuoteService:
             return self._customer_action(ctx, quote_id, action, payload)
         raise ConflictException(f"Unsupported quote blueprint action '{action}'")
 
+    def _live_revision_totals(self, ctx: TenantContext, quote: CrmQuote) -> dict[str, Decimal]:
+        """Totals for the active revision.
+
+        Zoho / import rows often leave ``grand_total`` at 0 while line totals are
+        populated — prefer live line sums (plus freight) so Versions UI is accurate.
+        """
+        stored_grand = Decimal(str(quote.grand_total or 0))
+        stored_avg = Decimal(str(quote.avg_margin_pct or 0))
+        stored_margin_amt = Decimal(str(quote.total_margin_amount or 0))
+        lines = self._lines.list_for_quote(ctx, quote.id)
+        if not lines:
+            return {
+                "avg_margin_pct": stored_avg,
+                "grand_total": stored_grand,
+                "total_margin_amount": stored_margin_amt,
+            }
+
+        line_sum = sum((Decimal(str(line.line_total or 0)) for line in lines), Decimal("0"))
+        freight = Decimal(str(quote.freight or 0))
+        live_grand = (line_sum + freight).quantize(_MONEY, rounding=ROUND_HALF_UP)
+        grand_total = stored_grand if stored_grand > 0 else live_grand
+
+        margins = [_quantize_margin_pct(line.margin_pct) for line in lines]
+        if all(margin == 0 for margin in margins):
+            margins = [
+                margin_engine.compute_line_margin(line.qty, line.unit_cost, line.unit_sell).margin_pct
+                for line in lines
+            ]
+        avg_margin_pct = (
+            (sum(margins, Decimal("0")) / Decimal(len(margins))).quantize(
+                _MARGIN_PCT, rounding=ROUND_HALF_UP
+            )
+            if margins
+            else stored_avg
+        )
+        if stored_avg != 0:
+            avg_margin_pct = stored_avg
+
+        margin_amt = sum((Decimal(str(line.margin_amount or 0)) for line in lines), Decimal("0"))
+        if stored_margin_amt > 0:
+            margin_amt = stored_margin_amt
+        elif margin_amt == 0:
+            margin_amt = margin_engine.evaluate_quote_margin(
+                (line.line_type, line.qty, line.unit_cost, line.unit_sell) for line in lines
+            ).total_margin_amount
+
+        return {
+            "avg_margin_pct": avg_margin_pct,
+            "grand_total": grand_total,
+            "total_margin_amount": margin_amt,
+        }
+
     def list_revisions(self, ctx: TenantContext, quote_id: UUID) -> list[dict[str, Any]]:
         quote = self.get(ctx, quote_id)
+        live = self._live_revision_totals(ctx, quote)
         snapshots = self._revisions.list_for_quote(ctx, quote_id)
         rows: list[dict[str, Any]] = []
         seen: set[int] = set()
@@ -965,9 +1018,9 @@ class QuoteService:
             rows.append(
                 {
                     "revision_no": current_rev,
-                    "avg_margin_pct": quote.avg_margin_pct,
-                    "grand_total": quote.grand_total,
-                    "total_margin_amount": quote.total_margin_amount,
+                    "avg_margin_pct": live["avg_margin_pct"],
+                    "grand_total": live["grand_total"],
+                    "total_margin_amount": live["total_margin_amount"],
                     "is_current": True,
                     "snapshotted_at": None,
                     "remark": None,
@@ -978,9 +1031,9 @@ class QuoteService:
             # Prefer live totals for the active revision when it matches a snapshot key.
             for row in rows:
                 if int(row["revision_no"]) == current_rev:
-                    row["avg_margin_pct"] = quote.avg_margin_pct
-                    row["grand_total"] = quote.grand_total
-                    row["total_margin_amount"] = quote.total_margin_amount
+                    row["avg_margin_pct"] = live["avg_margin_pct"]
+                    row["grand_total"] = live["grand_total"]
+                    row["total_margin_amount"] = live["total_margin_amount"]
                     row["is_current"] = True
                     row["has_print_payload"] = True
                     break

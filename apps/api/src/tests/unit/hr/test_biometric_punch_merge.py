@@ -19,7 +19,8 @@ def _t(hour: int, minute: int = 0) -> datetime:
 
 def test_span_status_tiers() -> None:
     assert resolve_status_from_span_hours(0) == "absent"
-    assert resolve_status_from_span_hours(Decimal("4.00")) == "absent"
+    assert resolve_status_from_span_hours(0, has_check_in=True) == "checked_in"
+    assert resolve_status_from_span_hours(Decimal("4.00")) == "checked_in"
     assert resolve_status_from_span_hours(Decimal("4.25")) == "half_day"
     assert resolve_status_from_span_hours(Decimal("8.49")) == "half_day"
     assert resolve_status_from_span_hours(Decimal("8.50")) == "present"
@@ -33,7 +34,7 @@ def test_resolve_status_from_hours_three_tier() -> None:
             full_day_hours=Decimal("8.50"),
             current_status="present",
         )
-        == "absent"
+        == "checked_in"
     )
     assert (
         resolve_status_from_hours(
@@ -55,7 +56,7 @@ def test_resolve_status_from_hours_three_tier() -> None:
     )
 
 
-def test_first_biometric_only_sets_check_in_absent() -> None:
+def test_first_biometric_only_sets_check_in_status() -> None:
     first = _t(4, 0)  # 09:30 IST-ish UTC sample
     result = apply_biometric_timeline(
         attendance_date=DAY,
@@ -68,7 +69,7 @@ def test_first_biometric_only_sets_check_in_absent() -> None:
     )
     assert result.check_in_at == first.replace(microsecond=0)
     assert result.check_out_at is None
-    assert result.attendance_status == "absent"
+    assert result.attendance_status == "checked_in"
     assert len(result.events_to_create) == 1
     assert result.events_to_create[0].punch_action == "check_in"
     assert not result.biometric_closed
@@ -89,7 +90,7 @@ def test_middle_punches_are_events_only() -> None:
     )
     assert result.check_in_at == t0
     assert result.check_out_at is None
-    assert result.attendance_status == "absent"  # 3h span
+    assert result.attendance_status == "checked_in"  # 3h span
     assert [e.punch_action for e in result.events_to_create] == ["punch", "punch"]
 
 
@@ -142,7 +143,7 @@ def test_app_owned_checkout_not_cleared_by_mid_biometric() -> None:
         incoming_times=[mid],
     )
     assert result.check_out_at == app_out.replace(microsecond=0)
-    assert result.attendance_status == "absent"
+    assert result.attendance_status == "checked_in"
     assert result.events_to_create[0].punch_action == "punch"
 
 
@@ -173,4 +174,4 @@ def test_midnight_boundary_is_caller_filtered() -> None:
         incoming_times=[next_day],
     )
     assert result.check_in_at == next_day.replace(microsecond=0)
-    assert result.attendance_status == "absent"
+    assert result.attendance_status == "checked_in"

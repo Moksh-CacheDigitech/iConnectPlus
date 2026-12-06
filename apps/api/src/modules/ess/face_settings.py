@@ -20,7 +20,7 @@ from modules.hr.models.ess_face_settings import HrEssFaceSettings
 @dataclass(frozen=True)
 class FaceRuntimeSettings:
     capture_security: bool = False
-    match_threshold: float = 0.45
+    match_threshold: float = 0.40
     challenge_ttl_seconds: int = 90
     replay_ttl_seconds: int = 86_400
     min_live_probes: int = 0
@@ -50,7 +50,7 @@ FIELD_META: list[dict[str, Any]] = [
         "min": 0.10,
         "max": 0.99,
         "step": 0.01,
-        "help": "Accept attendance when capture matches enrolled selfie at or above this (0.45 = 45% AuraFace).",
+        "help": "Accept attendance when capture matches enrolled selfie at or above this (0.40 = 40% AuraFace).",
     },
     {
         "key": "challenge_ttl_seconds",
@@ -164,7 +164,7 @@ FIELD_META: list[dict[str, Any]] = [
 def _env_defaults() -> FaceRuntimeSettings:
     return FaceRuntimeSettings(
         capture_security=bool(getattr(settings, "ess_face_capture_security", False)),
-        match_threshold=float(getattr(settings, "ess_face_match_threshold", 0.45) or 0.45),
+        match_threshold=float(getattr(settings, "ess_face_match_threshold", 0.40) or 0.40),
         challenge_ttl_seconds=int(
             getattr(settings, "ess_face_challenge_ttl_seconds", 90) or 90
         ),

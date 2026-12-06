@@ -27,13 +27,21 @@ import {
   Card,
   EmptyState,
   ErrorBox,
+  PunchRowsSkeleton,
   Screen,
+  SectionSkeleton,
   StatusBadge,
   leaveStatusTone,
   TextField,
 } from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
-import { getLeaveSnapshot, setLeaveSnapshot } from "@/lib/ess-snapshot-cache";
+import {
+  getLeaveSnapshot,
+  invalidateEssScopes,
+  markEssScopeWarm,
+  setLeaveSnapshot,
+  shouldSkipEssRefetch,
+} from "@/lib/ess-snapshot-cache";
 import {
   canonicalLeaveName,
   leaveFeatureRank,
@@ -67,6 +75,8 @@ export default function LeaveScreen() {
   const [message, setMessage] = useState<string | null>(null);
   const [showApply, setShowApply] = useState(false);
   const [loading, setLoading] = useState(false);
+  /** Balances / requests boxes only — page shell stays painted. */
+  const [sectionLoading, setSectionLoading] = useState(false);
   const [step, setStep] = useState(1);
   const [applyCalendarCursor, setApplyCalendarCursor] = useState(() => {
     const now = new Date();
@@ -196,37 +206,43 @@ export default function LeaveScreen() {
   }, []);
 
   const refresh = useCallback(async () => {
-    const [t, b, r] = await Promise.all([
-      essService.leaveTypes(),
-      essService.leaveBalances(),
-      essService.leaveRequests(),
-    ]);
-    const visibleTypes = filterVisibleTypes(t.data ?? []);
-    const nextBalances = b.data ?? [];
-    const nextRequests = r.data ?? [];
-    setTypes(visibleTypes);
-    setBalances(nextBalances);
-    setRequests(nextRequests);
-    let nextHrms: HrmsLeaveBalance[] = [];
-    if (nextBalances.length === 0) {
-      try {
-        const res = await essService.hrmsProfile();
-        nextHrms = res.data?.leave_balances ?? [];
-        setHrmsBalances(nextHrms);
-      } catch {
+    setSectionLoading(true);
+    try {
+      const [t, b, r] = await Promise.all([
+        essService.leaveTypes(),
+        essService.leaveBalances(),
+        essService.leaveRequests(),
+      ]);
+      const visibleTypes = filterVisibleTypes(t.data ?? []);
+      const nextBalances = b.data ?? [];
+      const nextRequests = r.data ?? [];
+      setTypes(visibleTypes);
+      setBalances(nextBalances);
+      setRequests(nextRequests);
+      let nextHrms: HrmsLeaveBalance[] = [];
+      if (nextBalances.length === 0) {
+        try {
+          const res = await essService.hrmsProfile();
+          nextHrms = res.data?.leave_balances ?? [];
+          setHrmsBalances(nextHrms);
+        } catch {
+          setHrmsBalances([]);
+        }
+      } else {
         setHrmsBalances([]);
       }
-    } else {
-      setHrmsBalances([]);
-    }
-    const employeeId = me?.employee_id;
-    if (employeeId) {
-      void setLeaveSnapshot(employeeId, {
-        types: visibleTypes,
-        balances: nextBalances,
-        requests: nextRequests,
-        hrmsBalances: nextHrms,
-      });
+      const employeeId = me?.employee_id;
+      if (employeeId) {
+        void setLeaveSnapshot(employeeId, {
+          types: visibleTypes,
+          balances: nextBalances,
+          requests: nextRequests,
+          hrmsBalances: nextHrms,
+        });
+        markEssScopeWarm("leave", employeeId);
+      }
+    } finally {
+      setSectionLoading(false);
     }
     // Do not auto-select a leave type — Apply Leave step 1 must stay explicit.
   }, [filterVisibleTypes, me?.employee_id]);
@@ -243,6 +259,10 @@ export default function LeaveScreen() {
             setBalances(cached.balances);
             setRequests(cached.requests);
             setHrmsBalances(cached.hrmsBalances);
+          }
+          // Session-warm + soft TTL — skip refetch until mutation or expiry.
+          if (shouldSkipEssRefetch("leave", employeeId, cached?.savedAt)) {
+            return;
           }
         }
         try {
@@ -334,6 +354,9 @@ export default function LeaveScreen() {
       setStartDate("");
       setEndDate("");
       setMessage("Leave submitted");
+      if (me?.employee_id) {
+        invalidateEssScopes(me.employee_id, ["leave", "home"]);
+      }
       await refresh();
     } catch (err) {
       const raw =
@@ -386,7 +409,9 @@ export default function LeaveScreen() {
             <Text style={styles.actionLink}>Details</Text>
           </Pressable>
         </View>
-        {balanceCards.length === 0 ? (
+        {sectionLoading && balanceCards.length === 0 ? (
+          <SectionSkeleton rows={4} />
+        ) : balanceCards.length === 0 ? (
           <EmptyState
             title="No balances yet"
             icon={<IconCalendar size={20} color={colors.primary} />}
@@ -432,7 +457,9 @@ export default function LeaveScreen() {
 
       <View style={styles.section}>
         <Text style={styles.sectionHeading}>Active Applications</Text>
-        {pending.length === 0 ? (
+        {sectionLoading && pending.length === 0 ? (
+          <PunchRowsSkeleton count={2} />
+        ) : pending.length === 0 ? (
           <EmptyState title="No active applications" />
         ) : (
           <View style={styles.list}>

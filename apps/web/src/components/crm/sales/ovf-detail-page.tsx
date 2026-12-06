@@ -19,12 +19,14 @@ import { CrmEntityRejectionAlert } from "@/components/crm/sales/crm-approval-inb
 import { BlueprintActions } from "@/components/crm/sales/blueprint-actions";
 import { resolveSalesStageLabel } from "@/lib/crm/sales-blueprint-stages";
 import { CrmDetailEditLink } from "@/components/crm/sales/crm-detail-edit-link";
+import { EntityAttachmentsList } from "@/components/crm/sales/entity-attachments-list";
 import { OvfStockSuggestions } from "@/components/crm/sales/ovf-stock-suggestions";
 import { CrmRecordActionsMenu } from "@/components/crm/sales/crm-record-actions-menu";
 import {
   OvfOrderLinesSection,
   buildAdditionalChargeVerticals,
   computeOvfMargins,
+  dedupeAttachmentsByFileName,
   mergeCustomerRowsWithPoAttachments,
   mergeVendorRowsWithQuoteAttachments,
   resolveCustomerChargeRows,
@@ -63,6 +65,7 @@ import {
   markOvfDealWon,
   sendOvfForApproval,
   shareOvfToScm,
+  type Attachment,
   type BlueprintActionPayload,
   type BlueprintState,
   type Opportunity,
@@ -74,6 +77,73 @@ function textOrDash(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "-";
   const text = String(value).trim();
   return text || "-";
+}
+
+const ATTACHMENT_CATEGORY_RANK: Record<string, number> = {
+  customer_po: 5,
+  vendor_quote: 5,
+  oem_quote: 4,
+  boq: 3,
+  sow: 3,
+  ovf_pdf: 2,
+  po_pdf: 2,
+  other: 1,
+};
+
+function attachmentCategoryRank(category: string): number {
+  return ATTACHMENT_CATEGORY_RANK[category] ?? 0;
+}
+
+/** Prefer specific categories when the same file appears on OVF + quote/opportunity. */
+function mergeAttachmentsById(...groups: Attachment[][]): Attachment[] {
+  const byId = new Map<string, Attachment>();
+  for (const group of groups) {
+    for (const row of group) {
+      byId.set(row.id, row);
+    }
+  }
+  const byName = new Map<string, Attachment>();
+  for (const row of byId.values()) {
+    const key = row.file_name.trim().toLowerCase();
+    if (!key) continue;
+    const existing = byName.get(key);
+    if (
+      !existing ||
+      attachmentCategoryRank(row.category) > attachmentCategoryRank(existing.category)
+    ) {
+      byName.set(key, row);
+    }
+  }
+  return Array.from(byName.values()).sort((a, b) =>
+    a.file_name.localeCompare(b.file_name, undefined, { sensitivity: "base" }),
+  );
+}
+
+function resolveOvfPoAttachments(
+  ovfAttachments: Attachment[],
+  opportunityAttachments: Attachment[],
+): Attachment[] {
+  const ovfPo = dedupeAttachmentsByFileName(
+    ovfAttachments.filter((row) => row.category === "customer_po"),
+  );
+  if (ovfPo.length > 0) return ovfPo;
+  return dedupeAttachmentsByFileName(
+    opportunityAttachments.filter((row) => row.category === "customer_po"),
+  );
+}
+
+function resolveOvfVendorQuoteAttachments(
+  ovfAttachments: Attachment[],
+  opportunityAttachments: Attachment[],
+  quoteAttachments: Attachment[],
+): Attachment[] {
+  const ovfQuotes = ovfAttachments.filter((row) => row.category === "vendor_quote");
+  if (ovfQuotes.length > 0) return ovfQuotes;
+  const fromOpp = opportunityAttachments.filter(
+    (row) => row.category === "oem_quote" || row.category === "vendor_quote",
+  );
+  if (fromOpp.length > 0) return fromOpp;
+  return quoteAttachments.filter((row) => row.category === "vendor_quote");
 }
 
 export function OvfDetailPage({ ovfId }: { ovfId: string }) {
@@ -89,6 +159,7 @@ export function OvfDetailPage({ ovfId }: { ovfId: string }) {
   const [supportingRows, setSupportingRows] = useState<SupportingItemRow[]>([]);
   const [serviceChargeTotal, setServiceChargeTotal] = useState(0);
   const [vendorNameOptions, setVendorNameOptions] = useState<string[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ text: string; tone: "error" } | null>(null);
@@ -106,16 +177,24 @@ export function OvfDetailPage({ ovfId }: { ovfId: string }) {
       setOvf(ovfRow);
       setBlueprint(bp);
 
-      const [quoteRow, oppRow, quoteLines, attachments] = await Promise.all([
-        getQuote(ovfRow.quote_id).catch(() => null),
-        getOpportunity(ovfRow.opportunity_id).catch(() => null),
-        listQuoteLines(ovfRow.quote_id).catch(() => []),
-        listAttachments("ovf", ovfId).catch(() => []),
-      ]);
-      const poAttachments = attachments.filter((row) => row.category === "customer_po");
-      const quoteAttachments = attachments.filter((row) => row.category === "vendor_quote");
+      const [quoteRow, oppRow, quoteLines, ovfAttachments, opportunityAttachments, quoteAttachments] =
+        await Promise.all([
+          getQuote(ovfRow.quote_id).catch(() => null),
+          getOpportunity(ovfRow.opportunity_id).catch(() => null),
+          listQuoteLines(ovfRow.quote_id).catch(() => []),
+          listAttachments("ovf", ovfId).catch(() => [] as Attachment[]),
+          listAttachments("opportunity", ovfRow.opportunity_id).catch(() => [] as Attachment[]),
+          listAttachments("quote", ovfRow.quote_id).catch(() => [] as Attachment[]),
+        ]);
+      const poAttachments = resolveOvfPoAttachments(ovfAttachments, opportunityAttachments);
+      const vendorQuoteAttachments = resolveOvfVendorQuoteAttachments(
+        ovfAttachments,
+        opportunityAttachments,
+        quoteAttachments,
+      );
       setQuote(quoteRow);
       setOpportunity(oppRow);
+      setAttachments(mergeAttachmentsById(ovfAttachments, opportunityAttachments, quoteAttachments));
       setCustomerRows(
         mergeCustomerRowsWithPoAttachments(
           resolveCustomerChargeRows(ovfLines, quoteLines),
@@ -125,7 +204,7 @@ export function OvfDetailPage({ ovfId }: { ovfId: string }) {
       setVendorRows(
         mergeVendorRowsWithQuoteAttachments(
           resolveVendorChargeRows(ovfLines, quoteLines, quoteRow?.quote_no),
-          quoteAttachments,
+          vendorQuoteAttachments,
         ),
       );
       setSupportingRows(supportingRowsFromOvfLines(ovfLines));
@@ -508,6 +587,17 @@ export function OvfDetailPage({ ovfId }: { ovfId: string }) {
         }
         additionalChargeRows={additionalChargeRows}
         disabled
+        attachmentsPanel={
+          <EntityAttachmentsList
+            attachments={attachments}
+            entityType="ovf"
+            entityId={ovf.id}
+            branchId={ovf.branch_id}
+            companyId={ovf.company_id}
+            readOnly
+            onChanged={load}
+          />
+        }
       />
     </CrmPage>
   );

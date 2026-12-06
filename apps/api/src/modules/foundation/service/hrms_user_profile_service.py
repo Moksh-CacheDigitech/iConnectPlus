@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
@@ -17,6 +17,10 @@ from modules.foundation.service.hrms_integration_settings_service import (
     HrmsIntegrationSettingsService,
 )
 from modules.master_data.models.employee import MasterEmployee
+
+# Serve DB snapshot unless force_refresh / miss / TTL. ESS GET must not hit HRMS every time.
+LEAVE_CACHE_TTL = timedelta(minutes=15)
+PROFILE_CACHE_TTL = timedelta(hours=1)
 
 
 def _s(value: Any, limit: int | None = None) -> str:
@@ -167,6 +171,13 @@ class HrmsUserProfileService:
         self._db = db
         self._remote = HrmsIntegrationSettingsService(db)
 
+    @staticmethod
+    def _is_stale(fetched_at: datetime | None, ttl: timedelta, *, now: datetime) -> bool:
+        if fetched_at is None:
+            return True
+        ts = fetched_at if fetched_at.tzinfo else fetched_at.replace(tzinfo=timezone.utc)
+        return (now - ts) > ttl
+
     def get_for_user(
         self,
         *,
@@ -182,35 +193,41 @@ class HrmsUserProfileService:
             raise AppException("This user is not linked to an HRMS employee code")
 
         row = self._get_row(tenant_id, user_id)
-        if force_refresh or row is None:
-            remote_id, data = self._remote.find_employee_by_code(tenant_id, code)
-            if data is None:
-                if row is None:
-                    raise NotFoundException(f"Employee {code} not found on remote HRMS")
-                # Keep saved profile; still try leave from stale cache if remote miss.
-                leave_refreshed = False
-            else:
-                row = self._upsert_row(
-                    tenant_id=tenant_id,
-                    user_id=user_id,
-                    employee_id=employee.id if employee else None,
-                    remote_id=remote_id,
-                    data=data,
-                    actor_user_id=actor_user_id,
-                    update_leave=True,
-                )
-                leave_refreshed = True
-        else:
-            # Always refresh leave balances from remote.
-            remote_id, data = self._remote.find_employee_by_code(tenant_id, code)
-            if data is None:
-                leave_refreshed = False
-            else:
-                self._apply_leave(row, data, actor_user_id=actor_user_id)
-                if remote_id and not row.remote_id:
-                    row.remote_id = remote_id
-                leave_refreshed = True
-                self._db.flush()
+        now = datetime.now(timezone.utc)
+        need_full = force_refresh or row is None or self._is_stale(
+            row.profile_fetched_at if row else None, PROFILE_CACHE_TTL, now=now
+        )
+        need_leave = force_refresh or row is None or self._is_stale(
+            row.leave_fetched_at if row else None, LEAVE_CACHE_TTL, now=now
+        )
+
+        # Cache hit: serve ERP DB snapshot — no remote HRMS round-trip.
+        if row is not None and not need_full and not need_leave:
+            return self._to_view(row, leave_refreshed=False)
+
+        remote_id, data = self._remote.find_employee_by_code(tenant_id, code)
+        leave_refreshed = False
+        if data is None:
+            if row is None:
+                raise NotFoundException(f"Employee {code} not found on remote HRMS")
+            # Keep saved profile/leave when remote miss.
+        elif need_full or row is None:
+            row = self._upsert_row(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                employee_id=employee.id if employee else None,
+                remote_id=remote_id,
+                data=data,
+                actor_user_id=actor_user_id,
+                update_leave=True,
+            )
+            leave_refreshed = True
+        elif need_leave:
+            self._apply_leave(row, data, actor_user_id=actor_user_id, now=now)
+            if remote_id and not row.remote_id:
+                row.remote_id = remote_id
+            leave_refreshed = True
+            self._db.flush()
 
         assert row is not None
         return self._to_view(row, leave_refreshed=leave_refreshed)

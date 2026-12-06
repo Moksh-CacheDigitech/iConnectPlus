@@ -3,6 +3,14 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { SubHeader } from "@/components/AppHeader";
 import { Button, Card, ErrorBox, Screen, TextField } from "@/components/ui";
+import { useAuth } from "@/context/auth-context";
+import {
+  getCorrectionsSnapshot,
+  invalidateEssScopes,
+  markEssScopeWarm,
+  setCorrectionsSnapshot,
+  shouldSkipEssRefetch,
+} from "@/lib/ess-snapshot-cache";
 import { ApiClientError } from "@/services/api-client";
 import { essService } from "@/services/ess-service";
 import type { EssAttendance } from "@/types/api";
@@ -16,6 +24,8 @@ import {
 type CorrectionField = "check_in" | "check_out";
 
 export default function CorrectionScreen() {
+  const { me } = useAuth();
+  const employeeId = me?.employee_id;
   const params = useLocalSearchParams<{ date?: string }>();
   const [rows, setRows] = useState<EssAttendance[]>([]);
   const [selectedDate, setSelectedDate] = useState(
@@ -28,19 +38,48 @@ export default function CorrectionScreen() {
   const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const refresh = useCallback(async () => {
+    const att = await essService.attendance();
+    const next = att.data ?? [];
+    setRows(next);
+    if (employeeId) {
+      await setCorrectionsSnapshot(employeeId, { attendance: next });
+      markEssScopeWarm("corrections", employeeId);
+    }
+  }, [employeeId]);
+
   useFocusEffect(
     useCallback(() => {
-      essService
-        .attendance()
-        .then((att) => setRows(att.data ?? []))
-        .catch((err) =>
-          setError(
-            err instanceof ApiClientError
-              ? err.message
-              : "Failed to load attendance",
-          ),
-        );
-    }, []),
+      let cancelled = false;
+      void (async () => {
+        let savedAt: string | undefined;
+        if (employeeId) {
+          const cached = await getCorrectionsSnapshot(employeeId);
+          if (!cancelled && cached) {
+            setRows(cached.attendance);
+            savedAt = cached.savedAt;
+          }
+          if (shouldSkipEssRefetch("corrections", employeeId, savedAt)) {
+            return;
+          }
+        }
+        try {
+          if (!cancelled) await refresh();
+          if (!cancelled) setError(null);
+        } catch (err) {
+          if (!cancelled) {
+            setError(
+              err instanceof ApiClientError
+                ? err.message
+                : "Failed to load attendance",
+            );
+          }
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }, [employeeId, refresh]),
   );
 
   const target = useMemo(
@@ -76,6 +115,9 @@ export default function CorrectionScreen() {
       });
       setMessage("Correction submitted for approval");
       setReason("");
+      if (employeeId) {
+        invalidateEssScopes(employeeId, ["corrections", "attendance", "home"]);
+      }
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Submit failed");
     } finally {

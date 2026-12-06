@@ -69,6 +69,7 @@ class EssStoryService:
     def _profile_photo_map(
         self, employee_ids: set[UUID]
     ) -> dict[UUID, datetime | None]:
+        """iConnect+ social avatar timestamps (never attendance selfie)."""
         if not employee_ids:
             return {}
         from sqlalchemy import select
@@ -79,13 +80,13 @@ class EssStoryService:
             select(HrEmployeeProfile).where(
                 HrEmployeeProfile.employee_id.in_(tuple(employee_ids)),
                 HrEmployeeProfile.is_deleted.is_(False),
-                HrEmployeeProfile.profile_photo_storage_uri.is_not(None),
+                HrEmployeeProfile.social_photo_storage_uri.is_not(None),
             )
         ).all()
         return {
-            row.employee_id: getattr(row, "profile_photo_updated_at", None)
+            row.employee_id: getattr(row, "social_photo_updated_at", None)
             for row in rows
-            if getattr(row, "profile_photo_storage_uri", None)
+            if getattr(row, "social_photo_storage_uri", None)
         }
 
     def _overlays(self, story: HrEssStory) -> list[EssStoryOverlay]:

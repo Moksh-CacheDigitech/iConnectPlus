@@ -222,7 +222,14 @@ class EssService:
         pending_policy_count = self._compliance().pending_policy_count(ctx)
         is_ess_admin = ess_role == "admin"
 
+        from modules.organization.models.company import OrgCompany
         from modules.organization.models.hierarchy import OrgDepartment
+
+        company_name: str | None = None
+        if emp.company_id:
+            company = self._db.get(OrgCompany, emp.company_id)
+            if company and not getattr(company, "is_deleted", False):
+                company_name = getattr(company, "company_name", None)
 
         department_name: str | None = None
         if emp.department_id:
@@ -244,6 +251,10 @@ class EssService:
         photo_updated = (
             getattr(profile, "profile_photo_updated_at", None) if profile else None
         )
+        social_uri = getattr(profile, "social_photo_storage_uri", None) if profile else None
+        social_updated = (
+            getattr(profile, "social_photo_updated_at", None) if profile else None
+        )
 
         return EssMeResponse(
             employee_id=emp.id,
@@ -259,6 +270,7 @@ class EssService:
             date_of_joining=emp.date_of_joining,
             status=emp.status,
             display_name=f"{emp.first_name} {emp.last_name}".strip(),
+            company_name=company_name,
             department_name=department_name,
             manager_name=manager_name,
             date_of_birth=getattr(emp, "date_of_birth", None),
@@ -273,6 +285,8 @@ class EssService:
             admin_use_web_portal=is_ess_admin,
             has_profile_photo=bool(photo_uri),
             profile_photo_updated_at=photo_updated,
+            has_social_photo=bool(social_uri),
+            social_photo_updated_at=social_updated,
         )
 
     def update_me(self, ctx: TenantContext, *, mobile: str | None = None) -> EssMeResponse:
@@ -583,10 +597,61 @@ class EssService:
             content_type=getattr(profile, "profile_photo_content_type", None),
         )
 
+    def upload_social_photo(
+        self,
+        ctx: TenantContext,
+        *,
+        image_base64: str,
+        file_name: str | None = None,
+    ) -> EssMeResponse:
+        """Save iConnect+ social avatar (gallery/camera). Not used for attendance."""
+        from modules.ess.face_utils import _decode_image_bytes
+        from modules.ess.profile_photo_storage import save_social_photo_bytes
+
+        emp = self.resolve_employee(ctx)
+        profile = self._profile_orm(ctx, emp)
+        try:
+            raw = _decode_image_bytes(image_base64)
+        except ValueError as exc:
+            raise AppException(str(exc)) from exc
+
+        name = (file_name or "avatar.jpg").strip() or "avatar.jpg"
+        if "." not in name:
+            name = f"{name}.jpg"
+
+        uri, content_type, _size = save_social_photo_bytes(
+            company_id=emp.company_id,
+            employee_id=emp.id,
+            file_name=name,
+            raw=raw,
+        )
+        now = datetime.now(timezone.utc)
+        self._profiles.update(
+            ctx,
+            profile.id,
+            social_photo_storage_uri=uri,
+            social_photo_content_type=content_type,
+            social_photo_updated_at=now,
+        )
+        return self.get_me(ctx)
+
+    def resolve_social_photo_download(self, ctx: TenantContext):
+        from modules.ess.profile_photo_storage import load_profile_photo_download
+
+        emp = self.resolve_employee(ctx)
+        profile = self._profile_orm(ctx, emp)
+        uri = getattr(profile, "social_photo_storage_uri", None)
+        if not uri:
+            raise NotFoundException("Social photo not found")
+        return load_profile_photo_download(
+            uri,
+            content_type=getattr(profile, "social_photo_content_type", None),
+        )
+
     def resolve_colleague_profile_photo_download(
         self, ctx: TenantContext, employee_id: UUID
     ):
-        """Same-company ESS selfie — visible on iConnect+ profiles / feed avatars."""
+        """Same-company iConnect+ social avatar (never attendance selfie)."""
         from sqlalchemy import select
 
         from modules.ess.profile_photo_storage import load_profile_photo_download
@@ -608,12 +673,12 @@ class EssService:
                 HrEmployeeProfile.is_deleted.is_(False),
             )
         )
-        uri = getattr(profile, "profile_photo_storage_uri", None) if profile else None
+        uri = getattr(profile, "social_photo_storage_uri", None) if profile else None
         if not uri:
             raise NotFoundException("Profile photo not found")
         return load_profile_photo_download(
             uri,
-            content_type=getattr(profile, "profile_photo_content_type", None),
+            content_type=getattr(profile, "social_photo_content_type", None),
         )
 
     def get_hrms_profile(self, ctx: TenantContext, *, refresh: bool = False) -> HrmsUserProfileResponse:
@@ -705,19 +770,20 @@ class EssService:
         return result
 
     def attendance_summary(self, ctx: TenantContext, *, month: str):
+        from calendar import monthrange
+
         from modules.ess.schemas import EssAttendanceSummaryResponse
 
-        emp = self.resolve_employee(ctx)
         year_s, mon_s = month.split("-", 1)
         year, mon = int(year_s), int(mon_s)
-        rows = self.list_attendance(ctx)
+        from_date = date(year, mon, 1)
+        to_date = date(year, mon, monthrange(year, mon)[1])
+        rows = self.list_attendance(ctx, from_date=from_date, to_date=to_date)
         present = late = wfh = 0
         ot_minutes = 0
         for row in rows:
-            if row.attendance_date.year != year or row.attendance_date.month != mon:
-                continue
             st = (row.attendance_status or "").lower()
-            if st in {"present", "late", "on_duty", "half_day"} or row.check_in_at:
+            if st in {"present", "late", "on_duty", "half_day", "checked_in"} or row.check_in_at:
                 present += 1
             if st == "late" or (row.late_minutes or 0) > 0:
                 late += 1
@@ -1044,7 +1110,7 @@ class EssService:
         self, shift, local_now: datetime, *, ctx: TenantContext | None = None, company_id: UUID | None = None
     ) -> dict:
         if shift is None:
-            return {"attendance_status": "present", "shift_id": None, "late_minutes": None}
+            return {"attendance_status": "checked_in", "shift_id": None, "late_minutes": None}
         start, _ = self._shift_window(shift, local_now.date(), local_now.tzinfo)  # type: ignore[arg-type]
         grace = int(shift.grace_minutes or 0)
         if ctx is not None and company_id is not None:
@@ -1070,7 +1136,7 @@ class EssService:
                 "late_minutes": late_minutes,
             }
         return {
-            "attendance_status": "present",
+            "attendance_status": "checked_in",
             "shift_id": shift.id,
             "late_minutes": 0,
         }

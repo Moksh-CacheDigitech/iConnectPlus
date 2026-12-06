@@ -20,7 +20,7 @@ import {
   type IconProps,
 } from "@/components/icons";
 import { colors } from "@/theme/colors";
-import { elevation } from "@/theme/elevation";
+import { NAV_HEIGHT } from "@/theme/tokens";
 
 /** RN-web does not export useReducedMotion — match media safely. */
 function usePrefersReducedMotion(): boolean {
@@ -68,11 +68,13 @@ const LABELS: Record<string, string> = {
 
 const ACTIVE = colors.primary;
 const IDLE = "rgba(90,100,120,0.55)";
-const PILL_PAD_X = 6;
+const TRACK_PAD_X = 4;
 const INDICATOR_INSET = 4;
 
 /**
- * Floating pill dock — equal-width slots + translateX indicator (native driver).
+ * Edge-to-edge sticky bottom tab bar (not a floating pill).
+ * Absolutely positioned; scenes use tabClearance padding so content is never
+ * covered. tabBarStyle.height=0 avoids an empty RN spacer above the bar.
  */
 export function BottomNav({
   state,
@@ -102,12 +104,12 @@ export function BottomNav({
   );
   const slotCount = Math.max(1, visibleRoutes.length);
   const slotWidth =
-    trackWidth > 0 ? (trackWidth - PILL_PAD_X * 2) / slotCount : 0;
+    trackWidth > 0 ? (trackWidth - TRACK_PAD_X * 2) / slotCount : 0;
   const indicatorWidth = Math.max(0, slotWidth - INDICATOR_INSET * 2);
 
   useEffect(() => {
     if (slotWidth <= 0) return;
-    const target = PILL_PAD_X + activeIndex * slotWidth + INDICATOR_INSET;
+    const target = TRACK_PAD_X + activeIndex * slotWidth + INDICATOR_INSET;
     if (reduceMotion) {
       indicatorX.setValue(target);
       settledIndex.current = activeIndex;
@@ -144,11 +146,11 @@ export function BottomNav({
       pointerEvents="box-none"
       style={[
         styles.wrap,
-        { paddingBottom: Math.max(12, insets.bottom || 12) },
+        { paddingBottom: Math.max(0, insets.bottom) },
       ]}
     >
       <View
-        style={styles.pill}
+        style={styles.track}
         accessibilityRole="tablist"
         onLayout={onTrackLayout}
       >
@@ -212,41 +214,26 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    backgroundColor: "transparent",
+    width: "100%",
+    backgroundColor: colors.surfaceLowest,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(200,206,220,0.85)",
     zIndex: 50,
   },
-  pill: {
+  track: {
     position: "relative",
     flexDirection: "row",
     alignItems: "center",
     width: "100%",
-    maxWidth: 420,
-    height: 58,
-    paddingHorizontal: PILL_PAD_X,
-    borderRadius: 999,
-    backgroundColor: colors.surfaceLowest,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(200,206,220,0.7)",
-    overflow: "hidden",
-    ...elevation("nav"),
-    ...Platform.select({
-      web: {
-        backdropFilter: "blur(20px)",
-        WebkitBackdropFilter: "blur(20px)",
-        backgroundColor: "rgba(255,255,255,0.92)",
-      } as object,
-      default: {},
-    }),
+    height: NAV_HEIGHT,
+    paddingHorizontal: TRACK_PAD_X,
   },
   indicator: {
     position: "absolute",
     top: INDICATOR_INSET,
     bottom: INDICATOR_INSET,
     left: 0,
-    borderRadius: 999,
+    borderRadius: 14,
     backgroundColor: colors.primaryMuted,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "rgba(11,87,208,0.14)",
@@ -262,7 +249,7 @@ const styles = StyleSheet.create({
       web: {
         cursor: "pointer",
         transitionProperty: "opacity",
-        transitionDuration: "120ms",
+        transitionDuration: "150ms",
       } as object,
       default: {},
     }),
