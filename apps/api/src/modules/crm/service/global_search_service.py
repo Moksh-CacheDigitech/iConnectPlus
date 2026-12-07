@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from database.session import SessionLocal
 from modules.crm.models.company import CrmCompany
 from modules.crm.models.contact import CrmContact
 from modules.crm.models.lead import CrmLead
@@ -71,20 +73,78 @@ class GlobalSearchService:
         if self._visibility.requires_creator_scope(ctx):
             creator_id = self._visibility.current_user_id(ctx)
 
-        companies = self._search_companies(ctx, cid, pattern, limit, creator_id)
-        # Account / vendor-style codes (account_number, customer_id_ext) — may overlap companies.
-        codes = self._search_codes(ctx, cid, pattern, limit, creator_id)
+        # One company scan → both company hits and account-code hits.
+        companies, codes = self._search_companies_and_codes(
+            ctx, cid, pattern, limit, creator_id
+        )
         company_ids = {UUID(str(c["id"])) for c in companies}
 
-        leads = self._search_leads(ctx, cid, pattern, limit, creator_id, company_ids)
-        opportunities = self._search_opportunities(
-            ctx, cid, pattern, limit, creator_id, company_ids
+        # Remaining entity searches run in parallel on dedicated sessions.
+        leads: list[dict] = []
+        opportunities: list[dict] = []
+        quotes: list[dict] = []
+        ovfs: list[dict] = []
+        contacts: list[dict] = []
+        products: list[dict] = []
+        oems: list[dict] = []
+
+        def _run(kind: str):
+            db = SessionLocal()
+            try:
+                svc = GlobalSearchService(db)
+                if kind == "leads":
+                    return kind, svc._search_leads(
+                        ctx, cid, pattern, limit, creator_id, company_ids
+                    )
+                if kind == "opportunities":
+                    return kind, svc._search_opportunities(
+                        ctx, cid, pattern, limit, creator_id, company_ids
+                    )
+                if kind == "quotes":
+                    return kind, svc._search_quotes(
+                        ctx, cid, pattern, limit, creator_id, company_ids
+                    )
+                if kind == "ovfs":
+                    return kind, svc._search_ovfs(
+                        ctx, cid, pattern, limit, creator_id, company_ids
+                    )
+                if kind == "contacts":
+                    return kind, svc._search_contacts(
+                        ctx, cid, pattern, limit, creator_id, company_ids
+                    )
+                if kind == "products":
+                    return kind, svc._search_products(ctx, cid, pattern, limit)
+                return kind, svc._search_oems(ctx, cid, pattern, limit)
+            finally:
+                db.close()
+
+        kinds = (
+            "leads",
+            "opportunities",
+            "quotes",
+            "ovfs",
+            "contacts",
+            "products",
+            "oems",
         )
-        quotes = self._search_quotes(ctx, cid, pattern, limit, creator_id, company_ids)
-        ovfs = self._search_ovfs(ctx, cid, pattern, limit, creator_id, company_ids)
-        contacts = self._search_contacts(ctx, cid, pattern, limit, creator_id, company_ids)
-        products = self._search_products(ctx, cid, pattern, limit)
-        oems = self._search_oems(ctx, cid, pattern, limit)
+        with ThreadPoolExecutor(max_workers=len(kinds)) as pool:
+            futures = [pool.submit(_run, kind) for kind in kinds]
+            for fut in as_completed(futures):
+                kind, rows = fut.result()
+                if kind == "leads":
+                    leads = rows
+                elif kind == "opportunities":
+                    opportunities = rows
+                elif kind == "quotes":
+                    quotes = rows
+                elif kind == "ovfs":
+                    ovfs = rows
+                elif kind == "contacts":
+                    contacts = rows
+                elif kind == "products":
+                    products = rows
+                else:
+                    oems = rows
 
         return {
             "query": q,
@@ -137,14 +197,15 @@ class GlobalSearchService:
                 out[emp.id] = name
         return out
 
-    def _search_companies(
+    def _search_companies_and_codes(
         self,
         ctx: TenantContext,
         company_id: UUID | None,
         pattern: str,
         limit: int,
         creator_id: UUID | None,
-    ) -> list[dict]:
+    ) -> tuple[list[dict], list[dict]]:
+        """Single company ILIKE scan; derive both company hits and code hits."""
         stmt = self._base(CrmCompany, ctx, company_id)
         stmt = self._maybe_creator(stmt, CrmCompany, creator_id)
         stmt = stmt.where(
@@ -162,7 +223,9 @@ class GlobalSearchService:
         owner_names = self._employee_names(
             ctx, {r.account_owner_id for r in rows if r.account_owner_id}
         )
-        out: list[dict] = []
+        needle = pattern.strip("%").lower()
+        companies: list[dict] = []
+        codes: list[dict] = []
         for r in rows:
             owner = owner_names.get(r.account_owner_id) if r.account_owner_id else None
 
@@ -172,7 +235,9 @@ class GlobalSearchService:
                     return None
                 return t
 
-            location = ", ".join(p for p in [_place(r.billing_city), _place(r.billing_state)] if p)
+            location = ", ".join(
+                p for p in [_place(r.billing_city), _place(r.billing_state)] if p
+            )
             subtitle_bits = [
                 r.account_number,
                 f"Owner: {owner}" if owner else None,
@@ -180,7 +245,7 @@ class GlobalSearchService:
                 location or None,
                 r.status,
             ]
-            out.append(
+            companies.append(
                 {
                     "id": str(r.id),
                     "kind": "company",
@@ -191,7 +256,9 @@ class GlobalSearchService:
                         "account_number": r.account_number,
                         "customer_id_ext": r.customer_id_ext,
                         "status": r.status,
-                        "account_owner_id": str(r.account_owner_id) if r.account_owner_id else None,
+                        "account_owner_id": str(r.account_owner_id)
+                        if r.account_owner_id
+                        else None,
                         "account_owner": owner,
                         "industry": r.industry,
                         "billing_city": r.billing_city,
@@ -203,67 +270,40 @@ class GlobalSearchService:
                     },
                 }
             )
-        return out
 
-    def _search_codes(
-        self,
-        ctx: TenantContext,
-        company_id: UUID | None,
-        pattern: str,
-        limit: int,
-        creator_id: UUID | None,
-    ) -> list[dict]:
-        """Vendor / account codes: match account_number or external customer id."""
-        stmt = self._base(CrmCompany, ctx, company_id)
-        stmt = self._maybe_creator(stmt, CrmCompany, creator_id)
-        stmt = stmt.where(
-            or_(
-                CrmCompany.account_number.ilike(_like(pattern), escape="\\"),
-                CrmCompany.customer_id_ext.ilike(_like(pattern), escape="\\"),
-            )
-        ).order_by(CrmCompany.account_number.asc()).limit(limit)
-        rows = list(self._db.scalars(stmt).all())
-        owner_names = self._employee_names(
-            ctx, {r.account_owner_id for r in rows if r.account_owner_id}
-        )
-        out: list[dict] = []
-        for r in rows:
             code = None
             code_label = None
-            if r.account_number and pattern.strip("%").lower() in (r.account_number or "").lower():
+            if r.account_number and needle in (r.account_number or "").lower():
                 code = r.account_number
                 code_label = "Account number"
-            elif r.customer_id_ext and pattern.strip("%").lower() in (r.customer_id_ext or "").lower():
+            elif r.customer_id_ext and needle in (r.customer_id_ext or "").lower():
                 code = r.customer_id_ext
                 code_label = "External ID"
-            else:
-                code = r.account_number or r.customer_id_ext
-                code_label = "Code"
-            owner = owner_names.get(r.account_owner_id) if r.account_owner_id else None
-            out.append(
-                {
-                    "id": f"code-{r.id}",
-                    "kind": "code",
-                    "title": code or r.customer_name,
-                    "subtitle": " · ".join(
-                        p
-                        for p in [
-                            code_label,
-                            r.customer_name,
-                            f"Owner: {owner}" if owner else None,
-                        ]
-                        if p
-                    ),
-                    "href": f"/crm/companies/{r.id}",
-                    "meta": {
-                        "account_number": r.account_number,
-                        "customer_id_ext": r.customer_id_ext,
-                        "company_id": str(r.id),
-                        "account_owner": owner,
-                    },
-                }
-            )
-        return out
+            if code and len(codes) < limit:
+                codes.append(
+                    {
+                        "id": f"code-{r.id}",
+                        "kind": "code",
+                        "title": code,
+                        "subtitle": " · ".join(
+                            p
+                            for p in [
+                                code_label,
+                                r.customer_name,
+                                f"Owner: {owner}" if owner else None,
+                            ]
+                            if p
+                        ),
+                        "href": f"/crm/companies/{r.id}",
+                        "meta": {
+                            "account_number": r.account_number,
+                            "customer_id_ext": r.customer_id_ext,
+                            "company_id": str(r.id),
+                            "account_owner": owner,
+                        },
+                    }
+                )
+        return companies, codes
 
     def _search_leads(
         self,

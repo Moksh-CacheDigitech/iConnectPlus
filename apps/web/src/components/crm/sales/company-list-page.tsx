@@ -34,7 +34,7 @@ import { canManageModuleUsers } from "@/lib/module-access";
 import { ApiClientError } from "@/services/api-client";
 import { safeEntityHref } from "@/lib/html";
 import {
-  listCompanies,
+  listCompaniesPaged,
   listCrmMemberOptions,
   requestCompanyAccess,
   type Company,
@@ -42,6 +42,9 @@ import {
 } from "@/services/sales-crm-service";
 
 type SortKey = CompanyListColumnId;
+
+const PAGE_SIZE = 100;
+const SEARCH_DEBOUNCE_MS = 250;
 
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "-";
@@ -55,32 +58,25 @@ function formatSource(source: string | null | undefined): string {
   return source.replaceAll("_", " ");
 }
 
+function useDebouncedValue(value: string, delayMs: number): string {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const handle = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(handle);
+  }, [value, delayMs]);
+  return debounced;
+}
+
 function useCompanyTable(rows: Company[], ownerLabelById: Map<string, string>) {
   const { settings } = useCrmSettingsEffective();
   const [visibleColumns, setVisibleColumns, columnKeys] = useCompanyListVisibleColumns();
   const { sortBy, sortDir, onSort } = useTableSort<SortKey>("customer_name");
-  const [query, setQuery] = useState("");
 
   const columnOrder = useMemo(() => {
     const defs = companyTableColumnDefs(settings).map((c) => c.key);
     const keys = defs.length ? defs : columnKeys;
     return keys.filter((id) => visibleColumns.has(id));
   }, [settings, columnKeys, visibleColumns]);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter((r) => {
-      const owner = r.account_owner_id ? ownerLabelById.get(r.account_owner_id) ?? "" : "";
-      return (
-        r.customer_name.toLowerCase().includes(q) ||
-        (r.customer_email ?? "").toLowerCase().includes(q) ||
-        (r.phone ?? "").toLowerCase().includes(q) ||
-        owner.toLowerCase().includes(q) ||
-        formatSource(r.source).toLowerCase().includes(q)
-      );
-    });
-  }, [rows, query, ownerLabelById]);
 
   const sorted = useMemo(() => {
     const accessors: Record<string, (r: Company) => SortValue> = {
@@ -99,8 +95,8 @@ function useCompanyTable(rows: Company[], ownerLabelById: Map<string, string>) {
           String((r.custom_fields as Record<string, unknown> | undefined)?.[col] ?? "") as SortValue;
       }
     }
-    return sortRows(filtered, sortBy, sortDir, accessors);
-  }, [filtered, sortBy, sortDir, ownerLabelById, columnOrder]);
+    return sortRows(rows, sortBy, sortDir, accessors);
+  }, [rows, sortBy, sortDir, ownerLabelById, columnOrder]);
 
   return {
     settings,
@@ -108,8 +104,6 @@ function useCompanyTable(rows: Company[], ownerLabelById: Map<string, string>) {
     setVisibleColumns,
     columnKeys,
     columnOrder,
-    query,
-    setQuery,
     sortBy,
     sortDir,
     onSort,
@@ -123,6 +117,11 @@ function CompanyAccountsTable({
   ownerLabelById,
   loading,
   emptyMessage,
+  query,
+  onQueryChange,
+  hasMore,
+  loadingMore,
+  onLoadMore,
   showRequestAccess,
   requestingId,
   onRequestAccess,
@@ -132,6 +131,11 @@ function CompanyAccountsTable({
   ownerLabelById: Map<string, string>;
   loading: boolean;
   emptyMessage: string;
+  query: string;
+  onQueryChange: (value: string) => void;
+  hasMore: boolean;
+  loadingMore: boolean;
+  onLoadMore: () => void;
   showRequestAccess?: boolean;
   requestingId?: string | null;
   onRequestAccess?: (row: Company) => void;
@@ -142,8 +146,6 @@ function CompanyAccountsTable({
     setVisibleColumns,
     columnKeys,
     columnOrder,
-    query,
-    setQuery,
     sortBy,
     sortDir,
     onSort,
@@ -204,7 +206,7 @@ function CompanyAccountsTable({
         }
         search={{
           value: query,
-          onChange: setQuery,
+          onChange: onQueryChange,
           placeholder: "Search companies…",
         }}
       />
@@ -225,7 +227,7 @@ function CompanyAccountsTable({
                 />
               ))}
               {showRequestAccess ? (
-                <th className="px-4 py-2.5 text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                <th className="px-4 py-2.5 text-right text-xs font-medium text-muted-foreground">
                   Access
                 </th>
               ) : null}
@@ -283,6 +285,20 @@ function CompanyAccountsTable({
           </tbody>
         </table>
       </div>
+      {hasMore && !loading ? (
+        <div className="flex justify-center border-t border-border/60 px-4 py-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="cursor-pointer transition-opacity duration-200 hover:opacity-90"
+            disabled={loadingMore}
+            onClick={onLoadMore}
+          >
+            {loadingMore ? "Loading…" : "Load more"}
+          </Button>
+        </div>
+      ) : null}
     </CrmListPanel>
   );
 }
@@ -293,11 +309,19 @@ export function CompanyListPage() {
 
   const [myRows, setMyRows] = useState<Company[]>([]);
   const [allRows, setAllRows] = useState<Company[]>([]);
+  const [myHasMore, setMyHasMore] = useState(false);
+  const [allHasMore, setAllHasMore] = useState(false);
+  const [myPage, setMyPage] = useState(1);
+  const [allPage, setAllPage] = useState(1);
   const [employees, setEmployees] = useState<Option[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMoreMine, setLoadingMoreMine] = useState(false);
+  const [loadingMoreAll, setLoadingMoreAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [requestingId, setRequestingId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, SEARCH_DEBOUNCE_MS);
 
   const ownerLabelById = useMemo(() => {
     const map = new Map<string, string>();
@@ -315,25 +339,71 @@ export function CompanyListPage() {
     setError(null);
     try {
       const [mine, all, employeeOptions] = await Promise.all([
-        listCompanies("mine"),
-        listCompanies("all"),
+        listCompaniesPaged({ scope: "mine", q: debouncedQuery, page: 1, pageSize: PAGE_SIZE }),
+        listCompaniesPaged({ scope: "all", q: debouncedQuery, page: 1, pageSize: PAGE_SIZE }),
         listCrmMemberOptions().catch(() => [] as Option[]),
       ]);
-      setMyRows(mine);
-      setAllRows(all);
+      setMyRows(mine.rows);
+      setAllRows(all.rows);
+      setMyHasMore(mine.hasMore);
+      setAllHasMore(all.hasMore);
+      setMyPage(1);
+      setAllPage(1);
       setEmployees(employeeOptions);
     } catch (err) {
       setMyRows([]);
       setAllRows([]);
+      setMyHasMore(false);
+      setAllHasMore(false);
       setError(err instanceof ApiClientError ? err.message : "Failed to load companies");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [debouncedQuery]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function loadMoreMine() {
+    setLoadingMoreMine(true);
+    try {
+      const next = myPage + 1;
+      const page = await listCompaniesPaged({
+        scope: "mine",
+        q: debouncedQuery,
+        page: next,
+        pageSize: PAGE_SIZE,
+      });
+      setMyRows((prev) => [...prev, ...page.rows]);
+      setMyHasMore(page.hasMore);
+      setMyPage(next);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Failed to load more companies");
+    } finally {
+      setLoadingMoreMine(false);
+    }
+  }
+
+  async function loadMoreAll() {
+    setLoadingMoreAll(true);
+    try {
+      const next = allPage + 1;
+      const page = await listCompaniesPaged({
+        scope: "all",
+        q: debouncedQuery,
+        page: next,
+        pageSize: PAGE_SIZE,
+      });
+      setAllRows((prev) => [...prev, ...page.rows]);
+      setAllHasMore(page.hasMore);
+      setAllPage(next);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Failed to load more companies");
+    } finally {
+      setLoadingMoreAll(false);
+    }
+  }
 
   async function handleRequestAccess(row: Company) {
     setRequestingId(row.id);
@@ -373,6 +443,11 @@ export function CompanyListPage() {
           ownerLabelById={ownerLabelById}
           loading={loading}
           emptyMessage="No accounts in your access list yet. Request access below or create a company."
+          query={query}
+          onQueryChange={setQuery}
+          hasMore={myHasMore}
+          loadingMore={loadingMoreMine}
+          onLoadMore={() => void loadMoreMine()}
         />
 
         {!authLoading && !isCrmAdmin ? (
@@ -382,6 +457,11 @@ export function CompanyListPage() {
             ownerLabelById={ownerLabelById}
             loading={loading}
             emptyMessage="No other company accounts to request."
+            query={query}
+            onQueryChange={setQuery}
+            hasMore={allHasMore}
+            loadingMore={loadingMoreAll}
+            onLoadMore={() => void loadMoreAll()}
             showRequestAccess
             requestingId={requestingId}
             onRequestAccess={(row) => void handleRequestAccess(row)}

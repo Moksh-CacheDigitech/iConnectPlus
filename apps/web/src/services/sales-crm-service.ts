@@ -326,6 +326,25 @@ export async function listCompanies(scope: "mine" | "all" = "mine"): Promise<Com
   return listAllCrmPages<Company>(CRM_COMPANIES_API, { scope });
 }
 
+/** Single-page company directory fetch (list UIs — do not walk all Zoho-scale pages). */
+export async function listCompaniesPaged(params?: {
+  scope?: "mine" | "all";
+  q?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<{ rows: Company[]; hasMore: boolean; page: number }> {
+  const page = Math.max(1, params?.page ?? 1);
+  const pageSize = Math.min(200, Math.max(1, params?.pageSize ?? 100));
+  const res = await resourceService.list<Company>(CRM_COMPANIES_API, {
+    scope: params?.scope ?? "mine",
+    q: params?.q?.trim() || undefined,
+    page,
+    page_size: pageSize,
+  });
+  const rows = asArray(res.data);
+  return { rows, hasMore: rows.length >= pageSize, page };
+}
+
 export async function listCompanyAccess(companyAccountId: string): Promise<CompanyAccessGrant[]> {
   const res = await apiClient<CompanyAccessGrant[]>(
     `${CRM_COMPANIES_API}/${encodeURIComponent(companyAccountId)}/access`,
@@ -789,6 +808,31 @@ export async function listSalesLeads(companyAccountId?: string): Promise<SalesLe
   });
 }
 
+/** Single-page leads fetch for directory UIs (server `q` + DB pagination). */
+export async function listSalesLeadsPaged(params?: {
+  companyAccountId?: string;
+  q?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<{ rows: SalesLead[]; hasMore: boolean; page: number }> {
+  const page = Math.max(1, params?.page ?? 1);
+  const pageSize = Math.min(200, Math.max(1, params?.pageSize ?? 100));
+  const res = await resourceService.list<SalesLead>(CRM_LEADS_API, {
+    company_account_id: params?.companyAccountId,
+    q: params?.q?.trim() || undefined,
+    page,
+    page_size: pageSize,
+  });
+  const rows = asArray(res.data).filter((row) => {
+    if (params?.companyAccountId && row.company_account_id !== params.companyAccountId) {
+      return false;
+    }
+    if (row.blueprint_state === "converted" || row.converted_opportunity_id) return false;
+    return true;
+  });
+  return { rows, hasMore: asArray(res.data).length >= pageSize, page };
+}
+
 export async function getSalesLead(id: string): Promise<SalesLead> {
   return unwrap(await resourceService.get<SalesLead>(CRM_LEADS_API, id));
 }
@@ -930,6 +974,25 @@ export async function listOpportunities(params?: {
     return rows.filter((row) => row.company_account_id === params.company_account_id);
   }
   return rows;
+}
+
+/** Single-page opportunities fetch for directory UIs (server `q` + DB pagination). */
+export async function listOpportunitiesPaged(params?: {
+  company_account_id?: string;
+  q?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<{ rows: Opportunity[]; hasMore: boolean; page: number }> {
+  const page = Math.max(1, params?.page ?? 1);
+  const pageSize = Math.min(200, Math.max(1, params?.pageSize ?? 100));
+  const res = await resourceService.list<Opportunity>(CRM_OPPORTUNITIES_API, {
+    company_account_id: params?.company_account_id,
+    q: params?.q?.trim() || undefined,
+    page,
+    page_size: pageSize,
+  });
+  const rows = asArray(res.data);
+  return { rows, hasMore: rows.length >= pageSize, page };
 }
 
 export async function getOpportunity(id: string): Promise<Opportunity> {
@@ -2474,14 +2537,16 @@ export function prefetchCrmTab(href: string): void {
       prefetchQuiet(listMyJobs());
       return;
     case "/crm/companies":
+      prefetchQuiet(listCompaniesPaged({ scope: "mine", page: 1, pageSize: 100 }));
+      return;
     case "/crm/kyc-account-mapping":
       prefetchQuiet(listCompanies());
       return;
     case "/crm/leads":
-      prefetchQuiet(listSalesLeads());
+      prefetchQuiet(listSalesLeadsPaged({ page: 1, pageSize: 100 }));
       return;
     case "/crm/opportunities":
-      prefetchQuiet(listOpportunities());
+      prefetchQuiet(listOpportunitiesPaged({ page: 1, pageSize: 100 }));
       return;
     case "/crm/oem-quotes":
       prefetchQuiet(listAttachmentsByCategory("oem_quote"));

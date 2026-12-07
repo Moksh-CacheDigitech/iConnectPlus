@@ -40,6 +40,7 @@ def list_companies(
     pagination: Annotated[PaginationParams, Depends(get_pagination)],
     company_id: UUID | None = None,
     scope: Annotated[Literal["mine", "all"], Query()] = "mine",
+    q: Annotated[str | None, Query(description="Search name/email/phone/account code")] = None,
 ):
     # Paginate in the service/repo before access annotation so directory browse
     # does not heal/annotate thousands of rows on every page request.
@@ -47,6 +48,7 @@ def list_companies(
         ctx,
         company_id,
         scope=scope,
+        q=q,
         offset=pagination.offset,
         limit=pagination.page_size,
     )

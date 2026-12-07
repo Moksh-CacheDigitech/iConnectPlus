@@ -137,6 +137,10 @@ class LeadService:
         ctx: TenantContext,
         company_id: UUID | None = None,
         company_account_id: UUID | None = None,
+        *,
+        q: str | None = None,
+        offset: int | None = None,
+        limit: int | None = None,
     ):
         cid = self._scope.resolve_list_company_id(ctx, company_id)
         created_by: UUID | None = None
@@ -144,41 +148,16 @@ class LeadService:
             created_by = self._visibility.current_user_id(ctx)
             if created_by is None:
                 return []
-        rows = self._repo.list_leads(
-            ctx, cid, company_account_id, created_by=created_by
+        # List stays read-only/fast. Convert heal belongs on get/convert/jobs, not directory browse.
+        return self._repo.list_leads(
+            ctx,
+            cid,
+            company_account_id,
+            created_by=created_by,
+            q=q,
+            offset=offset,
+            limit=limit,
         )
-        # Convert any open sales leads that already have required BOQ/SOW attached
-        # (covers cases where My Jobs finished before auto-convert was deployed).
-        convert_ids: list[UUID] = []
-        for lead in rows:
-            if lead.company_account_id is None or lead.blueprint_state != "open":
-                continue
-            # Heal orphan opportunities first (partial convert left lead open).
-            if self._find_existing_convert_opportunity(lead) is not None:
-                convert_ids.append(lead.id)
-                continue
-            if (
-                self._presales_call_ready(lead)
-                and (bool(lead.requires_boq) or bool(lead.requires_sow))
-                and not self._lead_docs_pending(lead)
-            ):
-                convert_ids.append(lead.id)
-        converted_ids: set[UUID] = set()
-        for lead_id in convert_ids:
-            try:
-                # convert() itself heals existing opps; maybe_auto_convert covers docs-ready.
-                self.convert(ctx, lead_id)
-                converted_ids.add(lead_id)
-            except Exception:
-                # Failed convert must not poison this request's session.
-                self._db.rollback()
-                continue
-        if converted_ids:
-            rows = self._repo.list_leads(
-                ctx, cid, company_account_id, created_by=created_by
-            )
-            rows = [lead for lead in rows if lead.id not in converted_ids]
-        return rows
 
     def get(self, ctx: TenantContext, lead_id: UUID) -> CrmLead:
         row = self._repo.get(ctx, lead_id)
