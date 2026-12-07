@@ -143,17 +143,33 @@ class LeadService:
         limit: int | None = None,
     ):
         cid = self._scope.resolve_list_company_id(ctx, company_id)
+        # List stays read-only/fast. Convert heal belongs on get/convert/jobs, not directory browse.
+        # Inside an accessible sales account: full account data (owner / grant / CSR parity).
+        if company_account_id is not None and not self._visibility.is_admin(ctx):
+            if not self._visibility.can_access_company_account_id(ctx, company_account_id):
+                return []
+            return self._repo.list_leads(
+                ctx,
+                cid,
+                company_account_id,
+                q=q,
+                offset=offset,
+                limit=limit,
+            )
+
         created_by: UUID | None = None
+        accessible_account_ids: list[UUID] | None = None
         if self._visibility.requires_creator_scope(ctx):
             created_by = self._visibility.current_user_id(ctx)
             if created_by is None:
                 return []
-        # List stays read-only/fast. Convert heal belongs on get/convert/jobs, not directory browse.
+            accessible_account_ids = self._visibility.company_account_ids_for_user(ctx, cid) or []
         return self._repo.list_leads(
             ctx,
             cid,
             company_account_id,
             created_by=created_by,
+            accessible_account_ids=accessible_account_ids,
             q=q,
             offset=offset,
             limit=limit,
@@ -174,7 +190,7 @@ class LeadService:
             return None
 
     def _ensure_lead_owner_or_admin(self, ctx: TenantContext, lead: CrmLead) -> None:
-        """Backward-compatible alias - visibility is creator-based for non-admins."""
+        """Backward-compatible alias - account access (owner/grant) or creator."""
         self._visibility.ensure_lead_access(ctx, lead)
     def _ensure_display_snapshot(self, ctx: TenantContext, lead: CrmLead) -> None:
         """Backfill blank address/entity fields from the linked company account."""

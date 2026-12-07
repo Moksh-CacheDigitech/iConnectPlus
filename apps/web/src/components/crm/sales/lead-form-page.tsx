@@ -741,24 +741,34 @@ export function LeadFormPage({
         resolvedSaleType === "sell_to"
           ? accountName
           : (form.end_customer_name || "").trim();
+      const emptyToNull = (value: unknown): string | null => {
+        if (value == null) return null;
+        const text = String(value).trim();
+        return text ? text : null;
+      };
       const payload = {
         ...leadBody,
         ...oemFields,
         ...distributorFields,
         assign_to_id: null,
         assigned_date: null,
-        partner_names: isMultiTierSource ? form.partner_names?.trim() || null : null,
-        marketing_event_id: isEventSource ? form.marketing_event_id || null : null,
+        partner_names: isMultiTierSource ? emptyToNull(form.partner_names) : null,
+        marketing_event_id: isEventSource ? emptyToNull(form.marketing_event_id) : null,
         deal_type: formatLeadSourcingChannels(sourcingChannels, selectedProductTypes),
         expected_amount: form.expected_amount ? Number(form.expected_amount) : null,
         committed_amount:
           isEdit && existingLead?.committed_amount != null
             ? Number(existingLead.committed_amount)
             : null,
-        expected_closure_date: form.expected_closure_date || null,
+        expected_closure_date: emptyToNull(form.expected_closure_date),
         sale_type: resolvedSaleType || null,
-        end_customer_name: endCustomerName || null,
-        presales_owner_id: form.presales_owner_id?.trim() || null,
+        end_customer_name: emptyToNull(endCustomerName),
+        presales_owner_id: emptyToNull(form.presales_owner_id),
+        portal_link: emptyToNull(form.portal_link),
+        sub_product: emptyToNull(form.sub_product),
+        sub_product_other: emptyToNull(form.sub_product_other),
+        salutation: emptyToNull(form.salutation),
+        notes: emptyToNull(form.notes),
         requires_boq: Boolean(form.requires_boq) && !isCloudProduct,
         requires_sow: selectedProductTypes.includes("Services"),
         distributor_department: null,

@@ -80,6 +80,18 @@ class OpportunityService:
         limit: int | None = None,
     ):
         cid = self._scope.resolve_list_company_id(ctx, company_id)
+        # Inside an accessible sales account: full account data (owner / grant / CSR parity).
+        if company_account_id is not None and not self._visibility.is_admin(ctx):
+            if not self._visibility.can_access_company_account_id(ctx, company_account_id):
+                return []
+            return self._repo.list_opportunities(
+                ctx,
+                cid,
+                company_account_id=company_account_id,
+                q=q,
+                offset=offset,
+                limit=limit,
+            )
         allowed_ids = self._visibility.filter_opportunity_ids_for_user(ctx, cid)
         return self._repo.list_opportunities(
             ctx,

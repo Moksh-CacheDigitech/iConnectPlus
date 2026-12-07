@@ -132,7 +132,57 @@ class ApprovalTaskService:
                 key=lambda row: row.created_at or utcnow(),
                 reverse=True,
             )
+        rows = self._heal_stale_company_access_tasks(ctx, rows)
         return self._unique_open_tasks(rows, preferred_user_id=ctx.user_id)
+
+    def cancel_open_for_entity(
+        self,
+        ctx: TenantContext,
+        *,
+        entity_type: str,
+        entity_id: UUID,
+        action: str | None = None,
+    ) -> None:
+        """Cancel every open My Jobs row for an entity (tenant-wide)."""
+        self._repo.cancel_pending_siblings(
+            ctx,
+            entity_type,
+            entity_id,
+            action,
+            except_id=None,
+            tenant_wide=True,
+        )
+
+    def _heal_stale_company_access_tasks(
+        self,
+        ctx: TenantContext,
+        rows: list[CrmApprovalTask],
+    ) -> list[CrmApprovalTask]:
+        """Drop/cancel company-access jobs whose request is already decided."""
+        access_rows = [
+            row
+            for row in rows
+            if row.entity_type == "company_access_request" and row.status == "pending"
+        ]
+        if not access_rows:
+            return rows
+
+        from modules.crm.repository.company_access_repository import CompanyAccessRepository
+
+        statuses = CompanyAccessRepository(self._db).list_request_statuses(
+            ctx, [row.entity_id for row in access_rows]
+        )
+        stale_ids: set[UUID] = set()
+        for row in access_rows:
+            status = statuses.get(row.entity_id)
+            if status is None or status != "pending":
+                stale_ids.add(row.id)
+                row.status = "cancelled"
+                row.updated_at = utcnow()
+                row.updated_by = ctx.user_id
+        if stale_ids:
+            self._db.flush()
+        return [row for row in rows if row.id not in stale_ids]
 
     @staticmethod
     def _unique_open_tasks(
@@ -400,6 +450,9 @@ class ApprovalTaskService:
                 raise ConflictException("A file upload is required to complete this attachment task")
 
         is_admin = self._is_crm_admin(ctx)
+        # Company-access fan-out spans every CRM/ERP admin; always clear siblings
+        # tenant-wide so a decided request cannot leave ghost Approve rows.
+        sibling_tenant_wide = is_admin or task.entity_type == "company_access_request"
         # Apply blueprint / side effects while the task is still pending so a
         # failure (e.g. service PO spawn) does not leave My Jobs "approved"
         # while the opportunity stays locked.
@@ -425,7 +478,7 @@ class ApprovalTaskService:
             task.entity_id,
             task.action,
             except_id=task.id,
-            tenant_wide=is_admin,
+            tenant_wide=sibling_tenant_wide,
         )
 
         task = self._repo.update(

@@ -202,21 +202,52 @@ class CompanyService:
         # ``lead_fields`` typically comes from a Pydantic ``model_dump()`` so
         # missing values arrive as explicit ``None`` keys - use ``or``
         # fallbacks (not ``setdefault``) so company defaults still apply.
-        lead_fields["first_name"] = lead_fields.get("first_name") or account.first_name or account.customer_name
-        lead_fields["last_name"] = lead_fields.get("last_name") or account.last_name
-        lead_fields["designation"] = lead_fields.get("designation") or account.role
-        lead_fields["company_name"] = account.customer_name
-        lead_fields["email"] = lead_fields.get("email") or account.customer_email
-        lead_fields["mobile"] = lead_fields.get("mobile") or account.phone or ""
-        lead_fields["industry"] = lead_fields.get("industry") or account.industry
-        lead_fields["street"] = lead_fields.get("street") or account.billing_street
-        lead_fields["city"] = lead_fields.get("city") or account.billing_city
-        lead_fields["state"] = lead_fields.get("state") or account.billing_state
-        lead_fields["zip"] = lead_fields.get("zip") or account.billing_code
-        lead_fields["country"] = lead_fields.get("country") or account.billing_country
-        lead_fields["entity_name"] = lead_fields.get("entity_name") or account.customer_name
-        lead_fields["entity_email"] = lead_fields.get("entity_email") or account.customer_email
-        lead_fields["entity_contact"] = lead_fields.get("entity_contact") or account.phone
+        # Clip to crm_lead varchar limits — Zoho-imported account names/roles can
+        # exceed first_name(100) / designation(100) and otherwise raise DataError.
+        def _clip(value: object | None, limit: int) -> str | None:
+            if value is None:
+                return None
+            text = str(value).strip()
+            if not text:
+                return None
+            return text if len(text) <= limit else text[:limit]
+
+        lead_fields["first_name"] = _clip(
+            lead_fields.get("first_name") or account.first_name or account.customer_name,
+            100,
+        ) or "Unknown"
+        lead_fields["last_name"] = _clip(lead_fields.get("last_name") or account.last_name, 100)
+        lead_fields["designation"] = _clip(lead_fields.get("designation") or account.role, 100) or "Other"
+        lead_fields["company_name"] = _clip(account.customer_name, 255)
+        lead_fields["email"] = _clip(lead_fields.get("email") or account.customer_email, 255)
+        lead_fields["mobile"] = _clip(lead_fields.get("mobile") or account.phone, 50) or ""
+        lead_fields["industry"] = _clip(lead_fields.get("industry") or account.industry, 100)
+        lead_fields["street"] = _clip(lead_fields.get("street") or account.billing_street, 255)
+        lead_fields["city"] = _clip(lead_fields.get("city") or account.billing_city, 100)
+        lead_fields["state"] = _clip(lead_fields.get("state") or account.billing_state, 100)
+        lead_fields["zip"] = _clip(lead_fields.get("zip") or account.billing_code, 30)
+        lead_fields["country"] = _clip(lead_fields.get("country") or account.billing_country, 100)
+        lead_fields["entity_name"] = _clip(
+            lead_fields.get("entity_name") or account.customer_name, 255
+        )
+        lead_fields["entity_email"] = _clip(
+            lead_fields.get("entity_email") or account.customer_email, 255
+        )
+        lead_fields["entity_contact"] = _clip(
+            lead_fields.get("entity_contact") or account.phone, 100
+        )
+        if lead_fields.get("portal_link") in (None, ""):
+            lead_fields["portal_link"] = _clip(getattr(account, "website", None), 500)
+        else:
+            lead_fields["portal_link"] = _clip(lead_fields.get("portal_link"), 500)
+        lead_fields["entity_gst"] = _clip(lead_fields.get("entity_gst"), 30)
+        lead_fields["sub_product"] = _clip(lead_fields.get("sub_product"), 100)
+        lead_fields["sub_product_other"] = _clip(lead_fields.get("sub_product_other"), 100)
+        lead_fields["requirement_type"] = _clip(lead_fields.get("requirement_type"), 100)
+        lead_fields["purchase_model"] = _clip(lead_fields.get("purchase_model"), 100)
+        lead_fields["project_title"] = _clip(lead_fields.get("project_title"), 255)
+        lead_fields["end_customer_name"] = _clip(lead_fields.get("end_customer_name"), 255)
+        lead_fields["sale_type"] = _clip(lead_fields.get("sale_type"), 30)
         if not lead_fields.get("partner_names") and account.source in ("multi_tier", "partner"):
             lead_fields["partner_names"] = account.partner_names
         if not lead_fields.get("marketing_event_id") and account.source == "event":

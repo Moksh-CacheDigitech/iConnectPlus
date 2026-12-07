@@ -1,7 +1,14 @@
-"""CRM record visibility - non-admins only see records they created (and downstream).
+"""CRM record visibility.
 
-Admins / ERP admins see everything. Assignees with a pending My Jobs approval
-on an entity may read that entity even if they did not create it.
+Admins / ERP admins see everything.
+
+Non-admins:
+- May open a sales account they created, own (account_owner), were granted, or
+  already work on (created a lead/opp under it).
+- Inside an accessible sales account they see the same records as the owner
+  (leads, opportunities, and downstream quotes/OVFs), not only rows they created.
+- Outside those accounts they still only see records they created (plus pending
+  My Jobs assignments).
 """
 
 from __future__ import annotations
@@ -23,6 +30,8 @@ from modules.crm.models import (
 )
 from modules.crm.service.crm_module_admin import CrmModuleAdminService
 from modules.foundation.domain.value_objects import TenantContext
+from modules.foundation.models.security import SecUser
+from modules.master_data.models.employee import MasterEmployee
 
 
 class CrmRecordVisibility:
@@ -38,6 +47,20 @@ class CrmRecordVisibility:
 
     def current_user_id(self, ctx: TenantContext) -> UUID | None:
         return ctx.user_id
+
+    def current_employee_id(self, ctx: TenantContext) -> UUID | None:
+        if ctx.user_id is None:
+            return None
+        user = self._db.get(SecUser, ctx.user_id)
+        if user is not None and user.employee_id is not None:
+            return user.employee_id
+        return self._db.scalar(
+            select(MasterEmployee.id).where(
+                MasterEmployee.tenant_id == ctx.tenant_id,
+                MasterEmployee.user_id == ctx.user_id,
+                MasterEmployee.is_deleted.is_(False),
+            )
+        )
 
     def has_pending_approval_on(
         self,
@@ -58,11 +81,84 @@ class CrmRecordVisibility:
         )
         return self._db.scalar(stmt) is not None
 
+    def has_company_access_grant(self, ctx: TenantContext, company_account_id: UUID) -> bool:
+        if ctx.user_id is None:
+            return False
+        return (
+            self._db.scalar(
+                select(CrmCompanyAccess.id).where(
+                    CrmCompanyAccess.tenant_id == ctx.tenant_id,
+                    CrmCompanyAccess.company_account_id == company_account_id,
+                    CrmCompanyAccess.user_id == ctx.user_id,
+                    CrmCompanyAccess.is_deleted.is_(False),
+                ).limit(1)
+            )
+            is not None
+        )
+
+    def can_access_company(self, ctx: TenantContext, company: CrmCompany) -> bool:
+        if self.is_admin(ctx):
+            return True
+        if ctx.user_id is None:
+            return False
+        if company.created_by == ctx.user_id:
+            return True
+        employee_id = self.current_employee_id(ctx)
+        if employee_id is not None and company.account_owner_id == employee_id:
+            return True
+        if self.has_company_access_grant(ctx, company.id):
+            return True
+        # Visible if the user created a lead (or opportunity) under this account.
+        lead_hit = self._db.scalar(
+            select(CrmLead.id).where(
+                CrmLead.company_account_id == company.id,
+                CrmLead.created_by == ctx.user_id,
+                CrmLead.is_deleted.is_(False),
+                CrmLead.tenant_id == ctx.tenant_id,
+            ).limit(1)
+        )
+        if lead_hit is not None:
+            return True
+        opp_hit = self._db.scalar(
+            select(CrmOpportunity.id).where(
+                CrmOpportunity.company_account_id == company.id,
+                CrmOpportunity.created_by == ctx.user_id,
+                CrmOpportunity.is_deleted.is_(False),
+                CrmOpportunity.tenant_id == ctx.tenant_id,
+            ).limit(1)
+        )
+        return opp_hit is not None
+
+    def can_access_company_account_id(self, ctx: TenantContext, company_account_id: UUID | None) -> bool:
+        if company_account_id is None:
+            return False
+        if self.is_admin(ctx):
+            return True
+        company = self._db.scalar(
+            select(CrmCompany).where(
+                CrmCompany.id == company_account_id,
+                CrmCompany.is_deleted.is_(False),
+                CrmCompany.tenant_id == ctx.tenant_id,
+            )
+        )
+        if company is None:
+            return False
+        return self.can_access_company(ctx, company)
+
+    def ensure_company_access(self, ctx: TenantContext, company: CrmCompany) -> None:
+        if not self.can_access_company(ctx, company):
+            raise ForbiddenException("You can only access company accounts you created or use")
+
     def ensure_lead_access(self, ctx: TenantContext, lead: CrmLead) -> None:
         if self.is_admin(ctx):
             return
-        if ctx.user_id is None or lead.created_by != ctx.user_id:
-            raise ForbiddenException("You can only access leads you created")
+        if ctx.user_id is not None and lead.created_by == ctx.user_id:
+            return
+        if self.can_access_company_account_id(ctx, lead.company_account_id):
+            return
+        if self.has_pending_approval_on(ctx, entity_type="lead", entity_id=lead.id):
+            return
+        raise ForbiddenException("You can only access leads on accounts you own or were granted")
 
     def can_access_opportunity(self, ctx: TenantContext, opp: CrmOpportunity) -> bool:
         if self.is_admin(ctx):
@@ -70,6 +166,8 @@ class CrmRecordVisibility:
         if ctx.user_id is None:
             return False
         if opp.created_by == ctx.user_id:
+            return True
+        if self.can_access_company_account_id(ctx, opp.company_account_id):
             return True
         if opp.lead_id is not None:
             lead = self._db.scalar(
@@ -81,13 +179,17 @@ class CrmRecordVisibility:
             )
             if lead is not None and lead.created_by == ctx.user_id:
                 return True
+            if lead is not None and self.can_access_company_account_id(ctx, lead.company_account_id):
+                return True
         if self.has_pending_approval_on(ctx, entity_type="opportunity", entity_id=opp.id):
             return True
         return False
 
     def ensure_opportunity_access(self, ctx: TenantContext, opp: CrmOpportunity) -> None:
         if not self.can_access_opportunity(ctx, opp):
-            raise ForbiddenException("You can only access opportunities from leads you created")
+            raise ForbiddenException(
+                "You can only access opportunities on accounts you own or were granted"
+            )
 
     def can_access_quote(self, ctx: TenantContext, quote: CrmQuote) -> bool:
         if self.is_admin(ctx):
@@ -95,6 +197,10 @@ class CrmRecordVisibility:
         if ctx.user_id is None:
             return False
         if quote.created_by == ctx.user_id:
+            return True
+        if getattr(quote, "company_account_id", None) and self.can_access_company_account_id(
+            ctx, quote.company_account_id
+        ):
             return True
         opp = self._db.scalar(
             select(CrmOpportunity).where(
@@ -111,7 +217,9 @@ class CrmRecordVisibility:
 
     def ensure_quote_access(self, ctx: TenantContext, quote: CrmQuote) -> None:
         if not self.can_access_quote(ctx, quote):
-            raise ForbiddenException("You can only access quotes from opportunities you created")
+            raise ForbiddenException(
+                "You can only access quotes on accounts you own or were granted"
+            )
 
     def can_access_ovf(self, ctx: TenantContext, ovf: CrmOvf) -> bool:
         if self.is_admin(ctx):
@@ -119,6 +227,10 @@ class CrmRecordVisibility:
         if ctx.user_id is None:
             return False
         if ovf.created_by == ctx.user_id:
+            return True
+        if getattr(ovf, "company_account_id", None) and self.can_access_company_account_id(
+            ctx, ovf.company_account_id
+        ):
             return True
         opp = self._db.scalar(
             select(CrmOpportunity).where(
@@ -157,56 +269,9 @@ class CrmRecordVisibility:
 
     def ensure_ovf_access(self, ctx: TenantContext, ovf: CrmOvf) -> None:
         if not self.can_access_ovf(ctx, ovf):
-            raise ForbiddenException("You can only access OVFs from opportunities you created")
-
-    def has_company_access_grant(self, ctx: TenantContext, company_account_id: UUID) -> bool:
-        if ctx.user_id is None:
-            return False
-        return (
-            self._db.scalar(
-                select(CrmCompanyAccess.id).where(
-                    CrmCompanyAccess.tenant_id == ctx.tenant_id,
-                    CrmCompanyAccess.company_account_id == company_account_id,
-                    CrmCompanyAccess.user_id == ctx.user_id,
-                    CrmCompanyAccess.is_deleted.is_(False),
-                ).limit(1)
+            raise ForbiddenException(
+                "You can only access OVFs on accounts you own or were granted"
             )
-            is not None
-        )
-
-    def can_access_company(self, ctx: TenantContext, company: CrmCompany) -> bool:
-        if self.is_admin(ctx):
-            return True
-        if ctx.user_id is None:
-            return False
-        if company.created_by == ctx.user_id:
-            return True
-        if self.has_company_access_grant(ctx, company.id):
-            return True
-        # Visible if the user created a lead (or opportunity) under this account.
-        lead_hit = self._db.scalar(
-            select(CrmLead.id).where(
-                CrmLead.company_account_id == company.id,
-                CrmLead.created_by == ctx.user_id,
-                CrmLead.is_deleted.is_(False),
-                CrmLead.tenant_id == ctx.tenant_id,
-            ).limit(1)
-        )
-        if lead_hit is not None:
-            return True
-        opp_hit = self._db.scalar(
-            select(CrmOpportunity.id).where(
-                CrmOpportunity.company_account_id == company.id,
-                CrmOpportunity.created_by == ctx.user_id,
-                CrmOpportunity.is_deleted.is_(False),
-                CrmOpportunity.tenant_id == ctx.tenant_id,
-            ).limit(1)
-        )
-        return opp_hit is not None
-
-    def ensure_company_access(self, ctx: TenantContext, company: CrmCompany) -> None:
-        if not self.can_access_company(ctx, company):
-            raise ForbiddenException("You can only access company accounts you created or use")
 
     def filter_opportunity_ids_for_user(self, ctx: TenantContext, company_id: UUID) -> list[UUID] | None:
         """Return allowed opportunity ids for non-admins, or None when admin (no filter)."""
@@ -237,6 +302,19 @@ class CrmRecordVisibility:
                 )
             ).all()
         )
+        # Full visibility on sales accounts the user can access (owner / grant / creator).
+        accessible_accounts = self.company_account_ids_for_user(ctx, company_id) or []
+        from_accounts: list[UUID] = []
+        if accessible_accounts:
+            from_accounts = list(
+                self._db.scalars(
+                    select(CrmOpportunity.id).where(
+                        CrmOpportunity.company_id == company_id,
+                        CrmOpportunity.is_deleted.is_(False),
+                        CrmOpportunity.company_account_id.in_(accessible_accounts),
+                    )
+                ).all()
+            )
         # Pending approval assignments.
         approval_ids = list(
             self._db.scalars(
@@ -250,7 +328,7 @@ class CrmRecordVisibility:
                 )
             ).all()
         )
-        return list({*created, *from_leads, *approval_ids})
+        return list({*created, *from_leads, *from_accounts, *approval_ids})
 
     def filter_quote_scope(
         self, ctx: TenantContext, company_id: UUID
@@ -273,6 +351,8 @@ class CrmRecordVisibility:
                 )
             ).all()
         )
+        # When user has account access, opportunity ids already cover those quotes.
+        # Keep created_by as an additional path for orphan rows.
         return opp_ids, ctx.user_id, approval_quote_ids
 
     def filter_ovf_scope(
@@ -312,6 +392,18 @@ class CrmRecordVisibility:
                 )
             ).all()
         )
+        owned: list[UUID] = []
+        employee_id = self.current_employee_id(ctx)
+        if employee_id is not None:
+            owned = list(
+                self._db.scalars(
+                    select(CrmCompany.id).where(
+                        CrmCompany.company_id == company_id,
+                        CrmCompany.is_deleted.is_(False),
+                        CrmCompany.account_owner_id == employee_id,
+                    )
+                ).all()
+            )
         from_leads = list(
             self._db.scalars(
                 select(CrmLead.company_account_id).where(
@@ -341,18 +433,52 @@ class CrmRecordVisibility:
                 )
             ).all()
         )
-        ids = {cid for cid in (*created, *from_leads, *from_opps, *from_grants) if cid is not None}
+        ids = {
+            cid
+            for cid in (*created, *owned, *from_leads, *from_opps, *from_grants)
+            if cid is not None
+        }
         return list(ids)
+
+    def _row_company_account_id(self, row) -> UUID | None:
+        account_id = getattr(row, "company_account_id", None)
+        if account_id is not None:
+            return account_id
+        return None
+
+    def can_access_created_or_account_row(self, ctx: TenantContext, row) -> bool:
+        """Own row, or any row under an accessible sales account."""
+        if self.is_admin(ctx):
+            return True
+        if ctx.user_id is None:
+            return False
+        if getattr(row, "created_by", None) == ctx.user_id:
+            return True
+        account_id = self._row_company_account_id(row)
+        return self.can_access_company_account_id(ctx, account_id)
 
     def filter_created_rows(self, ctx: TenantContext, rows: list) -> list:
         if self.is_admin(ctx):
             return rows
         if ctx.user_id is None:
             return []
-        return [row for row in rows if getattr(row, "created_by", None) == ctx.user_id]
+        # Cache account checks within one list call.
+        account_ok: dict[UUID, bool] = {}
+        out: list = []
+        for row in rows:
+            if getattr(row, "created_by", None) == ctx.user_id:
+                out.append(row)
+                continue
+            account_id = self._row_company_account_id(row)
+            if account_id is None:
+                continue
+            if account_id not in account_ok:
+                account_ok[account_id] = self.can_access_company_account_id(ctx, account_id)
+            if account_ok[account_id]:
+                out.append(row)
+        return out
 
     def ensure_created_access(self, ctx: TenantContext, row, *, label: str = "record") -> None:
-        if self.is_admin(ctx):
+        if self.can_access_created_or_account_row(ctx, row):
             return
-        if ctx.user_id is None or getattr(row, "created_by", None) != ctx.user_id:
-            raise ForbiddenException(f"You can only access {label}s you created")
+        raise ForbiddenException(f"You can only access {label}s you created or were granted")

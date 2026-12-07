@@ -58,6 +58,15 @@ class CompanyAccessService:
             member_role=role,
             source=source,
         )
+        # Direct grant settles any open request + My Jobs so the inbox cannot
+        # keep showing Approve/Reject after access was already given.
+        self._settle_pending_requests_for_grant(
+            ctx,
+            company,
+            user_id=user.id,
+            status="approved",
+            remark="Access granted directly",
+        )
         if notify and source != "creator":
             self._notify_granted(ctx, company, user_id=user.id, member_role=role)
         return self._grant_payload(row)
@@ -126,8 +135,11 @@ class CompanyAccessService:
         request = self._repo.get_request(ctx, request_id)
         if request is None:
             raise NotFoundException("Company access request not found")
+        # Idempotent: sibling My Jobs rows may still be open after the first
+        # decision. Closing them must not fail with "already been decided".
         if request.status != "pending":
-            raise ConflictException("Access request has already been decided")
+            self._cancel_my_jobs_for_request(ctx, request.id)
+            return request
 
         company = self._companies.get(ctx, request.company_account_id)
         if company is None:
@@ -151,13 +163,50 @@ class CompanyAccessService:
         else:
             status = "rejected"
 
-        return self._repo.update_request(
+        updated = self._repo.update_request(
             ctx,
             request,
             status=status,
             decided_by=ctx.user_id,
             decided_at=utcnow(),
             decision_remark=(remark or "").strip() or None,
+        )
+        self._cancel_my_jobs_for_request(ctx, request.id)
+        return updated
+
+    def _settle_pending_requests_for_grant(
+        self,
+        ctx: TenantContext,
+        company: CrmCompany,
+        *,
+        user_id: UUID,
+        status: str,
+        remark: str | None = None,
+    ) -> None:
+        pending = self._repo.list_pending_requests_for_user_account(
+            ctx,
+            company_account_id=company.id,
+            requested_by=user_id,
+        )
+        for request in pending:
+            self._repo.update_request(
+                ctx,
+                request,
+                status=status,
+                decided_by=ctx.user_id,
+                decided_at=utcnow(),
+                decision_remark=(remark or "").strip() or None,
+            )
+            self._cancel_my_jobs_for_request(ctx, request.id)
+
+    def _cancel_my_jobs_for_request(self, ctx: TenantContext, request_id: UUID) -> None:
+        from modules.crm.service.approval_task_service import ApprovalTaskService
+
+        ApprovalTaskService(self._db).cancel_open_for_entity(
+            ctx,
+            entity_type="company_access_request",
+            entity_id=request_id,
+            action="approve_company_access",
         )
 
     def _upsert_grant(

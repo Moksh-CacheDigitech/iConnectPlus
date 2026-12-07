@@ -1130,12 +1130,12 @@ class LeadCreateFromCompany(BaseModel):
     """Body for POST /crm/companies/{id}/leads - the only sales-lead entry point."""
 
     branch_id: UUID
-    first_name: str | None = None
-    last_name: str | None = None
-    salutation: str | None = None
-    designation: str = Field(min_length=1)
-    mobile: str | None = None
-    email: str | None = None
+    first_name: str | None = Field(default=None, max_length=100)
+    last_name: str | None = Field(default=None, max_length=100)
+    salutation: str | None = Field(default=None, max_length=20)
+    designation: str = Field(min_length=1, max_length=100)
+    mobile: str | None = Field(default=None, max_length=50)
+    email: str | None = Field(default=None, max_length=255)
     lead_source_id: UUID
     partner_names: str | None = None
     marketing_event_id: UUID | None = None
@@ -1147,24 +1147,24 @@ class LeadCreateFromCompany(BaseModel):
     expected_closure_date: date | None = None
     product_type: str | None = None
     sub_product_category: str = Field(min_length=1)
-    sub_product: str | None = None
-    sub_product_other: str | None = None
-    engagement_score: int | None = None
-    portal_link: str | None = None
-    project_title: str | None = None
-    requirement_type: str | None = None
-    purchase_model: str | None = None
-    dr_number: str | None = None
-    new_dr_number: str | None = None
+    sub_product: str | None = Field(default=None, max_length=100)
+    sub_product_other: str | None = Field(default=None, max_length=100)
+    engagement_score: int | None = Field(default=None, ge=0, le=32767)
+    portal_link: str | None = Field(default=None, max_length=500)
+    project_title: str | None = Field(default=None, max_length=255)
+    requirement_type: str | None = Field(default=None, max_length=100)
+    purchase_model: str | None = Field(default=None, max_length=100)
+    dr_number: str | None = Field(default=None, max_length=100)
+    new_dr_number: str | None = Field(default=None, max_length=100)
     deal_type: str | None = None
-    industry: str | None = None
-    territory: str | None = None
-    region: str | None = None
-    street: str | None = None
-    city: str | None = None
-    state: str | None = None
-    zip: str | None = None
-    country: str | None = None
+    industry: str | None = Field(default=None, max_length=100)
+    territory: str | None = Field(default=None, max_length=100)
+    region: str | None = Field(default=None, max_length=100)
+    street: str | None = Field(default=None, max_length=255)
+    city: str | None = Field(default=None, max_length=100)
+    state: str | None = Field(default=None, max_length=100)
+    zip: str | None = Field(default=None, max_length=30)
+    country: str | None = Field(default=None, max_length=100)
     oem_name: str | None = None
     oem_contact_person: str | None = None
     oem_contact_number: str | None = None
@@ -1173,23 +1173,92 @@ class LeadCreateFromCompany(BaseModel):
     distributor_contact: str | None = None
     distributor_contact_person: str | None = None
     distributor_contact_email: str | None = None
-    distributor_department: str | None = None
-    end_customer_name: str | None = None
-    end_customer_location: str | None = None
-    sale_type: str | None = None
-    entity_name: str | None = None
-    entity_email: str | None = None
+    distributor_department: str | None = Field(default=None, max_length=150)
+    end_customer_name: str | None = Field(default=None, max_length=255)
+    end_customer_location: str | None = Field(default=None, max_length=255)
+    sale_type: str | None = Field(default=None, max_length=30)
+    entity_name: str | None = Field(default=None, max_length=255)
+    entity_email: str | None = Field(default=None, max_length=255)
     entity_address: str | None = None
-    entity_gst: str | None = None
-    entity_contact: str | None = None
+    entity_gst: str | None = Field(default=None, max_length=30)
+    entity_contact: str | None = Field(default=None, max_length=100)
     requires_boq: bool = False
     requires_sow: bool = False
     notes: str | None = None
     presales_owner_id: UUID | None = None
     presales_call_aligned: bool | None = None
-    presales_call_contact_name: str | None = None
+    presales_call_contact_name: str | None = Field(default=None, max_length=150)
     presales_call_by_product: str | None = None
     custom_fields: dict[str, Any] | None = None
+
+    @field_validator(
+        "marketing_event_id",
+        "owner_employee_id",
+        "assign_to_id",
+        "presales_owner_id",
+        "assigned_date",
+        "expected_closure_date",
+        mode="before",
+    )
+    @classmethod
+    def _empty_str_to_none(cls, value: object) -> object:
+        """CRM forms often send '' for cleared UUID/date selects — treat as null."""
+        if value == "" or value is None:
+            return None
+        return value
+
+    @field_validator(
+        "first_name",
+        "last_name",
+        "salutation",
+        "mobile",
+        "email",
+        "partner_names",
+        "product_type",
+        "sub_product",
+        "sub_product_other",
+        "portal_link",
+        "project_title",
+        "requirement_type",
+        "purchase_model",
+        "dr_number",
+        "new_dr_number",
+        "deal_type",
+        "industry",
+        "territory",
+        "region",
+        "street",
+        "city",
+        "state",
+        "zip",
+        "country",
+        "oem_name",
+        "oem_contact_person",
+        "oem_contact_number",
+        "oem_contact_email",
+        "distributor_name",
+        "distributor_contact",
+        "distributor_contact_person",
+        "distributor_contact_email",
+        "distributor_department",
+        "end_customer_name",
+        "end_customer_location",
+        "sale_type",
+        "entity_name",
+        "entity_email",
+        "entity_address",
+        "entity_gst",
+        "entity_contact",
+        "notes",
+        "presales_call_contact_name",
+        "presales_call_by_product",
+        mode="before",
+    )
+    @classmethod
+    def _blank_str_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip() == "":
+            return None
+        return value
 
 
 class LeadLostRequest(BaseModel):

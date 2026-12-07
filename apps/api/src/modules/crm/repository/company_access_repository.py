@@ -122,6 +122,37 @@ class CompanyAccessRepository(CrmScopedRepository):
         )
         return self.db.scalar(stmt)
 
+    def list_pending_requests_for_user_account(
+        self,
+        ctx: TenantContext,
+        *,
+        company_account_id: UUID,
+        requested_by: UUID,
+    ) -> list[CrmCompanyAccessRequest]:
+        stmt = select(CrmCompanyAccessRequest).where(
+            CrmCompanyAccessRequest.tenant_id == ctx.tenant_id,
+            CrmCompanyAccessRequest.company_account_id == company_account_id,
+            CrmCompanyAccessRequest.requested_by == requested_by,
+            CrmCompanyAccessRequest.status == "pending",
+            CrmCompanyAccessRequest.is_deleted.is_(False),
+        )
+        return list(self.db.scalars(stmt).all())
+
+    def list_request_statuses(
+        self, ctx: TenantContext, request_ids: list[UUID]
+    ) -> dict[UUID, str]:
+        if not request_ids:
+            return {}
+        stmt = select(
+            CrmCompanyAccessRequest.id,
+            CrmCompanyAccessRequest.status,
+        ).where(
+            CrmCompanyAccessRequest.tenant_id == ctx.tenant_id,
+            CrmCompanyAccessRequest.id.in_(request_ids),
+            CrmCompanyAccessRequest.is_deleted.is_(False),
+        )
+        return {row_id: status for row_id, status in self.db.execute(stmt).all()}
+
     def list_pending_statuses_for_user(
         self, ctx: TenantContext, user_id: UUID, account_ids: list[UUID]
     ) -> dict[UUID, str]:
