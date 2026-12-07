@@ -73,8 +73,16 @@ def _parse_presales_by_product(raw: str | None) -> dict[str, dict]:
         out[product] = {
             "aligned": aligned,
             "contact_name": str(value.get("contact_name") or "").strip(),
+            "contact_user_id": str(value.get("contact_user_id") or "").strip(),
         }
     return out
+
+
+def _presales_entry_has_contact(entry: dict) -> bool:
+    return bool(
+        str(entry.get("contact_user_id") or "").strip()
+        or str(entry.get("contact_name") or "").strip()
+    )
 
 
 def _presales_ready_from_map(product_types: list[str], by_product: dict[str, dict]) -> bool:
@@ -84,9 +92,54 @@ def _presales_ready_from_map(product_types: list[str], by_product: dict[str, dic
         entry = by_product.get(product) or {}
         if entry.get("aligned") is not True:
             return False
-        if not str(entry.get("contact_name") or "").strip():
+        if not _presales_entry_has_contact(entry):
             return False
     return True
+
+
+def _presales_contact_user_ids(
+    lead: "CrmLead",
+    *,
+    action: str,
+) -> list[UUID]:
+    """My Jobs assignees from PreSales contact users for BOQ/SOW routing."""
+    by_product = _parse_presales_by_product(getattr(lead, "presales_call_by_product", None))
+    product_types = _lead_product_types(lead)
+    if not by_product or not product_types:
+        return []
+
+    def collect(*, services_only: bool | None) -> list[UUID]:
+        ids: list[UUID] = []
+        seen: set[UUID] = set()
+        for product in product_types:
+            entry = by_product.get(product) or {}
+            if entry.get("aligned") is not True:
+                continue
+            raw_uid = str(entry.get("contact_user_id") or "").strip()
+            if not raw_uid:
+                continue
+            is_services = product.strip().lower() == "services"
+            if services_only is True and not is_services:
+                continue
+            if services_only is False and is_services:
+                continue
+            try:
+                uid = UUID(raw_uid)
+            except ValueError:
+                continue
+            if uid in seen:
+                continue
+            seen.add(uid)
+            ids.append(uid)
+        return ids
+
+    if action == "provide_sow_attachment":
+        ids = collect(services_only=True)
+        return ids or collect(services_only=None)
+    if action == "provide_boq_attachment":
+        ids = collect(services_only=False)
+        return ids or collect(services_only=None)
+    return collect(services_only=None)
 
 
 class LeadSourceService:
@@ -516,15 +569,26 @@ class LeadService:
             for product in product_types:
                 entry = by_product.get(product) or {}
                 aligned = entry.get("aligned")
-                contact = str(entry.get("contact_name") or "").strip()
+                contact_name = str(entry.get("contact_name") or "").strip()
+                contact_user_id = str(entry.get("contact_user_id") or "").strip()
                 if aligned is not True and aligned is not False:
                     raise ConflictException(
                         f"Select Yes or No for PreSales call alignment on {product}"
                     )
-                if aligned is True and not contact:
+                if aligned is True and not contact_user_id:
                     raise ConflictException(
-                        f"PreSales contact person is required for {product} when Call aligned is Yes"
+                        f"Select a PreSales contact user for {product} when Call aligned is Yes"
                     )
+                if aligned is True and contact_user_id:
+                    try:
+                        UUID(contact_user_id)
+                    except ValueError as exc:
+                        raise ConflictException(
+                            f"Invalid PreSales contact user for {product}"
+                        ) from exc
+                entry["contact_name"] = contact_name
+                entry["contact_user_id"] = contact_user_id
+                by_product[product] = entry
             fields["presales_call_by_product"] = (
                 json.dumps(by_product, separators=(",", ":")) if by_product else None
             )
@@ -538,9 +602,10 @@ class LeadService:
             )
             contacts = [
                 str((by_product.get(product) or {}).get("contact_name") or "").strip()
+                or str((by_product.get(product) or {}).get("contact_user_id") or "").strip()
                 for product in product_types
                 if (by_product.get(product) or {}).get("aligned") is True
-                and str((by_product.get(product) or {}).get("contact_name") or "").strip()
+                and _presales_entry_has_contact(by_product.get(product) or {})
             ]
             fields["presales_call_aligned"] = True if all_yes else False if any_no else None
             fields["presales_call_contact_name"] = "; ".join(contacts) if contacts else None
@@ -786,10 +851,7 @@ class LeadService:
                 if action in pending_actions:
                     cancel_pending(action)
                 return
-            if action in pending_actions:
-                return
-            # Services leads: SOW attach/approve My Jobs go only to the lead owner
-            # when policies.sow_route_to_owner_when_services is enabled (default).
+
             from modules.crm.domain.product_types import product_type_includes_services
             from modules.crm.service.crm_notification_service import resolve_employee_user_id
             from modules.crm.service.crm_settings_service import CrmSettingsService
@@ -798,11 +860,21 @@ class LeadService:
             route_sow_to_owner = CrmSettingsService.policy_flag(
                 settings, "sow_route_to_owner_when_services", True
             )
-            if (
+            # Prefer PreSales contact users selected on the lead (assigned only).
+            presales_ids = _presales_contact_user_ids(lead, action=action)
+            include_admin_copies = True
+            if presales_ids:
+                user_ids = presales_ids
+                include_admin_copies = False
+                remarks = (
+                    "Required — PreSales contact assignment; lead converts when documents are attached"
+                )
+            elif (
                 action == "provide_sow_attachment"
                 and product_type_includes_services(lead.product_type)
                 and route_sow_to_owner
             ):
+                # Legacy Services path when no PreSales user was stored yet.
                 owner_uid = resolve_employee_user_id(
                     self._db, ctx.tenant_id, lead.owner_employee_id
                 )
@@ -812,6 +884,7 @@ class LeadService:
                         "when Services is selected."
                     )
                 user_ids = [owner_uid]
+                include_admin_copies = False
                 remarks = (
                     "Required — Services lead: SOW attachment assigned to lead owner only"
                 )
@@ -825,7 +898,24 @@ class LeadService:
                 remarks = (
                     "Required — lead converts to an opportunity when documents are attached"
                 )
-            from modules.crm.service.crm_settings_service import CrmSettingsService
+
+            desired = set(user_ids)
+            existing_for_action = [
+                task for task in pending if task.action == action and task.status == "pending"
+            ]
+            existing_assignees = {
+                task.assigned_user_id
+                for task in existing_for_action
+                if task.assigned_user_id is not None
+                and (task.assigned_role or "") != "admin_copy"
+            }
+            if existing_for_action and existing_assignees == desired and (
+                include_admin_copies
+                or all((task.assigned_role or "") != "admin_copy" for task in existing_for_action)
+            ):
+                return
+            if action in pending_actions:
+                cancel_pending(action)
 
             effective = CrmSettingsService(self._db).get_effective(ctx, require_erp_admin=False)
             _, team_role = CrmSettingsService.approval_step_meta(effective, step_key)
@@ -840,6 +930,7 @@ class LeadService:
                 company_id=lead.company_id,
                 branch_id=lead.branch_id,
                 remarks=remarks,
+                include_admin_copies=include_admin_copies,
             )
 
         call_ready = self._presales_call_ready(lead)

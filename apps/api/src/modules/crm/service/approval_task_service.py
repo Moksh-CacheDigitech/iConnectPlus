@@ -282,8 +282,9 @@ class ApprovalTaskService:
         remarks: str | None = None,
         priority: str = "normal",
         email_attachments: list[dict] | None = None,
+        include_admin_copies: bool = True,
     ) -> CrmApprovalTask:
-        """Create My Jobs tasks for selected approvers, CRM module admins, and ERP admins."""
+        """Create My Jobs tasks for selected approvers (optionally CRM/ERP admin copies)."""
         recipient_ids: list[UUID] = []
         seen: set[UUID] = set()
         for uid in assigned_user_ids or []:
@@ -326,24 +327,25 @@ class ApprovalTaskService:
             if primary is None:
                 primary = task
 
-        for admin_id in self._admin_recipient_ids(ctx):
-            if admin_id in seen:
-                continue
-            seen.add(admin_id)
-            self.create_task(
-                ctx,
-                title=f"{title} (Admin)",
-                entity_type=entity_type,
-                entity_id=entity_id,
-                team_role=team_role,
-                action=action,
-                company_id=company_id,
-                branch_id=branch_id,
-                assigned_user_id=admin_id,
-                assigned_role="admin_copy",
-                remarks=remarks,
-                priority=priority,
-            )
+        if include_admin_copies:
+            for admin_id in self._admin_recipient_ids(ctx):
+                if admin_id in seen:
+                    continue
+                seen.add(admin_id)
+                self.create_task(
+                    ctx,
+                    title=f"{title} (Admin)",
+                    entity_type=entity_type,
+                    entity_id=entity_id,
+                    team_role=team_role,
+                    action=action,
+                    company_id=company_id,
+                    branch_id=branch_id,
+                    assigned_user_id=admin_id,
+                    assigned_role="admin_copy",
+                    remarks=remarks,
+                    priority=priority,
+                )
         assert primary is not None
         return primary
 
