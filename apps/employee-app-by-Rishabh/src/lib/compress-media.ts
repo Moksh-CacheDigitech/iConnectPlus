@@ -1,5 +1,4 @@
 import { Image, Platform } from "react-native";
-import * as ImageManipulator from "expo-image-manipulator";
 import { normalizeFeedMediaFileName } from "@/lib/media-base64";
 
 export type CompressPreset = "feed" | "story";
@@ -10,6 +9,8 @@ export type CompressedImageResult = {
   width: number;
   height: number;
 };
+
+type ImageManipulatorModule = typeof import("expo-image-manipulator");
 
 const PRESETS: Record<
   CompressPreset,
@@ -22,8 +23,23 @@ const PRESETS: Record<
 };
 
 /**
+ * Lazy-load native image manipulator.
+ * Play binary 1.0.1 may not ship ExpoImageManipulator — a top-level import
+ * crashes the whole app when Feed mounts after fingerprint unlock.
+ */
+function loadImageManipulator(): ImageManipulatorModule | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require("expo-image-manipulator") as ImageManipulatorModule;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Resize + JPEG-encode a picked image before base64 upload.
  * Keeps visual quality high while cutting upload/download weight.
+ * Falls back to the original URI when the native module is missing.
  */
 export async function compressImageForUpload(
   uri: string,
@@ -38,8 +54,19 @@ export async function compressImageForUpload(
     return compressImageWeb(uri, safeName, maxEdge, quality);
   }
 
+  const ImageManipulator = loadImageManipulator();
+  if (!ImageManipulator) {
+    const size = await resolveImageSize(uri, knownSize);
+    return {
+      uri,
+      fileName: safeName,
+      width: size?.width ?? 0,
+      height: size?.height ?? 0,
+    };
+  }
+
   const size = await resolveImageSize(uri, knownSize);
-  const actions: ImageManipulator.Action[] = [];
+  const actions: { resize: { width: number } | { height: number } }[] = [];
   if (size && Math.max(size.width, size.height) > maxEdge) {
     if (size.width >= size.height) {
       actions.push({ resize: { width: maxEdge } });

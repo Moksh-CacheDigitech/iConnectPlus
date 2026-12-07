@@ -53,7 +53,9 @@ export function FeedPostCard({
     updatedAt: post.author_profile_photo_updated_at,
   });
   const aspect = aspectToStyle(post.aspect_ratio);
-  const media = [...post.media].sort((a, b) => a.sort_order - b.sort_order);
+  const media = [...(post.media ?? [])].sort(
+    (a, b) => a.sort_order - b.sort_order,
+  );
 
   function onScrollEnd(e: NativeSyntheticEvent<NativeScrollEvent>) {
     if (!width) return;
@@ -319,7 +321,11 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   heartBurst: {
-    ...StyleSheet.absoluteFillObject,
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     alignItems: "center",
     justifyContent: "center",
     zIndex: 4,

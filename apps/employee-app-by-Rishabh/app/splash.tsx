@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 import { useRouter, type Href } from "expo-router";
+import * as Updates from "expo-updates";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BrandMark } from "@/components/brand-mark";
 import { useAuth } from "@/context/auth-context";
@@ -18,6 +19,21 @@ import { colors } from "@/theme/colors";
 const SPLASH_MS = 1400;
 const APP_DISPLAY_NAME = "iConnect Plus";
 
+/** Apply a downloaded OTA on splash only — never mid-unlock / mid-session. */
+async function applyPendingUpdateIfAny(): Promise<boolean> {
+  if (Platform.OS === "web" || __DEV__ || !Updates.isEnabled) return false;
+  try {
+    const check = await Updates.checkForUpdateAsync();
+    if (!check.isAvailable) return false;
+    const result = await Updates.fetchUpdateAsync();
+    if (!result.isNew) return false;
+    await Updates.reloadAsync();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Branded splash — while visible, warm ESS data for already-signed-in users. */
 export default function SplashScreen() {
   const router = useRouter();
@@ -28,6 +44,10 @@ export default function SplashScreen() {
 
     let cancelled = false;
     void (async () => {
+      // Prefer applying OTA here (before lock/fingerprint) so a reload never
+      // looks like a post-unlock crash.
+      if (await applyPendingUpdateIfAny()) return;
+
       const started = Date.now();
 
       // Prefetch attendance / leave / punches while the splash is on screen.

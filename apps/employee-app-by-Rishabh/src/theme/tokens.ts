@@ -29,11 +29,11 @@ export const GUTTER = 20;
  * Scroll padding so last rows clear the sticky BottomNav track.
  * Safe-area inset is added separately in Screen / list pads.
  */
-export const TAB_CLEARANCE = 64;
+export const TAB_CLEARANCE = 72;
 /** Header height */
 export const HEADER_HEIGHT = 56;
 /** BottomNav track height excluding the home-indicator inset. */
-export const NAV_HEIGHT = 56;
+export const NAV_HEIGHT = 64;
 
 const continuous = Platform.OS === "ios" ? ({ borderCurve: "continuous" } as const) : {};
 

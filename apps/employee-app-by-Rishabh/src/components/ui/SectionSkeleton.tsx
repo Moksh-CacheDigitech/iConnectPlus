@@ -112,6 +112,51 @@ export function PunchRowsSkeleton({ count = 3 }: { count?: number }) {
   );
 }
 
+/** Two side-by-side leave balance card placeholders. */
+export function BalanceCardsSkeleton({ count = 2 }: { count?: number }) {
+  const pulse = useRef(new Animated.Value(0.45)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, {
+          toValue: 1,
+          duration: 700,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulse, {
+          toValue: 0.4,
+          duration: 700,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse]);
+
+  return (
+    <View style={styles.balanceRow} accessibilityLabel="Loading leave balances">
+      {Array.from({ length: count }).map((_, index) => (
+        <Animated.View
+          key={index}
+          style={[styles.balanceCard, { opacity: pulse }]}
+        >
+          <View style={styles.balanceTop}>
+            <View style={styles.balanceIcon} />
+            <View style={styles.balanceFraction} />
+          </View>
+          <View style={styles.balanceName} />
+          <View style={styles.balanceHint} />
+          <View style={styles.balanceTrack} />
+        </Animated.View>
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   wrap: { gap: 10, paddingVertical: 4 },
   bar: {
@@ -134,4 +179,52 @@ const styles = StyleSheet.create({
   punchCopy: { flex: 1, gap: 8 },
   punchTitle: { height: 14, width: "55%" },
   punchMeta: { height: 12, width: "78%" },
+  balanceRow: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  balanceCard: {
+    flex: 1,
+    minHeight: 120,
+    borderRadius: radii.lg,
+    backgroundColor: colors.surfaceLow,
+    padding: 14,
+    gap: 10,
+  },
+  balanceTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  balanceIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colors.surfaceContainer,
+  },
+  balanceFraction: {
+    width: 48,
+    height: 16,
+    borderRadius: radii.xs,
+    backgroundColor: colors.surfaceContainer,
+  },
+  balanceName: {
+    width: "72%",
+    height: 12,
+    borderRadius: radii.xs,
+    backgroundColor: colors.surfaceContainer,
+  },
+  balanceHint: {
+    width: "55%",
+    height: 10,
+    borderRadius: radii.xs,
+    backgroundColor: colors.surfaceContainer,
+  },
+  balanceTrack: {
+    marginTop: 4,
+    width: "100%",
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.surfaceContainer,
+  },
 });

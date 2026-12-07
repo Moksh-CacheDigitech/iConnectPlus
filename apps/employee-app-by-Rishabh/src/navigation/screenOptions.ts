@@ -15,7 +15,10 @@ export const tabScreenOptions = {
   headerShown: false,
   // Subtle cross-fade between tabs (indicator spring still owns the chrome motion).
   animation: "fade" as const,
-  lazy: false,
+  // CRITICAL (Android): do not mount every tab at once after unlock.
+  // Eager mounting (lazy:false) loaded Feed + Attendance SVG + Profile/camera
+  // + Leave + Payslips together and crashed the app right after fingerprint unlock.
+  lazy: true,
   // height:0 — prevent RN from reserving an empty rectangular spacer above
   // our absolute sticky BottomNav (that spacer was covering content).
   tabBarStyle: {

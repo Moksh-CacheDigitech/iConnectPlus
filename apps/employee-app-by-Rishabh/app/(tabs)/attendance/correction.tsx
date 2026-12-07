@@ -2,6 +2,8 @@ import { useCallback, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { SubHeader } from "@/components/AppHeader";
+import { DateField } from "@/components/ui/DateField";
+import { TimeField } from "@/components/ui/TimeField";
 import { Button, Card, ErrorBox, Screen, TextField } from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
 import {
@@ -157,11 +159,11 @@ export default function CorrectionScreen() {
             </Pressable>
           ))}
         </View>
-        <TextField
-          label="Date (YYYY-MM-DD)"
+        <DateField
+          label="Date"
           value={selectedDate}
-          onChangeText={setSelectedDate}
-          autoCapitalize="none"
+          onChange={setSelectedDate}
+          maximumDate={todayLocalDate()}
         />
         {target ? (
           <Text style={styles.hint}>
@@ -189,13 +191,7 @@ export default function CorrectionScreen() {
             </Pressable>
           ))}
         </View>
-        <TextField
-          label="Time (HH:MM)"
-          value={time}
-          onChangeText={setTime}
-          autoCapitalize="none"
-          placeholder="18:30"
-        />
+        <TimeField label="Time" value={time} onChange={setTime} />
         <TextField label="Reason" value={reason} onChangeText={setReason} />
         <Button
           title="Submit correction"

@@ -780,7 +780,11 @@ const styles = StyleSheet.create({
     borderWidth: 3,
   },
   processDim: {
-    ...StyleSheet.absoluteFillObject,
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     backgroundColor: "rgba(10, 22, 40, 0.55)",
     alignItems: "center",
     justifyContent: "center",

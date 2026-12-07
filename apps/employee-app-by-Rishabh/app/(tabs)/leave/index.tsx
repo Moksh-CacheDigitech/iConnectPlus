@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -27,9 +28,9 @@ import {
   Card,
   EmptyState,
   ErrorBox,
+  BalanceCardsSkeleton,
   PunchRowsSkeleton,
   Screen,
-  SectionSkeleton,
   StatusBadge,
   leaveStatusTone,
   TextField,
@@ -37,6 +38,7 @@ import {
 import { useAuth } from "@/context/auth-context";
 import {
   getLeaveSnapshot,
+  invalidateEssScopeWarm,
   invalidateEssScopes,
   markEssScopeWarm,
   setLeaveSnapshot,
@@ -75,8 +77,8 @@ export default function LeaveScreen() {
   const [message, setMessage] = useState<string | null>(null);
   const [showApply, setShowApply] = useState(false);
   const [loading, setLoading] = useState(false);
-  /** Balances / requests boxes only — page shell stays painted. */
-  const [sectionLoading, setSectionLoading] = useState(false);
+  /** Balances / requests boxes only — page shell stays painted. Start true for first paint skeleton. */
+  const [sectionLoading, setSectionLoading] = useState(true);
   const [step, setStep] = useState(1);
   const [applyCalendarCursor, setApplyCalendarCursor] = useState(() => {
     const now = new Date();
@@ -247,28 +249,38 @@ export default function LeaveScreen() {
     // Do not auto-select a leave type — Apply Leave step 1 must stay explicit.
   }, [filterVisibleTypes, me?.employee_id]);
 
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  const filterVisibleTypesRef = useRef(filterVisibleTypes);
+  filterVisibleTypesRef.current = filterVisibleTypes;
+
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
       (async () => {
         const employeeId = me?.employee_id;
+        let cachedSavedAt: string | undefined;
         if (employeeId) {
           const cached = await getLeaveSnapshot(employeeId);
           if (!cancelled && cached) {
-            setTypes(filterVisibleTypes(cached.types));
+            setTypes(filterVisibleTypesRef.current(cached.types));
             setBalances(cached.balances);
             setRequests(cached.requests);
             setHrmsBalances(cached.hrmsBalances);
+            cachedSavedAt = cached.savedAt;
           }
-          // Session-warm + soft TTL — skip refetch until mutation or expiry.
-          if (shouldSkipEssRefetch("leave", employeeId, cached?.savedAt)) {
+          // While this visit is warm, do not refetch (no spam on the same page).
+          // Blur cleanup clears warm so Hub → other tab → Leave loads again.
+          if (shouldSkipEssRefetch("leave", employeeId, cachedSavedAt)) {
+            if (!cancelled) setSectionLoading(false);
             return;
           }
         }
         try {
-          if (!cancelled) await refresh();
+          if (!cancelled) await refreshRef.current();
         } catch (err) {
           if (!cancelled) {
+            setSectionLoading(false);
             setError(
               err instanceof ApiClientError
                 ? err.message
@@ -279,8 +291,11 @@ export default function LeaveScreen() {
       })();
       return () => {
         cancelled = true;
+        // Drop session-warm only when leaving the screen (deps are stable).
+        const employeeId = me?.employee_id;
+        if (employeeId) invalidateEssScopeWarm("leave", employeeId);
       };
-    }, [filterVisibleTypes, me?.employee_id, refresh]),
+    }, [me?.employee_id]),
   );
 
   useEffect(() => {
@@ -410,7 +425,7 @@ export default function LeaveScreen() {
           </Pressable>
         </View>
         {sectionLoading && balanceCards.length === 0 ? (
-          <SectionSkeleton rows={4} />
+          <BalanceCardsSkeleton count={2} />
         ) : balanceCards.length === 0 ? (
           <EmptyState
             title="No balances yet"

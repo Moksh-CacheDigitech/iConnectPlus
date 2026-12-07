@@ -17,7 +17,7 @@ import {
 } from "@/components/icons";
 import { Screen } from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
-import { colors, spacing } from "@/theme/colors";
+import { colors, radii, spacing } from "@/theme/colors";
 
 type MenuIcon = (props: { size?: number; color?: string }) => ReactElement;
 
@@ -30,13 +30,20 @@ type ServiceItem = {
 type ServiceSection = {
   title: string;
   hint: string;
+  tint: string;
+  tintBorder: string;
+  iconColor: string;
   items: ServiceItem[];
 };
 
+/** Unique services only — column count follows item count for even rows. */
 const SECTIONS: ServiceSection[] = [
   {
     title: "Time & leave",
     hint: "Schedules and time away",
+    tint: "rgba(11,87,208,0.12)",
+    tintBorder: "rgba(11,87,208,0.16)",
+    iconColor: colors.primary,
     items: [
       { label: "Apply Leave", href: "/(tabs)/leave", Icon: IconCalendar },
       { label: "Timesheet", href: "/timesheet", Icon: IconClock },
@@ -46,6 +53,9 @@ const SECTIONS: ServiceSection[] = [
   {
     title: "Pay & growth",
     hint: "Compensation and development",
+    tint: "rgba(13,148,99,0.12)",
+    tintBorder: "rgba(13,148,99,0.18)",
+    iconColor: colors.success,
     items: [
       { label: "Payslip", href: "/(tabs)/payslips", Icon: IconWallet },
       { label: "Performance", href: "/performance", Icon: IconChart },
@@ -56,6 +66,9 @@ const SECTIONS: ServiceSection[] = [
   {
     title: "Workplace",
     hint: "Day-to-day office tools",
+    tint: "rgba(61,74,99,0.12)",
+    tintBorder: "rgba(61,74,99,0.18)",
+    iconColor: colors.secondary,
     items: [
       { label: "Meeting rooms", href: "/rooms", Icon: IconDoor },
       { label: "Policies", href: "/compliance", Icon: IconShield },
@@ -65,141 +78,200 @@ const SECTIONS: ServiceSection[] = [
   },
 ];
 
-/** HR services hub — leave, pay, rooms, and related workplace tools. */
+/**
+ * Services hub — compact, centered icon grid.
+ * 3 items → 3 columns (one even row); 4 items → 2×2.
+ */
 export default function HubScreen() {
   const router = useRouter();
   const { me } = useAuth();
+  const firstName = me?.display_name?.trim().split(/\s+/)[0];
 
   return (
     <Screen
+      scroll
+      tabClearance
       animateEntrance={false}
       header={
         <AppHeader
           name={me?.display_name}
-          title="Services Hub"
+          title="Services"
           showAvatar={false}
         />
       }
       contentStyle={styles.content}
     >
-      {SECTIONS.map((section) => (
-        <View key={section.title} style={styles.section}>
-          <View style={styles.sectionHead}>
-            <View style={styles.sectionAccent} />
-            <View style={styles.sectionCopy}>
+      <View style={styles.intro}>
+        <Text style={styles.introTitle}>
+          {firstName ? `Hi ${firstName}` : "Services"}
+        </Text>
+        <Text style={styles.introHint}>
+          Leave, pay, and workplace tools — tap to open.
+        </Text>
+      </View>
+
+      {SECTIONS.map((section) => {
+        const columns = section.items.length === 3 ? 3 : 2;
+        return (
+          <View key={section.title} style={styles.section}>
+            <View style={styles.sectionHead}>
               <Text style={styles.sectionTitle}>{section.title}</Text>
               <Text style={styles.sectionHint}>{section.hint}</Text>
             </View>
-          </View>
 
-          <View style={styles.grid}>
-            {section.items.map((item) => {
-              const Icon = item.Icon;
-              return (
-                <Pressable
-                  key={item.label}
-                  accessibilityRole="button"
-                  accessibilityLabel={item.label}
-                  onPress={() => router.push(item.href)}
-                  style={({ pressed }) => [
-                    styles.service,
-                    pressed ? styles.servicePressed : null,
-                  ]}
-                >
-                  <View style={styles.iconWell}>
-                    <Icon size={26} color={colors.primary} />
-                  </View>
-                  <Text style={styles.serviceLabel} numberOfLines={2}>
-                    {item.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
+            <View style={styles.panel}>
+              <View style={styles.grid}>
+                {section.items.map((item) => {
+                  const Icon = item.Icon;
+                  return (
+                    <View
+                      key={item.label}
+                      style={[
+                        styles.tileSlot,
+                        columns === 3 ? styles.tileSlot3 : styles.tileSlot2,
+                      ]}
+                    >
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={item.label}
+                        onPress={() => router.push(item.href)}
+                        style={({ pressed }) => [
+                          styles.tile,
+                          pressed ? styles.tilePressed : null,
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.iconWell,
+                            {
+                              backgroundColor: section.tint,
+                              borderColor: section.tintBorder,
+                            },
+                          ]}
+                        >
+                          <Icon size={26} color={section.iconColor} />
+                        </View>
+                        <Text style={styles.tileLabel} numberOfLines={2}>
+                          {item.label}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
           </View>
-        </View>
-      ))}
+        );
+      })}
     </Screen>
   );
 }
 
+const continuous =
+  Platform.OS === "ios" ? ({ borderCurve: "continuous" as const } as const) : {};
+
 const styles = StyleSheet.create({
   content: {
-    flex: 1,
     paddingTop: spacing.sm,
-    justifyContent: "space-between",
-    gap: 12,
+    paddingBottom: spacing.lg,
+    gap: 24,
   },
-  section: {
-    flex: 1,
-    minHeight: 0,
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingTop: 14,
-    paddingBottom: 12,
-    borderRadius: 16,
-    backgroundColor: "rgba(255,255,255,0.78)",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(200,206,220,0.5)",
-    borderCurve: "continuous",
+  intro: {
+    gap: 4,
+    paddingHorizontal: 4,
   },
-  sectionHead: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 10,
-    paddingHorizontal: 2,
-    flexShrink: 0,
-  },
-  sectionAccent: {
-    width: 3,
-    marginTop: 3,
-    height: 36,
-    borderRadius: 2,
-    backgroundColor: colors.primary,
-  },
-  sectionCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 6,
-  },
-  sectionTitle: {
-    fontSize: 16,
+  introTitle: {
+    fontSize: 22,
     fontWeight: "700",
-    letterSpacing: -0.2,
-    lineHeight: 20,
+    letterSpacing: -0.4,
+    lineHeight: 28,
     color: colors.onSurface,
   },
-  sectionHint: {
-    fontSize: 12,
+  introHint: {
+    fontSize: 14,
     fontWeight: "500",
-    lineHeight: 17,
+    lineHeight: 20,
     color: colors.onSurfaceVariant,
   },
+  section: {
+    gap: 10,
+  },
+  sectionHead: {
+    gap: 2,
+    paddingHorizontal: 4,
+  },
+  sectionTitle: {
+    fontSize: 12,
+    fontWeight: "700",
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
+    color: colors.onSurfaceVariant,
+  },
+  sectionHint: {
+    fontSize: 13,
+    fontWeight: "500",
+    lineHeight: 18,
+    color: "rgba(90,100,120,0.8)",
+  },
+  /** One soft surface per section — tiles sit inside, not as oversized cards. */
+  panel: {
+    borderRadius: radii.lg,
+    backgroundColor: colors.surfaceLowest,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(200,206,220,0.55)",
+    paddingTop: 8,
+    paddingBottom: 4,
+    paddingHorizontal: 4,
+    ...continuous,
+    ...Platform.select({
+      ios: {
+        shadowColor: "#0A1628",
+        shadowOpacity: 0.04,
+        shadowRadius: 8,
+        shadowOffset: { width: 0, height: 2 },
+      },
+      android: { elevation: 1 },
+      web: {
+        boxShadow: "0 2px 8px rgba(10,22,40,0.04)",
+      } as object,
+      default: {},
+    }),
+  },
   grid: {
-    flex: 1,
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "center",
-    alignContent: "center",
-    marginHorizontal: -4,
   },
-  service: {
-    width: "25%",
-    alignItems: "center",
-    gap: 8,
+  tileSlot: {
     paddingHorizontal: 4,
-    paddingVertical: 8,
+    paddingBottom: 8,
+  },
+  tileSlot2: {
+    width: "50%",
+  },
+  tileSlot3: {
+    width: "33.333%",
+  },
+  tile: {
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+    borderRadius: radii.md,
+    minHeight: 96,
     ...Platform.select({
       web: {
         cursor: "pointer",
-        transitionProperty: "opacity, transform",
+        transitionProperty: "background-color, opacity, transform",
         transitionDuration: "150ms",
       } as object,
       default: {},
     }),
   },
-  servicePressed: {
-    opacity: 0.82,
-    transform: [{ scale: 0.96 }],
+  tilePressed: {
+    backgroundColor: colors.surfaceLow,
+    opacity: 0.92,
+    transform: [{ scale: 0.97 }],
   },
   iconWell: {
     width: 56,
@@ -207,17 +279,15 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: colors.primaryMuted,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(11,87,208,0.12)",
-    borderCurve: "continuous",
+    ...continuous,
   },
-  serviceLabel: {
+  tileLabel: {
     width: "100%",
     fontSize: 12,
     fontWeight: "600",
-    lineHeight: 15,
-    letterSpacing: -0.05,
+    letterSpacing: -0.1,
+    lineHeight: 16,
     textAlign: "center",
     color: colors.onSurface,
   },

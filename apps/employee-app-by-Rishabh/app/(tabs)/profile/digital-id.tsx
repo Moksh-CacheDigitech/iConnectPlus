@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ComponentType } from "react";
 import {
   Platform,
   StyleSheet,
@@ -7,7 +7,6 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import QRCode from "react-native-qrcode-svg";
 import { SubHeader } from "@/components/AppHeader";
 import { Avatar, Screen } from "@/components/ui";
 import { useAuth } from "@/context/auth-context";
@@ -19,6 +18,13 @@ import { colors, radii } from "@/theme/colors";
 import { RADIUS_CARD } from "@/theme/tokens";
 import { formatDisplayDateDDMMYYYY } from "@/utils/datetime";
 
+type QrCodeProps = {
+  value: string;
+  size: number;
+  color: string;
+  backgroundColor: string;
+};
+
 function displayOrDash(value: string | null | undefined): string {
   const trimmed = value?.trim();
   return trimmed ? trimmed : "—";
@@ -28,9 +34,27 @@ export default function DigitalIdScreen() {
   const { me } = useAuth();
   const photoUri = useMyProfilePhotoUri();
   const { width, height } = useWindowDimensions();
+  const [QrCode, setQrCode] = useState<ComponentType<QrCodeProps> | null>(null);
   const [companyName, setCompanyName] = useState<string | null>(() =>
     resolveCompanyDisplayName(me?.email, me?.company_name),
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    try {
+      // Lazy require so a QR module failure cannot take down app startup / route graph.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require("react-native-qrcode-svg") as {
+        default?: ComponentType<QrCodeProps>;
+      };
+      if (!cancelled && mod.default) setQrCode(() => mod.default!);
+    } catch {
+      // QR is enrichment only — card still works without it.
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -170,12 +194,16 @@ export default function DigitalIdScreen() {
 
             <View style={styles.qrBlock}>
               <View style={styles.qrFrame}>
-                <QRCode
-                  value={qrValue}
-                  size={qrSize}
-                  color={colors.onSurface}
-                  backgroundColor="#FFFFFF"
-                />
+                {QrCode ? (
+                  <QrCode
+                    value={qrValue}
+                    size={qrSize}
+                    color={colors.onSurface}
+                    backgroundColor="#FFFFFF"
+                  />
+                ) : (
+                  <Text style={styles.qrFallback}>ID code unavailable</Text>
+                )}
               </View>
               <Text style={styles.qrHint}>
                 Show this ID at the gate or reception
@@ -365,5 +393,13 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     textAlign: "center",
     color: colors.onSurfaceVariant,
+  },
+  qrFallback: {
+    fontSize: 11,
+    fontWeight: "600",
+    textAlign: "center",
+    color: colors.onSurfaceVariant,
+    paddingVertical: 24,
+    paddingHorizontal: 12,
   },
 });
