@@ -7,6 +7,7 @@ import {
   BarChart3,
   Boxes,
   Building2,
+  Gauge,
   GitBranch,
   Handshake,
   LayoutDashboard,
@@ -14,6 +15,7 @@ import {
   Target,
   UserCog,
   UserPlus,
+  UsersRound,
 } from "lucide-react";
 
 import { ModuleSidebar, type ModuleNavItem } from "@/components/layout/module-sidebar";
@@ -41,6 +43,8 @@ type CrmNavItem = {
  */
 export const CRM_ADMIN_ONLY_HREFS = new Set([
   "/crm/sales-performance",
+  "/crm/sales-targets",
+  "/crm/owner-dashboard",
   "/crm/inventory-aging",
 ]);
 
@@ -130,6 +134,10 @@ export function CrmSidebar() {
       return paneVisibility.get(item.href) !== false;
     });
     if (isCrmAdmin) {
+      items.push(
+        { title: "Sales Targets", href: "/crm/sales-targets", icon: Gauge },
+        { title: "Owner Dashboard", href: "/crm/owner-dashboard", icon: UsersRound },
+      );
       const usersVisible = !paneVisibility.size || paneVisibility.get("/crm/users") !== false;
       if (usersVisible) {
         items.push({ title: "Users", href: "/crm/users", icon: UserCog });

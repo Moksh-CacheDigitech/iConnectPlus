@@ -1,6 +1,7 @@
 """Sales Account (Company) REST endpoints. Company-first: leads can only be
 created from a company (POST /crm/companies/{id}/leads)."""
 
+from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -53,6 +54,32 @@ def list_companies(
         limit=pagination.page_size,
     )
     return APIResponse(message="OK", data=rows)
+
+
+@companies_router.get("/owner-dashboard", response_model=APIResponse[dict])
+def company_owner_dashboard(
+    ctx: Annotated[TenantContext, Depends(require_permission("crm.company:read"))],
+    db: Annotated[Session, Depends(get_db)],
+    company_id: UUID | None = None,
+    created_from: date | None = None,
+    created_to: date | None = None,
+    owner_employee_id: UUID | None = None,
+    unassigned_only: bool = False,
+    sort_by: str = Query(default="owner_name"),
+    sort_dir: Literal["asc", "desc"] = Query(default="asc"),
+):
+    """Admin owner-wise company counts with optional owner drilldown."""
+    data = CompanyService(db).owner_dashboard(
+        ctx,
+        company_id,
+        created_from=created_from,
+        created_to=created_to,
+        owner_employee_id=owner_employee_id,
+        unassigned_only=unassigned_only,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
+    return APIResponse(message="OK", data=data)
 
 
 @companies_router.get("/next-account-number", response_model=APIResponse[dict[str, str]])

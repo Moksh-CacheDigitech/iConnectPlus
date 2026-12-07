@@ -132,6 +132,7 @@ class CRMReportService:
         report_name: str,
         primary_module: str,
         columns: list[str],
+        filters: list | None = None,
         folder_name: str | None = None,
         description: str | None = None,
         company_id: UUID | None = None,
@@ -142,6 +143,7 @@ class CRMReportService:
         definition = {
             "columns": valid_cols,
             "column_labels": {k: labels[k] for k in valid_cols},
+            "filters": self._normalize_filters(primary_module, filters),
         }
         code = self._next_report_code(cid)
         if ctx.user_id is None:
@@ -175,13 +177,17 @@ class CRMReportService:
             raise ConflictException("Report was modified by another user")
 
         columns = fields.pop("columns", None)
-        if columns is not None:
-            valid_cols = report_catalog.validate_columns(row.primary_module, columns)
-            labels = {c["key"]: c["label"] for c in report_catalog.list_columns(row.primary_module)}
-            row.definition_json = {
-                "columns": valid_cols,
-                "column_labels": {k: labels[k] for k in valid_cols},
-            }
+        filters = fields.pop("filters", None)
+        if columns is not None or filters is not None:
+            current = dict(row.definition_json or {})
+            if columns is not None:
+                valid_cols = report_catalog.validate_columns(row.primary_module, columns)
+                labels = {c["key"]: c["label"] for c in report_catalog.list_columns(row.primary_module)}
+                current["columns"] = valid_cols
+                current["column_labels"] = {k: labels[k] for k in valid_cols}
+            if filters is not None:
+                current["filters"] = self._normalize_filters(row.primary_module, filters)
+            row.definition_json = current
 
         if "report_name" in fields and fields["report_name"] is not None:
             row.report_name = str(fields["report_name"]).strip()
@@ -219,12 +225,14 @@ class CRMReportService:
     ) -> CrmSavedReport:
         src = self.get_saved(ctx, report_id)
         cols = list((src.definition_json or {}).get("columns") or [])
+        filters = list((src.definition_json or {}).get("filters") or [])
         name = (report_name or "").strip() or f"{src.report_name} (Copy)"
         return self.create_saved(
             ctx,
             report_name=name,
             primary_module=src.primary_module,
             columns=cols,
+            filters=filters,
             folder_name=src.folder_name,
             description=src.description,
             company_id=src.company_id,
@@ -236,6 +244,7 @@ class CRMReportService:
         *,
         primary_module: str,
         columns: list[str],
+        filters: list | None = None,
         company_id: UUID | None = None,
         preview_limit: int | None = None,
     ) -> dict:
@@ -251,7 +260,9 @@ class CRMReportService:
 
         rows = self._load_module_rows(ctx, primary_module, cid)
         rows = self._apply_non_admin_scope(ctx, rows)
-        projected = [self._row_to_dict(row, valid_cols) for row in rows]
+        rows = self._apply_filters(primary_module, rows, filters)
+        name_map = self._employee_name_map(ctx, rows, valid_cols)
+        projected = [self._row_to_dict(row, valid_cols, name_map=name_map) for row in rows]
         record_count = len(projected)
         if preview_limit is not None and preview_limit >= 0:
             projected = projected[:preview_limit]
@@ -273,13 +284,131 @@ class CRMReportService:
     ) -> dict:
         row = self.get_saved(ctx, report_id)
         cols = list((row.definition_json or {}).get("columns") or [])
+        filters = list((row.definition_json or {}).get("filters") or [])
         return self.run(
             ctx,
             primary_module=row.primary_module,
             columns=cols,
+            filters=filters,
             company_id=row.company_id,
             preview_limit=preview_limit,
         )
+
+    @staticmethod
+    def _normalize_filters(primary_module: str, filters: list | None) -> list[dict]:
+        """Allow status/stage/date filters for quotes + OVF only (no company filter)."""
+        if not filters:
+            return []
+        allowed_by_module = {
+            "quotes": {"quote_stage", "approval_status", "created_at", "updated_at"},
+            "ovf": {"blueprint_state", "approval_status", "created_at", "updated_at", "shared_to_scm"},
+        }
+        allowed = allowed_by_module.get(primary_module)
+        if not allowed:
+            return []
+        out: list[dict] = []
+        for raw in filters:
+            if hasattr(raw, "model_dump"):
+                item = raw.model_dump()
+            elif isinstance(raw, dict):
+                item = raw
+            else:
+                continue
+            field = str(item.get("field") or "").strip()
+            if field not in allowed:
+                continue
+            op = str(item.get("op") or "eq").strip().lower()
+            if op not in {"eq", "in", "gte", "lte"}:
+                continue
+            value = item.get("value")
+            out.append({"field": field, "op": op, "value": value})
+        return out
+
+    def _apply_filters(self, primary_module: str, rows: list, filters: list | None) -> list:
+        normalized = self._normalize_filters(primary_module, filters)
+        if not normalized:
+            return rows
+
+        def parse_dt(raw) -> datetime | None:
+            if raw is None:
+                return None
+            if isinstance(raw, datetime):
+                return raw
+            if isinstance(raw, date):
+                return datetime.combine(raw, time.min)
+            text = str(raw).strip()
+            if not text:
+                return None
+            try:
+                return datetime.fromisoformat(text.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+
+        def matches(row, spec: dict) -> bool:
+            field = spec["field"]
+            op = spec["op"]
+            expected = spec.get("value")
+            actual = getattr(row, field, None)
+            if op in {"gte", "lte"}:
+                left = parse_dt(actual)
+                right = parse_dt(expected)
+                if left is None or right is None:
+                    return False
+                # Compare timezone-naive for report filters.
+                if left.tzinfo is not None:
+                    left = left.replace(tzinfo=None)
+                if right.tzinfo is not None:
+                    right = right.replace(tzinfo=None)
+                return left >= right if op == "gte" else left <= right
+            if op == "in":
+                values = expected if isinstance(expected, list) else [expected]
+                needle = {str(v).strip().lower() for v in values if v is not None and str(v).strip()}
+                return str(actual or "").strip().lower() in needle
+            # eq
+            if isinstance(expected, bool) or field in {"shared_to_scm", "deal_won", "locked"}:
+                return bool(actual) is bool(expected if not isinstance(expected, str)
+                                            else expected.strip().lower() in {"1", "true", "yes"})
+            return str(actual or "").strip().lower() == str(expected or "").strip().lower()
+
+        return [row for row in rows if all(matches(row, spec) for spec in normalized)]
+
+    def _employee_name_map(self, ctx: TenantContext, rows: list, columns: list[str]) -> dict[str, str]:
+        emp_keys = {
+            "owner_employee_id",
+            "presales_owner_id",
+            "assign_to_id",
+            "account_owner_id",
+            "organizer_employee_id",
+            "tagged_employee_id",
+            "owner_id",
+        }
+        needed = emp_keys.intersection(columns)
+        if not needed:
+            return {}
+        ids: set[UUID] = set()
+        for row in rows:
+            for key in needed:
+                raw = getattr(row, key, None)
+                if raw is None:
+                    continue
+                try:
+                    ids.add(raw if isinstance(raw, UUID) else UUID(str(raw)))
+                except ValueError:
+                    continue
+        if not ids:
+            return {}
+        out: dict[str, str] = {}
+        for emp_id in ids:
+            emp = self._employees.get_by_id(ctx, emp_id)
+            if emp is None:
+                continue
+            label = " ".join(
+                part for part in [getattr(emp, "first_name", None), getattr(emp, "last_name", None)] if part
+            ).strip()
+            if not label:
+                label = getattr(emp, "employee_code", None) or str(emp_id)
+            out[str(emp_id)] = label
+        return out
 
     def _next_report_code(self, company_id: UUID) -> str:
         count = self._db.scalar(
@@ -334,7 +463,7 @@ class CRMReportService:
         if module_key == "products":
             return ProductService(self._db).list(ctx, company_id)
         if module_key == "meetings":
-            return MeetingService(self._db).list(ctx, company_id)
+            return self._enrich_meetings_with_company(ctx, company_id)
         if module_key == "customer_followups":
             return FollowupService(self._db).list(ctx, company_id)
         if module_key == "oem":
@@ -361,6 +490,23 @@ class CRMReportService:
 
     def _companies_by_id(self, ctx: TenantContext, company_id: UUID) -> dict[str, object]:
         return {str(c.id): c for c in CompanyService(self._db).list(ctx, company_id)}
+
+    def _enrich_meetings_with_company(self, ctx: TenantContext, company_id: UUID) -> list:
+        meetings = MeetingService(self._db).list(ctx, company_id)
+        companies = self._companies_by_id(ctx, company_id)
+        rows: list = []
+        for meeting in meetings:
+            account_id = getattr(meeting, "company_account_id", None)
+            account = companies.get(str(account_id)) if account_id else None
+            rows.append(
+                _ReportRow(
+                    meeting,
+                    SimpleNamespace(
+                        company_account_name=getattr(account, "customer_name", None) if account else None,
+                    ),
+                )
+            )
+        return rows
 
     def _enrich_leads_with_company(self, ctx: TenantContext, company_id: UUID) -> list:
         leads = self._leads.list(ctx, company_id)
@@ -469,5 +615,22 @@ class CRMReportService:
             return value.isoformat()
         return value
 
-    def _row_to_dict(self, row, columns: list[str]) -> dict:
-        return {key: self._format_value(getattr(row, key, None)) for key in columns}
+    def _row_to_dict(self, row, columns: list[str], *, name_map: dict[str, str] | None = None) -> dict:
+        emp_keys = {
+            "owner_employee_id",
+            "presales_owner_id",
+            "assign_to_id",
+            "account_owner_id",
+            "organizer_employee_id",
+            "tagged_employee_id",
+            "owner_id",
+        }
+        out: dict = {}
+        for key in columns:
+            value = getattr(row, key, None)
+            if key in emp_keys and value is not None and name_map:
+                label = name_map.get(str(value))
+                out[key] = label if label else self._format_value(value)
+            else:
+                out[key] = self._format_value(value)
+        return out

@@ -2457,10 +2457,19 @@ class KycRecordResponse(OrmModel):
 # --- Custom / saved reports ---
 
 
+class ReportFilterSpec(BaseModel):
+    """Saved-report filter. Company/account filters are intentionally unsupported."""
+
+    field: str
+    op: str = "eq"  # eq | in | gte | lte
+    value: str | list[str] | None = None
+
+
 class SavedReportCreate(BaseModel):
     report_name: str
     primary_module: str
     columns: list[str]
+    filters: list[ReportFilterSpec] | None = None
     folder_name: str | None = None
     description: str | None = None
     company_id: UUID | None = None
@@ -2469,6 +2478,7 @@ class SavedReportCreate(BaseModel):
 class SavedReportUpdate(BaseModel):
     report_name: str | None = None
     columns: list[str] | None = None
+    filters: list[ReportFilterSpec] | None = None
     folder_name: str | None = None
     description: str | None = None
     version: int | None = None
@@ -2497,6 +2507,7 @@ class SavedReportResponse(OrmModel):
 class ReportRunRequest(BaseModel):
     primary_module: str
     columns: list[str]
+    filters: list[ReportFilterSpec] | None = None
     company_id: UUID | None = None
     preview_limit: int | None = None
 
@@ -2507,6 +2518,47 @@ class ReportRunResponse(BaseModel):
     record_count: int
     primary_module: str
     module_label: str
+
+
+class SalesTargetUpsert(BaseModel):
+    employee_id: UUID
+    fiscal_year: int
+    quarter: str
+    target_amount: Decimal
+    notes: str | None = None
+    company_id: UUID | None = None
+
+
+class SalesTargetBulkUpsert(BaseModel):
+    items: list[SalesTargetUpsert]
+
+
+class SalesTargetResponse(BaseModel):
+    id: UUID
+    employee_id: UUID
+    employee_name: str | None = None
+    employee_code: str | None = None
+    fiscal_year: int
+    quarter: str
+    target_amount: Decimal
+    notes: str | None = None
+    company_id: UUID
+    version: int
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class SalesTargetComparisonRow(BaseModel):
+    employee_id: UUID
+    employee_name: str | None = None
+    employee_code: str | None = None
+    fiscal_year: int
+    quarter: str
+    target_amount: Decimal
+    achieved_amount: Decimal
+    pipeline_amount: Decimal
+    committed_amount: Decimal
+    target_id: UUID | None = None
 
 
 class GlobalSearchHit(BaseModel):

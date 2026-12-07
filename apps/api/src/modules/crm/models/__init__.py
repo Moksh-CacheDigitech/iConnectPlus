@@ -31,6 +31,7 @@ from modules.crm.models.pipeline import CrmPipeline
 from modules.crm.models.product import CrmProduct
 from modules.crm.models.quote import CrmQuote, CrmQuoteLine, CrmQuoteRevisionSnapshot
 from modules.crm.models.saved_report import CrmSavedReport
+from modules.crm.models.sales_target import CrmSalesTarget
 from modules.crm.models.state_history import CrmStateHistory
 from modules.crm.models.task import CrmTask
 from modules.crm.models.tenant_settings import CrmTenantSettings
@@ -74,6 +75,7 @@ __all__ = [
     "CrmQuoteLine",
     "CrmQuoteRevisionSnapshot",
     "CrmSavedReport",
+    "CrmSalesTarget",
     "CrmStateHistory",
     "CrmTask",
     "CrmTenantSettings",

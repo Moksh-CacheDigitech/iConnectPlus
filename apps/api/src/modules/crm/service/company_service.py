@@ -15,7 +15,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from core.exceptions import AppException, ConflictException, NotFoundException
+from core.exceptions import AppException, ConflictException, ForbiddenException, NotFoundException
 from modules.crm.domain.enums import CrmEntityType, LeadStatus
 from modules.crm.models import CrmCompany
 from modules.crm.repository.company_repository import CompanyRepository
@@ -289,6 +289,177 @@ class CompanyService:
             company_id=account.company_id,
             **lead_fields,
         )
+
+    def owner_dashboard(
+        self,
+        ctx: TenantContext,
+        company_id: UUID | None = None,
+        *,
+        created_from: date | None = None,
+        created_to: date | None = None,
+        owner_employee_id: UUID | None = None,
+        unassigned_only: bool = False,
+        sort_by: str = "owner_name",
+        sort_dir: str = "asc",
+    ) -> dict:
+        """Admin owner-wise company counts + optional owner company drilldown."""
+        from datetime import datetime, time, timezone
+
+        from sqlalchemy import func, select
+
+        from modules.crm.models import CrmLead, CrmOpportunity
+        from modules.master_data.repository.employee_repository import EmployeeRepository
+
+        if not self._crm_admin.is_admin(ctx):
+            raise ForbiddenException("Owner dashboard is available to CRM admins only")
+
+        cid = self._scope.resolve_list_company_id(ctx, company_id)
+        stmt = select(CrmCompany).where(
+            CrmCompany.company_id == cid,
+            CrmCompany.is_deleted.is_(False),
+            CrmCompany.tenant_id == ctx.tenant_id,
+        )
+        if created_from is not None:
+            start = datetime.combine(created_from, time.min, tzinfo=timezone.utc)
+            stmt = stmt.where(CrmCompany.created_at >= start)
+        if created_to is not None:
+            end = datetime.combine(created_to, time.max, tzinfo=timezone.utc)
+            stmt = stmt.where(CrmCompany.created_at <= end)
+
+        # Date-filtered universe for owner aggregates (keep full owner list on drilldown).
+        all_companies = list(self._db.scalars(stmt).all())
+        employees = EmployeeRepository(self._db)
+
+        by_owner: dict[UUID | None, list[CrmCompany]] = {}
+        for company in all_companies:
+            by_owner.setdefault(company.account_owner_id, []).append(company)
+
+        owner_rows: list[dict] = []
+        for owner_id, owned in by_owner.items():
+            if owner_id is None:
+                owner_name = "Unassigned"
+                owner_code = None
+            else:
+                emp = employees.get_by_id(ctx, owner_id)
+                owner_name = (
+                    " ".join(
+                        part for part in [getattr(emp, "first_name", None), getattr(emp, "last_name", None)] if part
+                    ).strip()
+                    if emp is not None
+                    else str(owner_id)
+                ) or str(owner_id)
+                owner_code = getattr(emp, "employee_code", None) if emp is not None else None
+
+            account_ids = [c.id for c in owned]
+            lead_count = (
+                int(
+                    self._db.scalar(
+                        select(func.count())
+                        .select_from(CrmLead)
+                        .where(
+                            CrmLead.company_id == cid,
+                            CrmLead.is_deleted.is_(False),
+                            CrmLead.company_account_id.in_(account_ids),
+                        )
+                    )
+                    or 0
+                )
+                if account_ids
+                else 0
+            )
+            opp_count = (
+                int(
+                    self._db.scalar(
+                        select(func.count())
+                        .select_from(CrmOpportunity)
+                        .where(
+                            CrmOpportunity.company_id == cid,
+                            CrmOpportunity.is_deleted.is_(False),
+                            CrmOpportunity.company_account_id.in_(account_ids),
+                        )
+                    )
+                    or 0
+                )
+                if account_ids
+                else 0
+            )
+
+            owner_rows.append(
+                {
+                    "owner_employee_id": str(owner_id) if owner_id else None,
+                    "owner_name": owner_name,
+                    "owner_code": owner_code,
+                    "company_count": len(owned),
+                    "lead_count": lead_count,
+                    "opportunity_count": opp_count,
+                }
+            )
+
+        key = sort_by if sort_by in {"owner_name", "company_count", "lead_count", "opportunity_count"} else "owner_name"
+        reverse = (sort_dir or "asc").lower() == "desc"
+        owner_rows.sort(
+            key=lambda r: (r[key] is None, r[key] if isinstance(r[key], str) else r[key] or 0),
+            reverse=reverse,
+        )
+
+        company_rows: list[dict] = []
+        if owner_employee_id is not None or unassigned_only:
+            if unassigned_only:
+                drill_companies = [c for c in all_companies if c.account_owner_id is None]
+            else:
+                drill_companies = [c for c in all_companies if c.account_owner_id == owner_employee_id]
+
+            for company in drill_companies:
+                emp = (
+                    employees.get_by_id(ctx, company.account_owner_id)
+                    if company.account_owner_id
+                    else None
+                )
+                owner_name = (
+                    " ".join(
+                        part for part in [getattr(emp, "first_name", None), getattr(emp, "last_name", None)] if part
+                    ).strip()
+                    if emp is not None
+                    else ("Unassigned" if company.account_owner_id is None else str(company.account_owner_id))
+                )
+                company_rows.append(
+                    {
+                        "id": str(company.id),
+                        "account_number": company.account_number,
+                        "customer_name": company.customer_name,
+                        "account_owner_id": str(company.account_owner_id) if company.account_owner_id else None,
+                        "owner_name": owner_name or "Unassigned",
+                        "status": company.status,
+                        "created_at": company.created_at.isoformat() if company.created_at else None,
+                        "industry": company.industry,
+                    }
+                )
+
+            ckey = (
+                sort_by
+                if sort_by in {"customer_name", "account_number", "owner_name", "created_at"}
+                else "customer_name"
+            )
+            company_rows.sort(
+                key=lambda r: (
+                    r.get(ckey) is None,
+                    str(r.get(ckey) or ""),
+                ),
+                reverse=reverse,
+            )
+
+        return {
+            "owners": owner_rows,
+            "companies": company_rows,
+            "filters": {
+                "created_from": created_from.isoformat() if created_from else None,
+                "created_to": created_to.isoformat() if created_to else None,
+                "owner_employee_id": str(owner_employee_id) if owner_employee_id else None,
+                "unassigned_only": unassigned_only,
+                "sort_by": sort_by,
+                "sort_dir": sort_dir,
+            },
+        }
 
     def _annotate_access(self, ctx: TenantContext, rows: list[CrmCompany]) -> list[dict]:
         """Attach has_access / pending request status for list responses.
