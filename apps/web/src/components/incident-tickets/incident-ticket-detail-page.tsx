@@ -118,7 +118,10 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
     setLoading(true);
     setError(null);
     try {
-      const row = await getIncidentTicket(ticketId);
+      const assigneesPromise = canManage
+        ? listIncidentAssignees().catch(() => [] as IncidentAssigneeOption[])
+        : Promise.resolve([] as IncidentAssigneeOption[]);
+      const [row, users] = await Promise.all([getIncidentTicket(ticketId), assigneesPromise]);
       setTicket(row);
       setSourceId(row.source_id ?? "");
       setStartTime(row.start_time ?? "");
@@ -132,7 +135,6 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
       setAssigneeId(row.assigned_user_id ?? "");
       setReplyMessage(row.reply_message ?? "");
       if (canManage) {
-        const users = await listIncidentAssignees().catch(() => [] as IncidentAssigneeOption[]);
         setAssignees(users);
       }
     } catch (err) {
@@ -462,19 +464,36 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
                 </p>
                 {ticket.assigned_at ? (
                   <p className="text-xs text-muted-foreground">
-                    Assigned {ticket.assigned_at.slice(0, 19).replace("T", " ")}. You can reassign
-                    until the ticket is closed.
+                    Assigned{" "}
+                    {new Date(ticket.assigned_at).toLocaleString("en-IN", {
+                      timeZone: "Asia/Kolkata",
+                      day: "2-digit",
+                      month: "2-digit",
+                      year: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      second: "2-digit",
+                      hour12: false,
+                    })}
+                    . You can reassign until the ticket is closed.
                   </p>
                 ) : null}
               </div>
             ) : null}
             <Field label={isAssigned ? "Reassign to HRMS user" : "Assign to HRMS user"}>
               <select
-                className="h-9 w-full rounded-md border border-border bg-background px-2.5 text-sm"
+                className="h-9 w-full cursor-pointer rounded-md border border-border bg-background px-2.5 text-sm"
                 value={assigneeId}
                 onChange={(e) => setAssigneeId(e.target.value)}
+                disabled={loading && assignees.length === 0}
               >
-                <option value="">Select HRMS user…</option>
+                <option value="">
+                  {loading && assignees.length === 0
+                    ? "Loading HRMS users…"
+                    : assignees.length === 0
+                      ? "No HRMS assignees available"
+                      : "Select HRMS user…"}
+                </option>
                 {assignees.map((u) => (
                   <option key={u.id} value={u.id}>
                     {u.employee_code
@@ -601,7 +620,17 @@ export function IncidentTicketDetailPage({ ticketId }: { ticketId: string }) {
           <div className="space-y-2 p-4 text-sm">
             {ticket.solved_at ? (
               <p className="text-xs text-muted-foreground">
-                Closed at {ticket.solved_at.slice(0, 19).replace("T", " ")}
+                Closed at{" "}
+                {new Date(ticket.solved_at).toLocaleString("en-IN", {
+                  timeZone: "Asia/Kolkata",
+                  day: "2-digit",
+                  month: "2-digit",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  second: "2-digit",
+                  hour12: false,
+                })}
               </p>
             ) : null}
             <p className="whitespace-pre-wrap">{ticket.reply_message}</p>

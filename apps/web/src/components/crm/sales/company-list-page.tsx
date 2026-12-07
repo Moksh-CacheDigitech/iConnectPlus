@@ -28,11 +28,15 @@ import {
   useTableSort,
   type SortValue,
 } from "@/components/crm/sales/crm-table-sort";
+import { Button } from "@/components/ui/button";
+import { useAuthUser } from "@/hooks/use-auth-user";
+import { canManageModuleUsers } from "@/lib/module-access";
 import { ApiClientError } from "@/services/api-client";
 import { safeEntityHref } from "@/lib/html";
 import {
   listCompanies,
   listCrmMemberOptions,
+  requestCompanyAccess,
   type Company,
   type Option,
 } from "@/services/sales-crm-service";
@@ -51,43 +55,11 @@ function formatSource(source: string | null | undefined): string {
   return source.replaceAll("_", " ");
 }
 
-export function CompanyListPage() {
-  const [rows, setRows] = useState<Company[]>([]);
-  const [employees, setEmployees] = useState<Option[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
+function useCompanyTable(rows: Company[], ownerLabelById: Map<string, string>) {
   const { settings } = useCrmSettingsEffective();
   const [visibleColumns, setVisibleColumns, columnKeys] = useCompanyListVisibleColumns();
   const { sortBy, sortDir, onSort } = useTableSort<SortKey>("customer_name");
-
-  const ownerLabelById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const e of employees) map.set(e.id, e.label);
-    return map;
-  }, [employees]);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [companies, employeeOptions] = await Promise.all([
-        listCompanies(),
-        listCrmMemberOptions().catch(() => [] as Option[]),
-      ]);
-      setRows(companies);
-      setEmployees(employeeOptions);
-    } catch (err) {
-      setRows([]);
-      setError(err instanceof ApiClientError ? err.message : "Failed to load companies");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const [query, setQuery] = useState("");
 
   const columnOrder = useMemo(() => {
     const defs = companyTableColumnDefs(settings).map((c) => c.key);
@@ -130,6 +102,54 @@ export function CompanyListPage() {
     return sortRows(filtered, sortBy, sortDir, accessors);
   }, [filtered, sortBy, sortDir, ownerLabelById, columnOrder]);
 
+  return {
+    settings,
+    visibleColumns,
+    setVisibleColumns,
+    columnKeys,
+    columnOrder,
+    query,
+    setQuery,
+    sortBy,
+    sortDir,
+    onSort,
+    sorted,
+  };
+}
+
+function CompanyAccountsTable({
+  title,
+  rows,
+  ownerLabelById,
+  loading,
+  emptyMessage,
+  showRequestAccess,
+  requestingId,
+  onRequestAccess,
+}: {
+  title: string;
+  rows: Company[];
+  ownerLabelById: Map<string, string>;
+  loading: boolean;
+  emptyMessage: string;
+  showRequestAccess?: boolean;
+  requestingId?: string | null;
+  onRequestAccess?: (row: Company) => void;
+}) {
+  const {
+    settings,
+    visibleColumns,
+    setVisibleColumns,
+    columnKeys,
+    columnOrder,
+    query,
+    setQuery,
+    sortBy,
+    sortDir,
+    onSort,
+    sorted,
+  } = useCompanyTable(rows, ownerLabelById);
+
   function renderCell(row: Company, col: CompanyListColumnId) {
     if (col.startsWith("cf_")) {
       const val = (row.custom_fields as Record<string, unknown> | undefined)?.[col];
@@ -137,7 +157,9 @@ export function CompanyListPage() {
     }
     switch (col) {
       case "customer_name":
-        return (
+        return row.has_access === false ? (
+          <span className="font-medium text-foreground">{row.customer_name}</span>
+        ) : (
           <Link
             href={safeEntityHref("/crm/companies", row.id)}
             className="cursor-pointer font-medium hover:underline"
@@ -164,7 +186,167 @@ export function CompanyListPage() {
     }
   }
 
-  const colSpan = Math.max(columnOrder.length, 1) + 1;
+  const colSpan = Math.max(columnOrder.length, 1) + 1 + (showRequestAccess ? 1 : 0);
+
+  return (
+    <CrmListPanel>
+      <CrmListToolbar
+        title={title}
+        icon={Building2}
+        count={sorted.length}
+        actions={
+          <CompanyListColumnPicker
+            visible={visibleColumns}
+            onChange={setVisibleColumns}
+            columnKeys={columnKeys}
+            settings={settings}
+          />
+        }
+        search={{
+          value: query,
+          onChange: setQuery,
+          placeholder: "Search companies…",
+        }}
+      />
+
+      <div className="erp-scroll overflow-x-auto">
+        <table className="w-full min-w-[720px] text-left text-sm">
+          <thead>
+            <tr className={CRM_TABLE_HEAD_ROW}>
+              <CrmSerialTh />
+              {columnOrder.map((col) => (
+                <CrmSortableTh
+                  key={col}
+                  label={companyColumnLabel(settings, col)}
+                  sortKey={col}
+                  activeKey={sortBy}
+                  dir={sortDir}
+                  onSort={onSort}
+                />
+              ))}
+              {showRequestAccess ? (
+                <th className="px-4 py-2.5 text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  Access
+                </th>
+              ) : null}
+            </tr>
+          </thead>
+          <tbody>
+            {loading ? (
+              <tr>
+                <td colSpan={colSpan} className="px-4 py-10 text-center text-muted-foreground">
+                  Loading companies…
+                </td>
+              </tr>
+            ) : sorted.length === 0 ? (
+              <tr>
+                <td colSpan={colSpan} className="px-4 py-10 text-center text-muted-foreground">
+                  {emptyMessage}
+                </td>
+              </tr>
+            ) : (
+              sorted.map((row, index) => (
+                <tr
+                  key={row.id}
+                  className="border-b border-border/50 transition-colors last:border-0 hover:bg-accent/30"
+                >
+                  <CrmSerialTd index={index} />
+                  {columnOrder.map((col) => (
+                    <td
+                      key={col}
+                      className={`px-4 py-2.5 text-muted-foreground ${col === "customer_name" ? "text-foreground" : ""}`}
+                    >
+                      {renderCell(row, col)}
+                    </td>
+                  ))}
+                  {showRequestAccess ? (
+                    <td className="px-4 py-2.5 text-right">
+                      {row.access_request_status === "pending" ? (
+                        <span className="text-xs text-amber-700">Request pending</span>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="cursor-pointer transition-opacity duration-200 hover:opacity-90"
+                          disabled={requestingId === row.id}
+                          onClick={() => onRequestAccess?.(row)}
+                        >
+                          {requestingId === row.id ? "Requesting…" : "Request Access"}
+                        </Button>
+                      )}
+                    </td>
+                  ) : null}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </CrmListPanel>
+  );
+}
+
+export function CompanyListPage() {
+  const { user, adminModuleKeys, loading: authLoading } = useAuthUser();
+  const isCrmAdmin = canManageModuleUsers("crm", adminModuleKeys, user?.userType);
+
+  const [myRows, setMyRows] = useState<Company[]>([]);
+  const [allRows, setAllRows] = useState<Company[]>([]);
+  const [employees, setEmployees] = useState<Option[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [requestingId, setRequestingId] = useState<string | null>(null);
+
+  const ownerLabelById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const e of employees) map.set(e.id, e.label);
+    return map;
+  }, [employees]);
+
+  const discoverableRows = useMemo(
+    () => allRows.filter((row) => row.has_access !== true),
+    [allRows],
+  );
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [mine, all, employeeOptions] = await Promise.all([
+        listCompanies("mine"),
+        listCompanies("all"),
+        listCrmMemberOptions().catch(() => [] as Option[]),
+      ]);
+      setMyRows(mine);
+      setAllRows(all);
+      setEmployees(employeeOptions);
+    } catch (err) {
+      setMyRows([]);
+      setAllRows([]);
+      setError(err instanceof ApiClientError ? err.message : "Failed to load companies");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function handleRequestAccess(row: Company) {
+    setRequestingId(row.id);
+    setActionError(null);
+    try {
+      await requestCompanyAccess(row.id);
+      await load();
+    } catch (err) {
+      setActionError(err instanceof ApiClientError ? err.message : "Failed to request access");
+    } finally {
+      setRequestingId(null);
+    }
+  }
 
   return (
     <CrmPage>
@@ -182,79 +364,30 @@ export function CompanyListPage() {
       />
 
       {error ? <CrmErrorBanner>{error}</CrmErrorBanner> : null}
+      {actionError ? <CrmErrorBanner>{actionError}</CrmErrorBanner> : null}
 
-      <CrmListPanel>
-        <CrmListToolbar
-          title="Accounts"
-          icon={Building2}
-          count={sorted.length}
-          actions={
-            <CompanyListColumnPicker
-              visible={visibleColumns}
-              onChange={setVisibleColumns}
-              columnKeys={columnKeys}
-              settings={settings}
-            />
-          }
-          search={{
-            value: query,
-            onChange: setQuery,
-            placeholder: "Search companies…",
-          }}
+      <div className="space-y-4">
+        <CompanyAccountsTable
+          title="My accounts"
+          rows={myRows}
+          ownerLabelById={ownerLabelById}
+          loading={loading}
+          emptyMessage="No accounts in your access list yet. Request access below or create a company."
         />
 
-        <div className="erp-scroll overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-sm">
-            <thead>
-              <tr className={CRM_TABLE_HEAD_ROW}>
-                <CrmSerialTh />
-                {columnOrder.map((col) => (
-                  <CrmSortableTh
-                    key={col}
-                    label={companyColumnLabel(settings, col)}
-                    sortKey={col}
-                    activeKey={sortBy}
-                    dir={sortDir}
-                    onSort={onSort}
-                  />
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={colSpan} className="px-4 py-10 text-center text-muted-foreground">
-                    Loading companies…
-                  </td>
-                </tr>
-              ) : sorted.length === 0 ? (
-                <tr>
-                  <td colSpan={colSpan} className="px-4 py-10 text-center text-muted-foreground">
-                    No companies yet. Create one to start the sales blueprint.
-                  </td>
-                </tr>
-              ) : (
-                sorted.map((row, index) => (
-                  <tr
-                    key={row.id}
-                    className="border-b border-border/50 transition-colors last:border-0 hover:bg-accent/30"
-                  >
-                    <CrmSerialTd index={index} />
-                    {columnOrder.map((col) => (
-                      <td
-                        key={col}
-                        className={`px-4 py-2.5 text-muted-foreground ${col === "customer_name" ? "text-foreground" : ""}`}
-                      >
-                        {renderCell(row, col)}
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </CrmListPanel>
+        {!authLoading && !isCrmAdmin ? (
+          <CompanyAccountsTable
+            title="All CRM accounts"
+            rows={discoverableRows}
+            ownerLabelById={ownerLabelById}
+            loading={loading}
+            emptyMessage="No other company accounts to request."
+            showRequestAccess
+            requestingId={requestingId}
+            onRequestAccess={(row) => void handleRequestAccess(row)}
+          />
+        ) : null}
+      </div>
     </CrmPage>
   );
 }

@@ -260,6 +260,32 @@ export type Company = {
   version: number;
   created_at?: string | null;
   updated_at?: string | null;
+  has_access?: boolean;
+  access_request_status?: string | null;
+};
+
+export type CompanyAccessGrant = {
+  id: string;
+  company_account_id: string;
+  user_id: string;
+  display_name: string | null;
+  email: string;
+  member_role: string | null;
+  source: string;
+  granted_by: string | null;
+  granted_at: string | null;
+};
+
+export type CompanyAccessRequestRow = {
+  id: string;
+  company_account_id: string;
+  company_name: string | null;
+  requested_by: string;
+  status: string;
+  note: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  decision_remark: string | null;
 };
 
 export type CompanyFormInput = {
@@ -296,8 +322,49 @@ export type CompanyFormInput = {
   custom_fields?: Record<string, unknown> | null;
 };
 
-export async function listCompanies(): Promise<Company[]> {
-  return listAllCrmPages<Company>(CRM_COMPANIES_API);
+export async function listCompanies(scope: "mine" | "all" = "mine"): Promise<Company[]> {
+  return listAllCrmPages<Company>(CRM_COMPANIES_API, { scope });
+}
+
+export async function listCompanyAccess(companyAccountId: string): Promise<CompanyAccessGrant[]> {
+  const res = await apiClient<CompanyAccessGrant[]>(
+    `${CRM_COMPANIES_API}/${encodeURIComponent(companyAccountId)}/access`,
+  );
+  return asArray(res.data);
+}
+
+export async function grantCompanyAccess(
+  companyAccountId: string,
+  body: { user_id: string; member_role?: "sales" | "isr" | "other" },
+): Promise<CompanyAccessGrant> {
+  return unwrap(
+    await apiClient<CompanyAccessGrant>(
+      `${CRM_COMPANIES_API}/${encodeURIComponent(companyAccountId)}/access`,
+      { method: "POST", body },
+    ),
+  );
+}
+
+export async function revokeCompanyAccess(
+  companyAccountId: string,
+  userId: string,
+): Promise<void> {
+  await apiClient(
+    `${CRM_COMPANIES_API}/${encodeURIComponent(companyAccountId)}/access/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function requestCompanyAccess(
+  companyAccountId: string,
+  note?: string | null,
+): Promise<CompanyAccessRequestRow> {
+  return unwrap(
+    await apiClient<CompanyAccessRequestRow>(
+      `${CRM_COMPANIES_API}/${encodeURIComponent(companyAccountId)}/access-requests`,
+      { method: "POST", body: { note: note ?? null } },
+    ),
+  );
 }
 
 export async function peekNextCompanyAccountNumber(): Promise<string> {

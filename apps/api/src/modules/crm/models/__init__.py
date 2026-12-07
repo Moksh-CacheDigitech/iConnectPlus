@@ -7,6 +7,7 @@ from modules.crm.models.call_log import CrmCallLog
 from modules.crm.models.campaign import CrmCampaign
 from modules.crm.models.campaign_member import CrmCampaignMember
 from modules.crm.models.company import CrmCompany
+from modules.crm.models.company_access import CrmCompanyAccess, CrmCompanyAccessRequest
 from modules.crm.models.company_gst import CrmCompanyGst
 from modules.crm.models.contact import CrmContact
 from modules.crm.models.customer_expense import CrmCustomerExpense
@@ -43,6 +44,8 @@ __all__ = [
     "CrmCampaign",
     "CrmCampaignMember",
     "CrmCompany",
+    "CrmCompanyAccess",
+    "CrmCompanyAccessRequest",
     "CrmCompanyGst",
     "CrmContact",
     "CrmCustomerExpense",

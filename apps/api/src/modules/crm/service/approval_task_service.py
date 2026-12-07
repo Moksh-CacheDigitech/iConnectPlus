@@ -51,6 +51,7 @@ _REJECT_DOC_LABEL = {
     "approve_po": "customer PO",
     "approve_internally": "quote",
     "approve": "OVF",
+    "approve_company_access": "company access request",
     "provide_freight": "freight charges",
     "provide_supporting_items": "supporting items",
     "price_supporting_items": "supporting item prices",
@@ -697,6 +698,14 @@ class ApprovalTaskService:
                     digest_key=f"ovf:{ovf.id}:service_visits",
                     created_by=ctx.user_id,
                 )
+            return
+
+        if task.entity_type == "company_access_request":
+            from modules.crm.service.company_access_service import CompanyAccessService
+
+            CompanyAccessService(self._db).apply_my_jobs_decision(
+                ctx, task.entity_id, decision, remark
+            )
             return
 
         action = task.action if decision == "approved" else _REJECT_ACTION_MAP.get(task.action or "", None)

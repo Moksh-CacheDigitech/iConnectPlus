@@ -179,13 +179,22 @@ export function TypeQtyLinesEditor({
           const next = { ...line, ...patch };
           if (patch.delivered !== undefined) {
             if (patch.delivered === "true") {
+              // Default to today; user can edit to any past/today date.
               next.date = todayISODate();
             } else {
               // No / unset → clear so Expected date can be picked.
               next.date = "";
             }
           }
-          if (patch.date !== undefined && next.delivered !== "true") {
+          if (patch.date !== undefined) {
+            const nextDate = patch.date.trim();
+            if (
+              next.delivered === "true" &&
+              nextDate &&
+              nextDate > todayISODate()
+            ) {
+              return line;
+            }
             next.date = patch.date;
           }
           return next;
@@ -293,7 +302,7 @@ export function TypeQtyLinesEditor({
                   className="h-8 w-20 shrink-0"
                   onChange={(e) => updateRow(index, { quantity: e.target.value })}
                 />
-                {datesOnly ? (
+                {datesOnly && showDate ? (
                   <div
                     className={cn(
                       "flex flex-wrap items-center gap-3 text-sm text-foreground",
@@ -337,9 +346,12 @@ export function TypeQtyLinesEditor({
                   <Input
                     type="date"
                     value={line.date}
-                    disabled={disabled || (datesOnly && line.delivered === "true")}
-                    readOnly={datesOnly && line.delivered === "true"}
-                    aria-readonly={datesOnly && line.delivered === "true" ? true : undefined}
+                    disabled={disabled}
+                    max={
+                      datesOnly && line.delivered === "true"
+                        ? todayISODate()
+                        : undefined
+                    }
                     aria-label={
                       line.delivered === "false"
                         ? `Expected delivery date for ${displayTypeLabel}`
@@ -348,12 +360,7 @@ export function TypeQtyLinesEditor({
                     placeholder={
                       line.delivered === "false" ? "Expected date" : undefined
                     }
-                    className={cn(
-                      "h-8 shrink-0",
-                      datesOnly &&
-                      line.delivered === "true" &&
-                      "cursor-default opacity-100",
-                    )}
+                    className="h-8 shrink-0"
                     onChange={(e) => updateRow(index, { date: e.target.value })}
                   />
                 ) : null}

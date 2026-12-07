@@ -24,7 +24,19 @@ const STATUSES = ["", "open", "in_progress", "resolved", "closed"];
 
 function formatTicketTime(value: string | null | undefined): string {
   if (!value) return "—";
-  return value.slice(0, 19).replace("T", " ");
+  const dt = new Date(value);
+  if (Number.isNaN(dt.getTime())) return "—";
+  // Store is UTC; show India local time for ops team.
+  return dt.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
 }
 
 export function IncidentTicketListPage() {

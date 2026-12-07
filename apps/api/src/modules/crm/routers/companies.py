@@ -1,10 +1,10 @@
 """Sales Account (Company) REST endpoints. Company-first: leads can only be
 created from a company (POST /crm/companies/{id}/leads)."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from modules.crm.dependencies import (
@@ -15,6 +15,10 @@ from modules.crm.dependencies import (
     paginate,
 )
 from modules.crm.schemas import (
+    CompanyAccessGrantRequest,
+    CompanyAccessGrantResponse,
+    CompanyAccessRequestCreate,
+    CompanyAccessRequestResponse,
     CompanyCreate,
     CompanyResponse,
     CompanyUpdate,
@@ -22,6 +26,7 @@ from modules.crm.schemas import (
     SalesLeadResponse,
 )
 from modules.crm.service import CompanyService
+from modules.crm.service.company_access_service import CompanyAccessService
 from modules.foundation.dependencies import require_permission
 from modules.foundation.domain.value_objects import TenantContext
 from shared.schemas import APIResponse
@@ -35,8 +40,9 @@ def list_companies(
     db: Annotated[Session, Depends(get_db)],
     pagination: Annotated[PaginationParams, Depends(get_pagination)],
     company_id: UUID | None = None,
+    scope: Annotated[Literal["mine", "all"], Query()] = "mine",
 ):
-    rows = CompanyService(db).list(ctx, company_id)
+    rows = CompanyService(db).list(ctx, company_id, scope=scope)
     return APIResponse(message="OK", data=paginate(rows, pagination))
 
 
@@ -89,6 +95,69 @@ def delete_company(
 ):
     CompanyService(db).delete(ctx, company_account_id)
     return APIResponse(message="OK", data={"id": str(company_account_id)})
+
+
+@companies_router.get(
+    "/{company_account_id}/access",
+    response_model=APIResponse[list[CompanyAccessGrantResponse]],
+)
+def list_company_access(
+    company_account_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require_permission("crm.company:read"))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    rows = CompanyAccessService(db).list_grants(ctx, company_account_id)
+    return APIResponse(message="OK", data=[CompanyAccessGrantResponse(**row) for row in rows])
+
+
+@companies_router.post(
+    "/{company_account_id}/access",
+    response_model=APIResponse[CompanyAccessGrantResponse],
+)
+def grant_company_access(
+    company_account_id: UUID,
+    body: CompanyAccessGrantRequest,
+    ctx: Annotated[TenantContext, Depends(require_permission("crm.company:update"))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    row = CompanyAccessService(db).grant(
+        ctx,
+        company_account_id,
+        user_id=body.user_id,
+        member_role=body.member_role,
+        source="admin_tag",
+    )
+    return APIResponse(message="OK", data=CompanyAccessGrantResponse(**row))
+
+
+@companies_router.delete(
+    "/{company_account_id}/access/{user_id}",
+    response_model=APIResponse[dict[str, str]],
+)
+def revoke_company_access(
+    company_account_id: UUID,
+    user_id: UUID,
+    ctx: Annotated[TenantContext, Depends(require_permission("crm.company:update"))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    CompanyAccessService(db).revoke(ctx, company_account_id, user_id)
+    return APIResponse(message="OK", data={"user_id": str(user_id)})
+
+
+@companies_router.post(
+    "/{company_account_id}/access-requests",
+    response_model=APIResponse[CompanyAccessRequestResponse],
+)
+def request_company_access(
+    company_account_id: UUID,
+    body: CompanyAccessRequestCreate,
+    ctx: Annotated[TenantContext, Depends(require_permission("crm.company:read"))],
+    db: Annotated[Session, Depends(get_db)],
+):
+    row = CompanyAccessService(db).request_access(
+        ctx, company_account_id, note=body.note
+    )
+    return APIResponse(message="OK", data=CompanyAccessRequestResponse(**row))
 
 
 @companies_router.post("/{company_account_id}/leads", response_model=APIResponse[SalesLeadResponse])

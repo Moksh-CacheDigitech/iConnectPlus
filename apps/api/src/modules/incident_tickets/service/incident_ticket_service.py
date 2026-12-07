@@ -240,20 +240,29 @@ class IncidentTicketService:
         return out
 
     def list_assignees(self, ctx: TenantContext) -> list[dict[str, Any]]:
-        """Only the fixed Incident Tickets ops team (10 people)."""
+        """Only the fixed Incident Tickets ops team — HRMS API first, synced ERP logins as fallback."""
         self.require_module_access(ctx)
 
         remote = self._assignees_from_remote_hrms(ctx)
-        if remote:
-            filtered = self._filter_incident_assignees(remote)
-            if filtered:
-                return filtered
+        filtered = self._filter_incident_assignees(remote)
+        if filtered:
+            return filtered
+        return self._assignees_from_synced_users(ctx)
 
+    def _assignees_from_synced_users(self, ctx: TenantContext) -> list[dict[str, Any]]:
+        """Allowlisted ops users already synced into ERP (no live HRMS round-trip)."""
         from sqlalchemy import func
 
-        # Ensure allowlisted emails exist as ERP logins (create via remote path if missing).
+        from modules.master_data.published import EmployeeRead
+
         stmt = (
-            select(SecUser)
+            select(SecUser, EmployeeRead.employee_code)
+            .outerjoin(
+                EmployeeRead,
+                (EmployeeRead.user_id == SecUser.id)
+                & (EmployeeRead.tenant_id == ctx.tenant_id)
+                & (EmployeeRead.is_deleted.is_(False)),
+            )
             .where(
                 SecUser.tenant_id == ctx.tenant_id,
                 SecUser.is_deleted.is_(False),
@@ -262,17 +271,22 @@ class IncidentTicketService:
             )
             .order_by(SecUser.display_name.asc())
         )
-        users = list(self._db.scalars(stmt).all())
-        return [
-            {
-                "id": u.id,
-                "display_name": (u.display_name or "").strip() or u.email,
-                "email": (u.email or "").strip(),
-                "employee_code": None,
-            }
-            for u in users
-            if (u.email or "").strip()
-        ]
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for user, code in self._db.execute(stmt).all():
+            email = (user.email or "").strip().lower()
+            if not email or email in seen:
+                continue
+            seen.add(email)
+            out.append(
+                {
+                    "id": user.id,
+                    "display_name": (user.display_name or "").strip() or email,
+                    "email": (user.email or email).strip(),
+                    "employee_code": (code or "").strip() or None,
+                }
+            )
+        return out
 
     def _assignees_from_remote_hrms(self, ctx: TenantContext) -> list[dict[str, Any]]:
         """Fetch employees from configured HRMS API and ensure ERP logins exist."""
@@ -293,7 +307,16 @@ class IncidentTicketService:
             return []
 
         try:
-            remote_rows = hrms._fetch_all(ctx.tenant_id)
+            # Full roster for the assign dropdown (ignore sync watermark).
+            first, total, _ = hrms._fetch_page(ctx.tenant_id, page=1, updated_since=None)
+            page_size = view.page_size
+            remote_rows = list(first)
+            pages = max(1, (total + page_size - 1) // page_size)
+            for page in range(2, pages + 1):
+                rows, _, _ = hrms._fetch_page(
+                    ctx.tenant_id, page=page, updated_since=None
+                )
+                remote_rows.extend(rows)
         except Exception:
             return []
 

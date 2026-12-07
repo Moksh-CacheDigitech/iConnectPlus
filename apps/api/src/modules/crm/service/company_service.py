@@ -8,6 +8,8 @@ CRM UI) remains untouched for backward compatibility, but the new
 creation.
 """
 
+from __future__ import annotations
+
 from datetime import date
 from uuid import UUID
 
@@ -64,11 +66,27 @@ class CompanyService:
         self._crm_admin = CrmModuleAdminService(db)
         self._visibility = CrmRecordVisibility(db)
 
-    def list(self, ctx: TenantContext, company_id: UUID | None = None):
+    def list(
+        self,
+        ctx: TenantContext,
+        company_id: UUID | None = None,
+        *,
+        scope: str = "mine",
+    ):
         cid = self._scope.resolve_list_company_id(ctx, company_id)
-        allowed = self._visibility.company_account_ids_for_user(ctx, cid)
-        rows = self._repo.list_companies(ctx, cid, account_ids=allowed)
-        return [self._heal_unsafe_fields(row) for row in rows]
+        scope_key = (scope or "mine").strip().lower()
+        if scope_key not in {"mine", "all"}:
+            raise AppException("scope must be 'mine' or 'all'")
+
+        if scope_key == "all":
+            # Directory browse: every sales account in scope (Request Access for others).
+            rows = self._repo.list_companies(ctx, cid, account_ids=None)
+        else:
+            allowed = self._visibility.company_account_ids_for_user(ctx, cid)
+            rows = self._repo.list_companies(ctx, cid, account_ids=allowed)
+
+        healed = [self._heal_unsafe_fields(row) for row in rows]
+        return self._annotate_access(ctx, healed)
 
     def get(self, ctx: TenantContext, row_id: UUID) -> CrmCompany:
         row = self._repo.get(ctx, row_id)
@@ -95,6 +113,9 @@ class CompanyService:
             )
         fields = self._assert_safe_fields(fields)
         row = self._repo.create(ctx, company_id=cid, branch_id=branch_id, account_number=code, **fields)
+        from modules.crm.service.company_access_service import CompanyAccessService
+
+        CompanyAccessService(self._db).ensure_creator_grant(ctx, row)
         self._audit.log_entity_change(
             tenant_id=ctx.tenant_id,
             entity_name="crm_company",
@@ -230,3 +251,24 @@ class CompanyService:
             company_id=account.company_id,
             **lead_fields,
         )
+
+    def _annotate_access(self, ctx: TenantContext, rows: list[CrmCompany]) -> list[dict]:
+        """Attach has_access / pending request status for list responses."""
+        from modules.crm.repository.company_access_repository import CompanyAccessRepository
+        from modules.crm.schemas import CompanyResponse
+
+        is_admin = self._visibility.is_admin(ctx)
+        pending_by_account: dict[UUID, str] = {}
+        if ctx.user_id is not None and rows:
+            pending_by_account = CompanyAccessRepository(self._db).list_pending_statuses_for_user(
+                ctx, ctx.user_id, [row.id for row in rows]
+            )
+
+        payload: list[dict] = []
+        for row in rows:
+            has_access = is_admin or self._visibility.can_access_company(ctx, row)
+            item = CompanyResponse.model_validate(row).model_dump()
+            item["has_access"] = has_access
+            item["access_request_status"] = pending_by_account.get(row.id)
+            payload.append(item)
+        return payload

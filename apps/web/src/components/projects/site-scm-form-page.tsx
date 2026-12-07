@@ -218,7 +218,7 @@ export function SiteScmFormPage({ projectId }: { projectId: string }) {
   return (
     <ProjectsRecordForm
       title="SCM / Logistics"
-      description="Step 3 - Types/quantities and site materials delivery. Next: Onsite Delivery."
+      description="Step 3 - Types/quantities and site materials delivery. Next: IUT."
       backHref={
         stageFormMeta.readOnly
           ? (stageFormMeta.backHref ?? `/projects/projects/${projectId}`)

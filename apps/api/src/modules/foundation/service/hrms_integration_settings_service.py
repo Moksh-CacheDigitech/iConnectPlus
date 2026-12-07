@@ -32,7 +32,7 @@ KEY_PAGE_SIZE = "hrms.integration.page_size"
 KEY_LAST_SYNC_AT = "hrms.integration.last_sync_at"
 KEY_LAST_ATTENDANCE_SYNC_AT = "hrms.integration.last_attendance_sync_at"
 
-DEFAULT_BASE_URL = "http://172.16.110.15:3000"
+DEFAULT_BASE_URL = "http://hrms-172.16.200.154.sslip.io"
 DEFAULT_EMPLOYEES_PATH = "/api/v1/hr/integration/employees"
 DEFAULT_ATTENDANCE_PATH = "/api/v1/hr/integration/attendance"
 DEFAULT_PAGE_SIZE = 100
@@ -181,6 +181,19 @@ def _normalize_path(raw: str, *, default: str = DEFAULT_EMPLOYEES_PATH) -> str:
     return value
 
 
+def _normalize_api_key(raw: str | None) -> str | None:
+    """Strip accidental ``X-HRMS-Api-Key:`` paste prefixes from the secret value."""
+    value = (raw or "").strip()
+    if not value:
+        return None
+    lower = value.lower()
+    for prefix in ("x-hrms-api-key:", "x-hrms-api-key "):
+        if lower.startswith(prefix):
+            value = value[len(prefix) :].strip()
+            break
+    return value or None
+
+
 def _tls_verify_for_url(url: str) -> bool:
     """Skip TLS verify for lab/self-signed hosts (sslip.io, private LAN IPs)."""
     host = (urlparse(url).hostname or "").lower()
@@ -301,7 +314,7 @@ class HrmsIntegrationSettingsService:
             setting_value=str(size),
             updated_by=actor_id,
         )
-        key = (api_key or "").strip()
+        key = _normalize_api_key(api_key)
         if key:
             self._settings.upsert_setting(
                 tenant_id=tenant_id,
@@ -361,10 +374,13 @@ class HrmsIntegrationSettingsService:
         )
 
     def sync(self, *, tenant_id: UUID, actor_user_id: UUID | None) -> HrmsIntegrationSyncResult:
-        remote_rows = self._fetch_all(tenant_id)
+        # Always pull the full employee roster (ignore updated_since). Incremental
+        # deltas cannot safely prune people who left / moved off the remote host.
+        remote_rows = self._fetch_all_employees(tenant_id)
         company_id, branch_id, department_id = self._default_org_scope(tenant_id)
         created = updated = unchanged = skipped = 0
         changed_rows: list[dict[str, Any]] = []
+        remote_by_code: dict[str, str] = {}
 
         for row in remote_rows:
             data = row.get("data") if isinstance(row, dict) else None
@@ -375,6 +391,9 @@ class HrmsIntegrationSettingsService:
             if not code:
                 skipped += 1
                 continue
+            email = str(data.get("email") or "").strip().lower()
+            if email and "@" in email:
+                remote_by_code[code.casefold()] = email
 
             if self._remote_row_unchanged(
                 tenant_id=tenant_id, company_id=company_id, code=code, data=data
@@ -405,6 +424,14 @@ class HrmsIntegrationSettingsService:
                     changed_rows.append(row)
             else:
                 skipped += 1
+
+        # Drop master rows (and later their ERP logins) that are not on the live HRMS.
+        self._prune_employees_absent_from_remote(
+            tenant_id=tenant_id,
+            remote_by_code=remote_by_code,
+            prefer_company_id=company_id,
+            actor_user_id=actor_user_id,
+        )
 
         user_sync = HrmsUserSyncService(self._db).sync(
             tenant_id=tenant_id,
@@ -798,11 +825,11 @@ class HrmsIntegrationSettingsService:
         except Exception:
             # Wrong encryption key after DB/env move — treat as opaque plaintext fallback.
             plain = None
-        value = (plain or raw).strip()
+        value = _normalize_api_key(plain or raw)
         # Encrypted blob that cannot be decrypted is unusable as an API header.
-        if value.startswith("enc:v1:") or value.startswith("enc:hmac:"):
+        if value and (value.startswith("enc:v1:") or value.startswith("enc:hmac:")):
             return None
-        return value or None
+        return value
 
     def _require_config(self, tenant_id: UUID) -> tuple[str, str, int, str]:
         view = self.get(tenant_id)
@@ -926,8 +953,16 @@ class HrmsIntegrationSettingsService:
         )
 
     def _fetch_all(self, tenant_id: UUID) -> list[dict[str, Any]]:
+        """Incremental employee pages (honours last-sync watermark)."""
         updated_since = self._raw(tenant_id, KEY_LAST_SYNC_AT)
-        first, total, _ = self._fetch_page(tenant_id, page=1, updated_since=updated_since)
+        return self._fetch_all_employees(tenant_id, updated_since=updated_since)
+
+    def _fetch_all_employees(
+        self, tenant_id: UUID, *, updated_since: str | None = None
+    ) -> list[dict[str, Any]]:
+        first, total, _ = self._fetch_page(
+            tenant_id, page=1, updated_since=updated_since
+        )
         view = self.get(tenant_id)
         page_size = view.page_size
         all_rows = list(first)
@@ -938,6 +973,69 @@ class HrmsIntegrationSettingsService:
             )
             all_rows.extend(rows)
         return all_rows
+
+    def _prune_employees_absent_from_remote(
+        self,
+        *,
+        tenant_id: UUID,
+        remote_by_code: dict[str, str],
+        prefer_company_id: UUID,
+        actor_user_id: UUID | None,
+    ) -> int:
+        """Soft-delete master employees that are not exact matches on the live HRMS roster.
+
+        Keeps one row per remote employee code (preferring the default company scope).
+        Drops stale codes, wrong emails (e.g. old @cachedigitech.com after host cutover),
+        and cross-company duplicate master rows that inflate Organization → Synced users.
+        """
+        if not remote_by_code:
+            return 0
+        rows = list(
+            self._db.scalars(
+                select(MasterEmployee).where(
+                    MasterEmployee.tenant_id == tenant_id,
+                    MasterEmployee.is_deleted.is_(False),
+                )
+            ).all()
+        )
+        pruned = 0
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        keep_ids: set[UUID] = set()
+        by_code: dict[str, list[MasterEmployee]] = {}
+        for emp in rows:
+            code = (emp.employee_code or "").strip().casefold()
+            if not code:
+                continue
+            by_code.setdefault(code, []).append(emp)
+
+        for code, group in by_code.items():
+            remote_email = remote_by_code.get(code)
+            if not remote_email:
+                continue
+            matching = [
+                emp
+                for emp in group
+                if (emp.email or "").strip().lower() == remote_email
+            ]
+            if not matching:
+                continue
+            preferred = next(
+                (emp for emp in matching if emp.company_id == prefer_company_id),
+                None,
+            )
+            keep = preferred or sorted(matching, key=lambda e: e.created_at or datetime.min.replace(tzinfo=timezone.utc))[0]
+            keep_ids.add(keep.id)
+
+        for emp in rows:
+            if emp.id in keep_ids:
+                continue
+            self._employees.soft_delete_freeing_identity(
+                emp.id,
+                suffix=f"{stamp}-{pruned}",
+                deleted_by=actor_user_id,
+            )
+            pruned += 1
+        return pruned
 
     def _fetch_all_attendance(self, tenant_id: UUID) -> list[dict[str, Any]]:
         view = self.get(tenant_id)

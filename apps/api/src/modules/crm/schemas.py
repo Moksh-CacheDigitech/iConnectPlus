@@ -1017,6 +1017,42 @@ class CompanyResponse(OrmModel):
     custom_fields: dict[str, Any] = Field(default_factory=dict)
     version: int
     created_at: datetime | None = None
+    updated_at: datetime | None = None
+    has_access: bool = True
+    access_request_status: str | None = None
+
+
+class CompanyAccessGrantRequest(BaseModel):
+    user_id: UUID
+    member_role: str = Field(default="sales", pattern="^(sales|isr|other)$")
+
+
+class CompanyAccessGrantResponse(BaseModel):
+    id: UUID
+    company_account_id: UUID
+    user_id: UUID
+    display_name: str | None = None
+    email: str = ""
+    member_role: str | None = None
+    source: str
+    granted_by: UUID | None = None
+    granted_at: datetime | None = None
+
+
+class CompanyAccessRequestCreate(BaseModel):
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class CompanyAccessRequestResponse(BaseModel):
+    id: UUID
+    company_account_id: UUID
+    company_name: str | None = None
+    requested_by: UUID
+    status: str
+    note: str | None = None
+    decided_by: UUID | None = None
+    decided_at: datetime | None = None
+    decision_remark: str | None = None
 
 
 class ContactCreate(BaseModel):

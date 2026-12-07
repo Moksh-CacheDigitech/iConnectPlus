@@ -12,7 +12,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.exceptions import ForbiddenException
-from modules.crm.models import CrmApprovalTask, CrmCompany, CrmLead, CrmOpportunity, CrmOvf, CrmQuote
+from modules.crm.models import (
+    CrmApprovalTask,
+    CrmCompany,
+    CrmCompanyAccess,
+    CrmLead,
+    CrmOpportunity,
+    CrmOvf,
+    CrmQuote,
+)
 from modules.crm.service.crm_module_admin import CrmModuleAdminService
 from modules.foundation.domain.value_objects import TenantContext
 
@@ -151,12 +159,29 @@ class CrmRecordVisibility:
         if not self.can_access_ovf(ctx, ovf):
             raise ForbiddenException("You can only access OVFs from opportunities you created")
 
+    def has_company_access_grant(self, ctx: TenantContext, company_account_id: UUID) -> bool:
+        if ctx.user_id is None:
+            return False
+        return (
+            self._db.scalar(
+                select(CrmCompanyAccess.id).where(
+                    CrmCompanyAccess.tenant_id == ctx.tenant_id,
+                    CrmCompanyAccess.company_account_id == company_account_id,
+                    CrmCompanyAccess.user_id == ctx.user_id,
+                    CrmCompanyAccess.is_deleted.is_(False),
+                ).limit(1)
+            )
+            is not None
+        )
+
     def can_access_company(self, ctx: TenantContext, company: CrmCompany) -> bool:
         if self.is_admin(ctx):
             return True
         if ctx.user_id is None:
             return False
         if company.created_by == ctx.user_id:
+            return True
+        if self.has_company_access_grant(ctx, company.id):
             return True
         # Visible if the user created a lead (or opportunity) under this account.
         lead_hit = self._db.scalar(
@@ -307,7 +332,16 @@ class CrmRecordVisibility:
                 )
             ).all()
         )
-        ids = {cid for cid in (*created, *from_leads, *from_opps) if cid is not None}
+        from_grants = list(
+            self._db.scalars(
+                select(CrmCompanyAccess.company_account_id).where(
+                    CrmCompanyAccess.tenant_id == ctx.tenant_id,
+                    CrmCompanyAccess.user_id == ctx.user_id,
+                    CrmCompanyAccess.is_deleted.is_(False),
+                )
+            ).all()
+        )
+        ids = {cid for cid in (*created, *from_leads, *from_opps, *from_grants) if cid is not None}
         return list(ids)
 
     def filter_created_rows(self, ctx: TenantContext, rows: list) -> list:

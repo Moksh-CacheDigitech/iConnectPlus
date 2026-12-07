@@ -84,11 +84,16 @@ class UserService:
             if is_placeholder_email(user.email) and user.user_type not in ADMIN_USER_TYPES:
                 continue
             link = links.get(user.id)
+            hrms_valid = bool(link and link.valid)
+            # Organization Users is HRMS-sourced: drop pure DB logins that are not
+            # linked to an onboarded HRMS employee (platform admins still listed).
+            if user.user_type not in ADMIN_USER_TYPES and not hrms_valid:
+                continue
             out.append(
                 self.to_response(
                     user,
                     employee_code=link.employee_code if link else None,
-                    hrms_valid=bool(link and link.valid),
+                    hrms_valid=hrms_valid,
                 )
             )
         return out
