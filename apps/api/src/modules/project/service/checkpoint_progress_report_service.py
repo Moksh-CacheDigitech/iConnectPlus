@@ -5,14 +5,11 @@ from __future__ import annotations
 from datetime import date, datetime
 from io import BytesIO
 from typing import Any
-from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.exceptions import AppException, ValidationException
 from modules.foundation.domain.value_objects import TenantContext
-from modules.master_data.published import EmployeeRead
 from modules.project.models.site_installation import PrjSiteInstallation
 from modules.project.repository.po_queue_handoff_repository import PoQueueHandoffRepository
 from modules.project.repository.project_repository import ProjectRepository
@@ -102,17 +99,6 @@ _CHECKPOINTS: tuple[tuple[str, str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("HW-AT Sign-off", "acceptance", ("hwat_signoff_received",), ("hwat_signoff_received",)),
 )
 
-_STAGE_ASSIGNEE_ATTR: dict[str, tuple[str, ...]] = {
-    "survey": ("survey_assignee_employee_id",),
-    "onsite_delivery": (
-        "onsite_delivery_assignee_employee_id",
-        "onsite_assignee_employee_id",
-    ),
-    "material_handover": ("material_handover_assignee_employee_id",),
-    "installation": ("installation_assignee_employee_id",),
-    "acceptance": ("acceptance_assignee_employee_id",),
-}
-
 IDENTITY_HEADERS = ("Project Code", "Project Name", "Cloud Name")
 CHECKPOINT_HEADERS = tuple(label for label, *_ in _CHECKPOINTS)
 REPORT_HEADERS = IDENTITY_HEADERS + CHECKPOINT_HEADERS + ("Remarks",)
@@ -130,9 +116,7 @@ def _format_yes_clicked(raw: Any) -> str:
     if raw is None:
         return ""
     if isinstance(raw, datetime):
-        return (
-            raw.strftime("%d %b %Y, %I:%M %p").lstrip("0").replace(" 0", " ")
-        )
+        return raw.strftime("%d %b %Y").lstrip("0").replace(" 0", " ")
     if isinstance(raw, date):
         return raw.strftime("%d %b %Y").lstrip("0").replace(" 0", " ")
     text = str(raw).strip()
@@ -147,8 +131,6 @@ def _format_yes_clicked(raw: Any) -> str:
             return d.strftime("%d %b %Y").lstrip("0").replace(" 0", " ")
         except ValueError:
             return text[:19].replace("T", " ")
-    if dt.hour or dt.minute or dt.second:
-        return dt.strftime("%d %b %Y, %I:%M %p").lstrip("0").replace(" 0", " ")
     return dt.strftime("%d %b %Y").lstrip("0").replace(" 0", " ")
 
 
@@ -183,16 +165,11 @@ def _checkpoint_cell(
     *,
     done_attrs: tuple[str, ...],
     yes_keys: tuple[str, ...],
-    completed_by: str,
 ) -> str:
     done = any(bool(getattr(site, attr, False)) for attr in done_attrs)
     if not done:
-        return "No"
-    clicked = _resolve_yes_clicked(site, done_attrs=done_attrs, yes_keys=yes_keys)
-    who = (completed_by or "").strip() or "Unassigned"
-    if clicked:
-        return f"Yes ({who}) ({clicked})"
-    return f"Yes ({who})"
+        return ""
+    return _resolve_yes_clicked(site, done_attrs=done_attrs, yes_keys=yes_keys)
 
 
 class CheckpointProgressReportService:
@@ -238,7 +215,6 @@ class CheckpointProgressReportService:
             )
             if s.project_id in project_by_id
         ]
-        names = self._employee_names(ctx, sites)
         rows: list[dict[str, str]] = []
         for site in sorted(
             sites,
@@ -267,12 +243,11 @@ class CheckpointProgressReportService:
                 "Project Name": project_name,
                 "Cloud Name": cloud,
             }
-            for label, stage_key, done_attrs, yes_keys in _CHECKPOINTS:
+            for label, _stage_key, done_attrs, yes_keys in _CHECKPOINTS:
                 row[label] = _checkpoint_cell(
                     site,
                     done_attrs=done_attrs,
                     yes_keys=yes_keys,
-                    completed_by=self._completed_by(site, stage_key, names),
                 )
             row["Remarks"] = (site.remarks or "").strip()
             rows.append(row)
@@ -313,44 +288,3 @@ class CheckpointProgressReportService:
         safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in code) or "report"
         filename = f"checkpoint_report_{safe}.xlsx"
         return buf.getvalue(), filename
-
-    def _completed_by(
-        self,
-        site: PrjSiteInstallation,
-        stage_key: str,
-        names: dict[UUID, str],
-    ) -> str:
-        for attr in _STAGE_ASSIGNEE_ATTR.get(stage_key, ()):
-            emp_id = getattr(site, attr, None)
-            if emp_id is None:
-                continue
-            label = names.get(emp_id)
-            if label:
-                return label
-            return "Assigned"
-        return "Unassigned"
-
-    def _employee_names(
-        self, ctx: TenantContext, sites: list[PrjSiteInstallation]
-    ) -> dict[UUID, str]:
-        ids: set[UUID] = set()
-        for site in sites:
-            for attrs in _STAGE_ASSIGNEE_ATTR.values():
-                for attr in attrs:
-                    emp_id = getattr(site, attr, None)
-                    if emp_id is not None:
-                        ids.add(emp_id)
-        if not ids:
-            return {}
-        rows = self._db.scalars(
-            select(EmployeeRead).where(
-                EmployeeRead.tenant_id == ctx.tenant_id,
-                EmployeeRead.is_deleted.is_(False),
-                EmployeeRead.id.in_(ids),
-            )
-        ).all()
-        out: dict[UUID, str] = {}
-        for emp in rows:
-            name = f"{emp.first_name or ''} {emp.last_name or ''}".strip()
-            out[emp.id] = name or "Assigned"
-        return out

@@ -90,9 +90,9 @@ export function ProjectTrackerPage() {
               Checkpoint progress report
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              One row per cloud under the selected Project Code. Each checkpoint cell is{" "}
-              <span className="font-medium text-foreground/80">Yes (Name) (date)</span> or{" "}
-              <span className="font-medium text-foreground/80">No</span>, plus Remarks.
+              One row per cloud under the selected Project Code. Checkpoint cells show the{" "}
+              <span className="font-medium text-foreground/80">Yes date</span> only;{" "}
+              <span className="font-medium text-foreground/80">No</span> stays blank. Remarks included.
             </p>
           </div>
         </div>
