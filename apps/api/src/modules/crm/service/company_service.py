@@ -72,6 +72,8 @@ class CompanyService:
         company_id: UUID | None = None,
         *,
         scope: str = "mine",
+        offset: int | None = None,
+        limit: int | None = None,
     ):
         cid = self._scope.resolve_list_company_id(ctx, company_id)
         scope_key = (scope or "mine").strip().lower()
@@ -80,10 +82,14 @@ class CompanyService:
 
         if scope_key == "all":
             # Directory browse: every sales account in scope (Request Access for others).
-            rows = self._repo.list_companies(ctx, cid, account_ids=None)
+            rows = self._repo.list_companies(
+                ctx, cid, account_ids=None, offset=offset, limit=limit
+            )
         else:
             allowed = self._visibility.company_account_ids_for_user(ctx, cid)
-            rows = self._repo.list_companies(ctx, cid, account_ids=allowed)
+            rows = self._repo.list_companies(
+                ctx, cid, account_ids=allowed, offset=offset, limit=limit
+            )
 
         healed = [self._heal_unsafe_fields(row) for row in rows]
         return self._annotate_access(ctx, healed)
@@ -253,7 +259,11 @@ class CompanyService:
         )
 
     def _annotate_access(self, ctx: TenantContext, rows: list[CrmCompany]) -> list[dict]:
-        """Attach has_access / pending request status for list responses."""
+        """Attach has_access / pending request status for list responses.
+
+        Access flags are resolved in bulk (not per-row ``can_access_company``)
+        so directory browse stays fast with thousands of sales accounts.
+        """
         from modules.crm.repository.company_access_repository import CompanyAccessRepository
         from modules.crm.schemas import CompanyResponse
 
@@ -264,9 +274,19 @@ class CompanyService:
                 ctx, ctx.user_id, [row.id for row in rows]
             )
 
+        # Batch the same rules as can_access_company (creator / grants / lead / opp).
+        accessible_ids: set[UUID] | None
+        if is_admin:
+            accessible_ids = None  # all
+        elif not rows or ctx.user_id is None:
+            accessible_ids = set()
+        else:
+            allowed = self._visibility.company_account_ids_for_user(ctx, rows[0].company_id)
+            accessible_ids = None if allowed is None else set(allowed)
+
         payload: list[dict] = []
         for row in rows:
-            has_access = is_admin or self._visibility.can_access_company(ctx, row)
+            has_access = accessible_ids is None or row.id in accessible_ids
             item = CompanyResponse.model_validate(row).model_dump()
             item["has_access"] = has_access
             item["access_request_status"] = pending_by_account.get(row.id)

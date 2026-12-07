@@ -25,6 +25,8 @@ class CompanyRepository(CrmScopedRepository):
         company_id: UUID | None,
         *,
         account_ids: list[UUID] | None = None,
+        offset: int | None = None,
+        limit: int | None = None,
     ):
         stmt = select(CrmCompany).where(
             (CrmCompany.company_id == company_id if company_id is not None else true()),
@@ -36,6 +38,10 @@ class CompanyRepository(CrmScopedRepository):
             stmt = stmt.where(CrmCompany.id.in_(account_ids))
         stmt = self.apply_crm_filter(stmt, CrmCompany, ctx, branch_scoped=True)
         stmt = stmt.order_by(CrmCompany.created_at.desc())
+        if offset is not None:
+            stmt = stmt.offset(offset)
+        if limit is not None:
+            stmt = stmt.limit(limit)
         return list(self.db.scalars(stmt).all())
 
     def create(self, ctx: TenantContext, **fields) -> CrmCompany:

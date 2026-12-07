@@ -12,7 +12,6 @@ from modules.crm.dependencies import (
     extract_update_fields,
     get_db,
     get_pagination,
-    paginate,
 )
 from modules.crm.schemas import (
     CompanyAccessGrantRequest,
@@ -42,8 +41,16 @@ def list_companies(
     company_id: UUID | None = None,
     scope: Annotated[Literal["mine", "all"], Query()] = "mine",
 ):
-    rows = CompanyService(db).list(ctx, company_id, scope=scope)
-    return APIResponse(message="OK", data=paginate(rows, pagination))
+    # Paginate in the service/repo before access annotation so directory browse
+    # does not heal/annotate thousands of rows on every page request.
+    rows = CompanyService(db).list(
+        ctx,
+        company_id,
+        scope=scope,
+        offset=pagination.offset,
+        limit=pagination.page_size,
+    )
+    return APIResponse(message="OK", data=rows)
 
 
 @companies_router.get("/next-account-number", response_model=APIResponse[dict[str, str]])
