@@ -541,51 +541,32 @@ export function ReportBuilderPage({
 
           <div className="min-w-0 flex-1 space-y-3">
             <CrmListPanel>
-              <div className="erp-scroll overflow-x-auto">
-                <table className="w-full min-w-[480px] text-left text-sm">
-                  <thead>
-                    <tr className={CRM_TABLE_HEAD_ROW}>
-                      {previewColumns.length === 0 ? (
-                        <th className={CRM_TABLE_HEAD_CELL}>Preview</th>
-                      ) : (
-                        previewColumns.map((col) => (
+              {selectedKeys.length === 0 ? (
+                <p className="px-4 py-10 text-center text-sm text-muted-foreground">
+                  Select columns to preview data.
+                </p>
+              ) : running && !preview ? (
+                <p className="px-4 py-10 text-center text-sm text-muted-foreground">
+                  Loading preview…
+                </p>
+              ) : !preview || preview.rows.length === 0 ? (
+                <p className="px-4 py-10 text-center text-sm text-muted-foreground">
+                  {running ? "Refreshing preview…" : "No rows in preview."}
+                </p>
+              ) : (
+                <div className="erp-scroll overflow-x-auto">
+                  <table className="w-full min-w-[480px] text-left text-sm">
+                    <thead>
+                      <tr className={CRM_TABLE_HEAD_ROW}>
+                        {previewColumns.map((col) => (
                           <th key={col.key} className={CRM_TABLE_HEAD_CELL}>
                             {col.label}
                           </th>
-                        ))
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selectedKeys.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={Math.max(previewColumns.length, 1)}
-                          className="px-4 py-10 text-center text-muted-foreground"
-                        >
-                          Select columns to preview data.
-                        </td>
+                        ))}
                       </tr>
-                    ) : running && !preview ? (
-                      <tr>
-                        <td
-                          colSpan={Math.max(previewColumns.length, 1)}
-                          className="px-4 py-10 text-center text-muted-foreground"
-                        >
-                          Loading preview…
-                        </td>
-                      </tr>
-                    ) : !preview || preview.rows.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={Math.max(previewColumns.length, 1)}
-                          className="px-4 py-10 text-center text-muted-foreground"
-                        >
-                          {running ? "Refreshing preview…" : "No rows in preview."}
-                        </td>
-                      </tr>
-                    ) : (
-                      preview.rows.map((row, idx) => (
+                    </thead>
+                    <tbody>
+                      {preview.rows.map((row, idx) => (
                         <tr
                           key={idx}
                           className="border-b border-border/50 transition-colors duration-200 last:border-0 hover:bg-accent/30"
@@ -603,11 +584,11 @@ export function ReportBuilderPage({
                             </td>
                           ))}
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               {preview ? (
                 <p className="border-t border-border/60 px-4 py-2 text-[11px] text-muted-foreground">
                   Preview {preview.rows.length} of {preview.record_count} live record

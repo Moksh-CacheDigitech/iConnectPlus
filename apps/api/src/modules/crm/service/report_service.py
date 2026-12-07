@@ -16,7 +16,6 @@ from modules.crm.repository.base import utcnow
 from modules.crm.repository.lead_repository import LeadRepository
 from modules.crm.service.activity_service import FollowupService, MeetingService
 from modules.crm.service.attachment_service import AttachmentService
-from modules.crm.service.company_service import CompanyService
 from modules.crm.service.contact_service import ContactService
 from modules.crm.service.crm_module_admin import CrmModuleAdminService
 from modules.crm.service.crm_scope_validator import CrmScopeValidator
@@ -32,6 +31,17 @@ from modules.crm.service import report_catalog
 from modules.crm.service.selling_entity_service import SellingEntityService
 from modules.foundation.domain.value_objects import TenantContext
 from modules.master_data.repository.employee_repository import EmployeeRepository
+
+
+def _row_get(row, key: str, default=None):
+    """Read a report field from ORM models, dict payloads, or SimpleNamespace."""
+    if row is None:
+        return default
+    if isinstance(row, dict):
+        return row[key] if key in row else default
+    if isinstance(row, _ReportRow):
+        return row.__getattr__(key)
+    return getattr(row, key, default)
 
 
 class _ReportRow:
@@ -54,18 +64,29 @@ class _ReportRow:
             return False
         return True
 
+    @staticmethod
+    def _source_get(source, key: str):
+        if source is None:
+            return None, False
+        if isinstance(source, dict):
+            if key in source:
+                return source.get(key), True
+            return None, False
+        if hasattr(source, key):
+            return getattr(source, key), True
+        return None, False
+
     def __getattr__(self, key: str):
         found = False
         last = None
         for source in self._sources:
-            if source is None:
+            value, has_key = self._source_get(source, key)
+            if not has_key:
                 continue
-            if hasattr(source, key):
-                found = True
-                value = getattr(source, key)
-                if self._present(value):
-                    return value
-                last = value
+            found = True
+            if self._present(value):
+                return value
+            last = value
         if found:
             return last
         return None
@@ -259,7 +280,7 @@ class CRMReportService:
         col_meta.sort(key=lambda c: order.get(c["key"], 999))
 
         rows = self._load_module_rows(ctx, primary_module, cid)
-        rows = self._apply_non_admin_scope(ctx, rows)
+        rows = self._apply_non_admin_scope(ctx, primary_module, rows)
         rows = self._apply_filters(primary_module, rows, filters)
         name_map = self._employee_name_map(ctx, rows, valid_cols)
         projected = [self._row_to_dict(row, valid_cols, name_map=name_map) for row in rows]
@@ -348,7 +369,7 @@ class CRMReportService:
             field = spec["field"]
             op = spec["op"]
             expected = spec.get("value")
-            actual = getattr(row, field, None)
+            actual = _row_get(row, field)
             if op in {"gte", "lte"}:
                 left = parse_dt(actual)
                 right = parse_dt(expected)
@@ -388,7 +409,7 @@ class CRMReportService:
         ids: set[UUID] = set()
         for row in rows:
             for key in needed:
-                raw = getattr(row, key, None)
+                raw = _row_get(row, key)
                 if raw is None:
                     continue
                 try:
@@ -424,32 +445,61 @@ class CRMReportService:
         emp = self._employees.get_by_user_id(ctx, ctx.user_id)
         return emp.id if emp is not None else None
 
-    def _apply_non_admin_scope(self, ctx: TenantContext, rows: list) -> list:
-        """Defense-in-depth: keep only creator-owned rows for non-admins.
+    def _apply_non_admin_scope(self, ctx: TenantContext, module_key: str, rows: list) -> list:
+        """Defense-in-depth for shared master catalogs only.
 
-        Primary module loaders already apply creator scope; this catches
-        modules that still list shared masters (products, OEMs, etc.).
+        Transactional CRM modules already apply owner/grant/creator visibility in
+        their loaders — re-filtering by created_by alone would hide granted rows.
         """
         if self._visibility.is_admin(ctx):
+            return rows
+        visibility_scoped = {
+            "companies",
+            "leads",
+            "opportunities",
+            "quotes",
+            "ovf",
+            "contacts",
+            "meetings",
+            "customer_followups",
+            "kyc",
+            "oem_quotes",
+            "boq",
+            "sow",
+            "purchase_orders",
+            "distributors",
+            "end_customers",
+        }
+        if module_key in visibility_scoped:
             return rows
         if ctx.user_id is None:
             return []
         filtered: list = []
         for row in rows:
-            created_by = getattr(row, "created_by", None)
+            created_by = _row_get(row, "created_by")
             if created_by is not None and created_by == ctx.user_id:
                 filtered.append(row)
                 continue
-            # Derived report rows (distributors / end customers) have no creator -
-            # they already came from creator-scoped leads.
-            if created_by is None and not hasattr(row, "owner_employee_id"):
+            # Shared masters without a creator stay visible when already listed.
+            if created_by is None and _row_get(row, "owner_employee_id") is None:
                 filtered.append(row)
                 continue
         return filtered
 
+    def _list_companies_for_report(self, ctx: TenantContext, company_id: UUID) -> list:
+        """Return ORM company rows (not annotated API dicts) for report projection."""
+        from modules.crm.repository.company_repository import CompanyRepository
+
+        allowed = self._visibility.company_account_ids_for_user(ctx, company_id)
+        return list(
+            CompanyRepository(self._db).list_companies(
+                ctx, company_id, account_ids=allowed
+            )
+        )
+
     def _load_module_rows(self, ctx: TenantContext, module_key: str, company_id: UUID) -> list:
         if module_key == "companies":
-            return CompanyService(self._db).list(ctx, company_id)
+            return self._list_companies_for_report(ctx, company_id)
         if module_key == "leads":
             return self._enrich_leads_with_company(ctx, company_id)
         if module_key == "opportunities":
@@ -489,20 +539,20 @@ class CRMReportService:
         return []
 
     def _companies_by_id(self, ctx: TenantContext, company_id: UUID) -> dict[str, object]:
-        return {str(c.id): c for c in CompanyService(self._db).list(ctx, company_id)}
+        return {str(c.id): c for c in self._list_companies_for_report(ctx, company_id)}
 
     def _enrich_meetings_with_company(self, ctx: TenantContext, company_id: UUID) -> list:
         meetings = MeetingService(self._db).list(ctx, company_id)
         companies = self._companies_by_id(ctx, company_id)
         rows: list = []
         for meeting in meetings:
-            account_id = getattr(meeting, "company_account_id", None)
+            account_id = _row_get(meeting, "company_account_id")
             account = companies.get(str(account_id)) if account_id else None
             rows.append(
                 _ReportRow(
                     meeting,
                     SimpleNamespace(
-                        company_account_name=getattr(account, "customer_name", None) if account else None,
+                        company_account_name=_row_get(account, "customer_name") if account else None,
                     ),
                 )
             )
@@ -513,13 +563,13 @@ class CRMReportService:
         companies = self._companies_by_id(ctx, company_id)
         rows: list = []
         for lead in leads:
-            account_id = getattr(lead, "company_account_id", None)
+            account_id = _row_get(lead, "company_account_id")
             account = companies.get(str(account_id)) if account_id else None
             rows.append(
                 _ReportRow(
                     lead,
                     SimpleNamespace(
-                        company_account_name=getattr(account, "customer_name", None) if account else None,
+                        company_account_name=_row_get(account, "customer_name") if account else None,
                     ),
                 )
             )
@@ -542,12 +592,12 @@ class CRMReportService:
         rows: list = []
         for opp in opps:
             lead = leads_by_id.get(str(opp.lead_id)) if getattr(opp, "lead_id", None) else None
-            account_id = getattr(opp, "company_account_id", None) or (
-                getattr(lead, "company_account_id", None) if lead is not None else None
+            account_id = _row_get(opp, "company_account_id") or (
+                _row_get(lead, "company_account_id") if lead is not None else None
             )
             account = companies.get(str(account_id)) if account_id else None
             extras = SimpleNamespace(
-                company_account_name=getattr(account, "customer_name", None) if account else None,
+                company_account_name=_row_get(account, "customer_name") if account else None,
             )
             if lead is not None:
                 # Prefer opportunity values when both exist (e.g. product_type);
@@ -627,7 +677,7 @@ class CRMReportService:
         }
         out: dict = {}
         for key in columns:
-            value = getattr(row, key, None)
+            value = _row_get(row, key)
             if key in emp_keys and value is not None and name_map:
                 label = name_map.get(str(value))
                 out[key] = label if label else self._format_value(value)
