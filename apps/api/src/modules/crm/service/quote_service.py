@@ -2,8 +2,9 @@
 
 Product rules enforced here:
   3. Quote ONLY after opp has OEM quote attached + state allows.
-  6. Margin gate (HW/SW >=7%, Services >=20%, mixed => stricter) drives
-     internal-approval routing to Management via My Jobs.
+  6. Margin gate (HW/SW >=7%, Services >=20%, mixed => stricter):
+     at/below threshold → Management Default task owners via My Jobs;
+     above threshold → quote creator self-approves in My Jobs.
   8. "Send for approval" creates a My Jobs task + notification stub and can
      lock the record.
 """
@@ -861,22 +862,38 @@ class QuoteService:
         from modules.crm.service.approval_step_owner_service import ApprovalStepOwnerService
         from modules.crm.service.approval_task_service import ApprovalTaskService
 
-        # Approvers are admin-configured Default task owners only — ignore client picks.
+        # Client picks are ignored — routing is margin-driven.
         _ = (assigned_user_id, assigned_user_ids)
-        owner_ids = ApprovalStepOwnerService(self._db).list_user_ids(ctx, "quote_send_for_approval")
-        if not owner_ids:
-            raise ConflictException(
-                "No Quote approval managers configured. "
-                "Set them under CRM Users → Default task owners (Quote — Send for approval)."
+        margin = self.margin_summary(ctx, quote_id)
+        needs_management = bool(margin.get("requires_management_approval"))
+        if needs_management:
+            owner_ids = ApprovalStepOwnerService(self._db).list_user_ids(
+                ctx, "quote_send_for_approval"
             )
+            if not owner_ids:
+                raise ConflictException(
+                    "No Quote approval managers configured. "
+                    "Set them under CRM Users → Default task owners (Quote — Send for approval)."
+                )
+            task_title = f"Approve Quote {quote.quote_no} - margin review"
+            route_team_role = team_role or "management"
+        else:
+            creator_id = ctx.user_id or getattr(quote, "created_by", None)
+            if creator_id is None:
+                raise ConflictException(
+                    "Cannot route self-approval without a signed-in quote owner."
+                )
+            owner_ids = [creator_id]
+            task_title = f"Approve Quote {quote.quote_no} - confirm internal approval"
+            route_team_role = "management"
 
         ApprovalTaskService(self._db).route_approval(
             ctx,
             assigned_user_ids=owner_ids,
-            title=f"Approve Quote {quote.quote_no} - margin review",
+            title=task_title,
             entity_type="quote",
             entity_id=quote.id,
-            team_role=team_role,
+            team_role=route_team_role,
             action="approve_internally",
             company_id=quote.company_id,
             branch_id=quote.branch_id,

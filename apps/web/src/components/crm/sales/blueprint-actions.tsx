@@ -13,9 +13,17 @@ import { FinanceField, FinanceTextarea } from "@/components/finance/journals/fin
 import { ConfirmDialog } from "@/components/finance/journals/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useAuthUser } from "@/hooks/use-auth-user";
 import { ApiClientError } from "@/services/api-client";
 import { extractCustomerPo, type CustomerPoExtract } from "@/services/crm-deal-controls-service";
-import { fileToBase64, getNextDealRegNumber, listApprovalStepOwners, listCrmApprovalUsers, type BlueprintActionPayload } from "@/services/sales-crm-service";
+import {
+  fileToBase64,
+  getNextDealRegNumber,
+  getQuoteMargin,
+  listApprovalStepOwners,
+  listCrmApprovalUsers,
+  type BlueprintActionPayload,
+} from "@/services/sales-crm-service";
 
 type FieldType =
   | "text"
@@ -85,7 +93,10 @@ const APPROVAL_ADMIN_NOTE =
   "A copy is also sent to tenant admins. Any selected approver or an admin can decide in My Jobs.";
 
 const FIXED_APPROVAL_MANAGERS_NOTE =
-  "Approval managers are set by CRM admin under Users → Default task owners. Sales and ISR cannot add or remove them.";
+  "When margin is at/below threshold, approval managers are set by CRM admin under Users → Default task owners. Sales and ISR cannot add or remove them.";
+
+const QUOTE_SELF_APPROVAL_NOTE =
+  "Margin meets the required threshold. After you send, this quote appears in your My Jobs so you can Approve or Reject it yourself.";
 
 // The customer PO is validated in sequence: Finance checks tax/GST and the
 // commercials, Legal checks terms & conditions, then Management approves.
@@ -372,6 +383,8 @@ type Props = {
   opportunityId?: string;
   /** Distinguishes quote vs OVF for send_for_approval step-owner defaults. */
   entityType?: "quote" | "ovf" | "opportunity";
+  /** Quote id — used to decide creator self-approval vs Management for send_for_approval. */
+  quoteId?: string | null;
   /**
    * When Services was selected on the lead, SOW attachment/approval is locked to
    * this user (opportunity owner login) — not Default task owners.
@@ -393,6 +406,7 @@ export function BlueprintActions({
   showDealWonBadge = false,
   opportunityId,
   entityType,
+  quoteId = null,
   servicesSowOwnerUserId = null,
   excludeActions,
   actionLabelOverrides,
@@ -401,6 +415,7 @@ export function BlueprintActions({
   onAction,
   disabled,
 }: Props) {
+  const { user } = useAuthUser();
   const exclude = new Set(excludeActions ?? []);
   const visibleActions = allowedActions.filter((a) => !exclude.has(a));
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -408,6 +423,7 @@ export function BlueprintActions({
   const [activeAction, setActiveAction] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [approverIds, setApproverIds] = useState<string[]>([]);
+  const [quoteSelfApproval, setQuoteSelfApproval] = useState(false);
   const [poStageApprovers, setPoStageApprovers] =
     useState<Record<PoStage, string[]>>(EMPTY_PO_STAGE_APPROVERS);
   const [file, setFile] = useState<File | null>(null);
@@ -562,14 +578,18 @@ export function BlueprintActions({
         Boolean((servicesSowOwnerUserId || "").trim()) &&
         (action === "send_sow_for_attachment" || action === "send_sow_approval");
       const fixedManagers = usesFixedApprovalManagers(action, entityType);
+      const selfApproveQuote =
+        quoteSelfApproval && action === "send_for_approval" && entityType === "quote";
       return {
         ...base,
         fields: APPROVAL_DIALOG_FIELDS,
         description: sowLockedToOwner
           ? "Services was selected on the lead — SOW is assigned only to the opportunity owner."
-          : fixedManagers
-            ? FIXED_APPROVAL_MANAGERS_NOTE
-            : (base.description ?? APPROVAL_ADMIN_NOTE),
+          : selfApproveQuote
+            ? QUOTE_SELF_APPROVAL_NOTE
+            : fixedManagers
+              ? FIXED_APPROVAL_MANAGERS_NOTE
+              : (base.description ?? APPROVAL_ADMIN_NOTE),
       };
     }
     return base;
@@ -588,7 +608,28 @@ export function BlueprintActions({
     }
   }
 
-  function openAction(action: string) {
+  async function openAction(action: string) {
+    // Quote send-for-approval: healthy margin → creator self-approves in My Jobs.
+    let selfApprove = false;
+    if (action === "send_for_approval" && entityType === "quote" && quoteId) {
+      setBusy(true);
+      setError(null);
+      try {
+        const margin = await getQuoteMargin(quoteId);
+        selfApprove = !margin.requires_management_approval && Boolean(user?.id);
+      } catch (err) {
+        selfApprove = false;
+        setError(
+          err instanceof ApiClientError
+            ? err.message
+            : "Failed to check quote margin before approval",
+        );
+      } finally {
+        setBusy(false);
+      }
+    }
+    setQuoteSelfApproval(selfApprove);
+
     const config = resolveConfig(action);
     // No form fields → run immediately (e.g. send_to_customer, share_to_scm, convert).
     if (config.fields.length === 0) {
@@ -607,12 +648,29 @@ export function BlueprintActions({
         }),
       ),
     );
-    // Quote/OVF: only admin-configured managers — never a self-chosen extra list.
-    setApproverIds(
-      usesFixedApprovalManagers(action, entityType)
-        ? (pinnedIds.length > 0 ? pinnedIds : defaultIds)
-        : mergeApproverSelection(defaultIds, pinnedIds),
-    );
+    if (selfApprove && user?.id) {
+      setApproverIds([user.id]);
+      setApprovalUsers((prev) => {
+        const me = String(user.id);
+        if (prev.some((row) => row.id.toLowerCase() === me.toLowerCase())) return prev;
+        const name = user.displayName || user.email || "You";
+        const email = user.email || "";
+        return [
+          ...prev,
+          {
+            id: me,
+            name,
+            email,
+            label: email ? `${name} (${email}) — you` : `${name} — you`,
+          },
+        ];
+      });
+    } else if (usesFixedApprovalManagers(action, entityType)) {
+      // Quote/OVF management path: admin-configured managers only.
+      setApproverIds(pinnedIds.length > 0 ? pinnedIds : defaultIds);
+    } else {
+      setApproverIds(mergeApproverSelection(defaultIds, pinnedIds));
+    }
     setPoStageApprovers(EMPTY_PO_STAGE_APPROVERS);
     setFile(null);
     setFiles([]);
@@ -641,6 +699,7 @@ export function BlueprintActions({
     setActiveAction(null);
     setValues({});
     setApproverIds([]);
+    setQuoteSelfApproval(false);
     setPoStageApprovers(EMPTY_PO_STAGE_APPROVERS);
     setFile(null);
     setFiles([]);
@@ -666,7 +725,9 @@ export function BlueprintActions({
         if (approverIds.length === 0) {
           missing.push(
             fixedManagers
-              ? "Approval managers (ask CRM admin to set Default task owners)"
+              ? quoteSelfApproval
+                ? "Your user for self-approval"
+                : "Approval managers (ask CRM admin to set Default task owners)"
               : field.label,
           );
         }
@@ -856,7 +917,7 @@ export function BlueprintActions({
                     variant={variant}
                     className={["cursor-pointer", colorClass].filter(Boolean).join(" ")}
                     disabled={disabled || busy || (locked && action !== "lost")}
-                    onClick={() => openAction(action)}
+                    onClick={() => void openAction(action)}
                   >
                     {label}
                   </Button>
@@ -918,11 +979,13 @@ export function BlueprintActions({
                     <div className="space-y-2">
                       {approverIds.length === 0 ? (
                         <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-                          No approval managers configured. Ask a CRM admin to set them under
-                          Users → Default task owners
-                          {entityType === "ovf"
-                            ? " (OVF — Send for approval)."
-                            : " (Quote — Send for approval)."}
+                          {quoteSelfApproval
+                            ? "Could not resolve your user for self-approval. Refresh and try again."
+                            : `No approval managers configured. Ask a CRM admin to set them under Users → Default task owners${
+                                entityType === "ovf"
+                                  ? " (OVF — Send for approval)."
+                                  : " (Quote — Send for approval)."
+                              }`}
                         </p>
                       ) : (
                         <ul className="flex flex-wrap gap-1.5">
