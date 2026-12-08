@@ -357,10 +357,11 @@ export function OpportunityDetailPage({ opportunityId }: { opportunityId: string
   if (!opp || !blueprint) return null;
 
   const accountIdForEdit = opp.company_account_id || companyFromQuery || company?.id || null;
+  // Zoho-imported opportunities usually have no lead_id — still expose Edit for all viewers.
   const opportunityEditHref =
     accountIdForEdit && opp.lead_id
       ? `/crm/companies/${accountIdForEdit}/edit-lead/${opp.lead_id}`
-      : null;
+      : `/crm/opportunities/${opp.id}/edit`;
 
   const acceptedQuote = quotes.find((q) => q.quote_stage === "accepted");
   const activeQuote = acceptedQuote ?? quotes[0];
