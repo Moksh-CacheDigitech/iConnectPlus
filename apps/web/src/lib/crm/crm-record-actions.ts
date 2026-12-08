@@ -11,9 +11,10 @@ import {
 } from "@/lib/crm/export-ovf-pdf";
 import {
   buildQuotePdfBase64,
+  customerPartyFromQuote,
   downloadQuotePdf,
   exportQuotePdf,
-  loadSellerLetterhead,
+  sellerFromQuoteEntity,
 } from "@/lib/crm/export-quote-pdf";
 import { nextCloneCompanyName } from "@/lib/crm/company-clone-name";
 import {
@@ -284,45 +285,43 @@ export async function cloneQuoteRecord(
   router.push(`/crm/quotes/${cloned.id}`);
 }
 
-export async function printQuotePreview(quote: Quote, lines: QuoteLine[]) {
-  const seller = await loadSellerLetterhead(quote.company_id, quote.branch_id);
-  await exportQuotePdf({
-    quote,
-    lines,
+function quotePrintParties(quote: Quote) {
+  const seller = sellerFromQuoteEntity(quote);
+  const customer = customerPartyFromQuote(quote);
+  return {
     seller,
-    customerName: quote.entity_name || quote.account_name || "-",
-    customerAddress: quote.entity_address || "-",
+    customerName: customer.name,
+    customerAddress: customer.address,
     subject: quote.subject || quote.project_title || quote.quote_no,
     ownerName: quote.owner_name || "-",
     termsOverride: quote.terms,
+  };
+}
+
+export async function printQuotePreview(quote: Quote, lines: QuoteLine[]) {
+  const parties = quotePrintParties(quote);
+  await exportQuotePdf({
+    quote,
+    lines,
+    ...parties,
   });
 }
 
 export async function downloadQuoteExport(quote: Quote, lines: QuoteLine[]) {
-  const seller = await loadSellerLetterhead(quote.company_id, quote.branch_id);
+  const parties = quotePrintParties(quote);
   await downloadQuotePdf({
     quote,
     lines,
-    seller,
-    customerName: quote.entity_name || quote.account_name || "-",
-    customerAddress: quote.entity_address || "-",
-    subject: quote.subject || quote.project_title || quote.quote_no,
-    ownerName: quote.owner_name || "-",
-    termsOverride: quote.terms,
+    ...parties,
   });
 }
 
 export async function buildQuotePrintPdfAttachment(quote: Quote, lines: QuoteLine[]) {
-  const seller = await loadSellerLetterhead(quote.company_id, quote.branch_id);
+  const parties = quotePrintParties(quote);
   return buildQuotePdfBase64({
     quote,
     lines,
-    seller,
-    customerName: quote.entity_name || quote.account_name || "-",
-    customerAddress: quote.entity_address || "-",
-    subject: quote.subject || quote.project_title || quote.quote_no,
-    ownerName: quote.owner_name || "-",
-    termsOverride: quote.terms,
+    ...parties,
   });
 }
 

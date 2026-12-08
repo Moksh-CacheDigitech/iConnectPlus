@@ -1238,11 +1238,65 @@ class QuoteService:
         return row
 
     def revision_print_payload(self, ctx: TenantContext, quote_id: UUID, revision_no: int) -> dict[str, Any]:
-        """Return quote + lines frozen for ``revision_no`` (live data when current)."""
+        """Return quote + lines for ``revision_no``.
+
+        Prefer a frozen ``payload_json`` snapshot when present (including the
+        current revision after send-for-approval). Live header/lines only when
+        no snapshot exists yet (true draft).
+        """
         quote = self.get(ctx, quote_id)
         rev = max(1, int(revision_no))
         current_rev = max(1, int(quote.quote_revision or 1))
-        if rev == current_rev:
+        is_current = rev == current_rev
+
+        snap = self._revisions.get_for_revision(ctx, quote_id, rev)
+        if snap is not None:
+            payload = snap.payload_json if isinstance(snap.payload_json, dict) else None
+            if payload and isinstance(payload.get("quote"), dict) and isinstance(payload.get("lines"), list):
+                header = dict(payload["quote"])
+                header["quote_revision"] = rev
+                return {
+                    "revision_no": rev,
+                    "is_current": is_current,
+                    "quote": header,
+                    "lines": list(payload["lines"]),
+                }
+            if not is_current:
+                # Legacy snapshots without line payload: totals archive only.
+                header = self._quote_print_header(quote, revision_no=rev)
+                header["grand_total"] = str(snap.grand_total or 0)
+                header["avg_margin_pct"] = str(snap.avg_margin_pct or 0)
+                header["total_margin_amount"] = str(snap.total_margin_amount or 0)
+                total = Decimal(str(snap.grand_total or 0))
+                return {
+                    "revision_no": rev,
+                    "is_current": False,
+                    "quote": header,
+                    "lines": [
+                        {
+                            "id": f"archive-{rev}",
+                            "quote_id": str(quote.id),
+                            "line_no": 1,
+                            "product_id": None,
+                            "product_name": f"Version V{rev} archived total",
+                            "hsn_sac": None,
+                            "description": "Line detail was not frozen for this version; grand total only.",
+                            "line_type": "hardware",
+                            "qty": "1",
+                            "unit_cost": "0",
+                            "unit_sell": str(total),
+                            "margin_pct": str(snap.avg_margin_pct or 0),
+                            "margin_amount": str(snap.total_margin_amount or 0),
+                            "gst_pct": "0",
+                            "gst_amount": "0",
+                            "line_total": str(total),
+                            "source_line_id": None,
+                            "version": 1,
+                        }
+                    ],
+                }
+
+        if is_current:
             return {
                 "revision_no": current_rev,
                 "is_current": True,
@@ -1250,52 +1304,7 @@ class QuoteService:
                 "lines": [self._line_print_dict(line) for line in self._lines.list_for_quote(ctx, quote_id)],
             }
 
-        snap = self._revisions.get_for_revision(ctx, quote_id, rev)
-        if snap is None:
-            raise NotFoundException(f"Quote version V{rev} was not found")
-        payload = snap.payload_json if isinstance(snap.payload_json, dict) else None
-        if payload and isinstance(payload.get("quote"), dict) and isinstance(payload.get("lines"), list):
-            header = dict(payload["quote"])
-            header["quote_revision"] = rev
-            return {
-                "revision_no": rev,
-                "is_current": False,
-                "quote": header,
-                "lines": list(payload["lines"]),
-            }
-        # Legacy snapshots without line payload: still printable as a totals archive.
-        header = self._quote_print_header(quote, revision_no=rev)
-        header["grand_total"] = str(snap.grand_total or 0)
-        header["avg_margin_pct"] = str(snap.avg_margin_pct or 0)
-        header["total_margin_amount"] = str(snap.total_margin_amount or 0)
-        total = Decimal(str(snap.grand_total or 0))
-        return {
-            "revision_no": rev,
-            "is_current": False,
-            "quote": header,
-            "lines": [
-                {
-                    "id": f"archive-{rev}",
-                    "quote_id": str(quote.id),
-                    "line_no": 1,
-                    "product_id": None,
-                    "product_name": f"Version V{rev} archived total",
-                    "hsn_sac": None,
-                    "description": "Line detail was not frozen for this version; grand total only.",
-                    "line_type": "hardware",
-                    "qty": "1",
-                    "unit_cost": "0",
-                    "unit_sell": str(total),
-                    "margin_pct": str(snap.avg_margin_pct or 0),
-                    "margin_amount": str(snap.total_margin_amount or 0),
-                    "gst_pct": "0",
-                    "gst_amount": "0",
-                    "line_total": str(total),
-                    "source_line_id": None,
-                    "version": 1,
-                }
-            ],
-        }
+        raise NotFoundException(f"Quote version V{rev} was not found")
 
     def _quote_print_header(self, quote: CrmQuote, *, revision_no: int) -> dict[str, Any]:
         return {
@@ -1327,6 +1336,10 @@ class QuoteService:
             "reason_for_discount": quote.reason_for_discount,
             "terms": quote.terms,
             "description": quote.description,
+            "billing_street": quote.billing_street,
+            "billing_city": quote.billing_city,
+            "billing_state": quote.billing_state,
+            "billing_zip": quote.billing_zip,
             "billing_country": quote.billing_country,
             "shipping_country": quote.shipping_country,
             "sales_order_id": str(quote.sales_order_id) if quote.sales_order_id else None,

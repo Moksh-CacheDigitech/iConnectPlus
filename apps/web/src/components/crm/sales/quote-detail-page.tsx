@@ -539,10 +539,8 @@ export function QuoteDetailPage({ quoteId }: { quoteId: string }) {
     setDownloadingRevision(revisionNo);
     setBanner(null);
     try {
-      if (revisionNo === Math.max(1, Number(quote?.quote_revision) || 1) && quote) {
-        await downloadQuoteExport(quote, lines);
-        return;
-      }
+      // Always go through print-payload so snapshotted revisions (including
+      // current after send-for-approval) print frozen entity/terms/pricing.
       const payload = await getQuoteRevisionPrintPayload(quoteId, revisionNo);
       const archivedQuote = {
         ...payload.quote,
