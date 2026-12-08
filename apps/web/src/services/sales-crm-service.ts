@@ -657,8 +657,23 @@ export type OemFormInput = {
   status?: string;
 };
 
-export async function listOems(): Promise<Oem[]> {
-  const res = await resourceService.list<Oem>(CRM_OEMS_API);
+export async function listOems(options?: {
+  companyId?: string | null;
+  activeOnly?: boolean;
+}): Promise<Oem[]> {
+  const res = await resourceService.list<Oem>(CRM_OEMS_API, {
+    page_size: 200,
+    ...(options?.companyId ? { company_id: options.companyId } : {}),
+    ...(options?.activeOnly ? { active_only: true } : {}),
+  });
+  return asArray(res.data);
+}
+
+/** Active OEM names for lead dropdowns (admin-managed master list). */
+export async function listOemNames(companyId?: string | null): Promise<string[]> {
+  const res = await apiClient<string[]>(`${CRM_OEMS_API}/names`, {
+    query: companyId ? { company_id: companyId } : undefined,
+  });
   return asArray(res.data);
 }
 
@@ -668,6 +683,22 @@ export async function createOem(body: OemFormInput): Promise<Oem> {
 
 export async function updateOem(id: string, body: Partial<OemFormInput>): Promise<Oem> {
   return unwrap(await resourceService.update<Oem>(CRM_OEMS_API, id, body));
+}
+
+export async function deleteOem(id: string): Promise<void> {
+  await apiClient(`${CRM_OEMS_API}/${id}`, { method: "DELETE" });
+}
+
+export async function seedOemStock(names: readonly string[]): Promise<{
+  created: number;
+  skipped: number;
+}> {
+  return unwrap(
+    await apiClient<{ created: number; skipped: number }>(`${CRM_OEMS_API}/seed-stock`, {
+      method: "POST",
+      body: { names: [...names] },
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------

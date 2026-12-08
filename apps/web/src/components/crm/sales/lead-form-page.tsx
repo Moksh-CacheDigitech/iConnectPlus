@@ -35,7 +35,6 @@ import { Input } from "@/components/ui/input";
 import {
   loadCrmDistributorOptions,
 } from "@/lib/crm/lead-distributor-options";
-import { LEAD_OEM_OPTIONS } from "@/lib/crm/lead-oem-options";
 import {
   emptyLeadPartnerRow,
   formatDistributorPartnerFields,
@@ -85,6 +84,7 @@ import {
   listLeadSourceOptions,
   listMarketingEventOptions,
   listCrmMemberOptions,
+  listOemNames,
   listSellingEntities,
   markLeadLost,
   peekNextLeadDrNumber,
@@ -225,6 +225,7 @@ export function LeadFormPage({
   const [crmMembers, setCrmMembers] = useState<Option[]>([]);
   const [nextDrNumber, setNextDrNumber] = useState("");
   const [oemRows, setOemRows] = useState<LeadPartnerRow[]>([emptyLeadPartnerRow()]);
+  const [masterOemNames, setMasterOemNames] = useState<string[]>([]);
   const [distributorRows, setDistributorRows] = useState<LeadPartnerRow[]>([emptyLeadPartnerRow()]);
   const [distributorNameOptions, setDistributorNameOptions] = useState<string[]>(["IN STOCK"]);
 
@@ -286,10 +287,19 @@ export function LeadFormPage({
   }, [settings]);
 
   const oemNameOptions = useMemo(() => {
-    const opts = catalogOptions(settings, "oem_names");
-    if (opts.length > 0) return opts.map((option) => option.label || option.value);
-    return undefined;
-  }, [settings]);
+    const seen = new Set<string>();
+    const names: string[] = [];
+    for (const name of [
+      ...masterOemNames,
+      ...oemRows.map((row) => row.name.trim()).filter(Boolean),
+    ]) {
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      names.push(name);
+    }
+    return names;
+  }, [masterOemNames, oemRows]);
 
   const distributorCatalogOptions = useMemo(() => {
     const opts = catalogOptions(settings, "distributor_names");
@@ -306,16 +316,19 @@ export function LeadFormPage({
     try {
       const companyRow = await getCompany(companyAccountId);
       const orgCompanyId = companyRow.company_id;
-      const [gstRows, sources, events, meResponse, entities, leadRow, memberOptions] = await Promise.all([
-        listCompanyGst(companyAccountId).catch(() => []),
-        listLeadSourceOptions(orgCompanyId).catch(() => []),
-        listMarketingEventOptions().catch(() => [] as Option[]),
-        authService.me().catch(() => null),
-        listSellingEntities(orgCompanyId).catch(() => []),
-        leadId ? getSalesLead(leadId).catch(() => null) : Promise.resolve(null),
-        listCrmMemberOptions().catch(() => [] as Option[]),
-      ]);
+      const [gstRows, sources, events, meResponse, entities, leadRow, memberOptions, oemNames] =
+        await Promise.all([
+          listCompanyGst(companyAccountId).catch(() => []),
+          listLeadSourceOptions(orgCompanyId).catch(() => []),
+          listMarketingEventOptions().catch(() => [] as Option[]),
+          authService.me().catch(() => null),
+          listSellingEntities(orgCompanyId).catch(() => []),
+          leadId ? getSalesLead(leadId).catch(() => null) : Promise.resolve(null),
+          listCrmMemberOptions().catch(() => [] as Option[]),
+          listOemNames().catch(() => [] as string[]),
+        ]);
       setCrmMembers(memberOptions);
+      setMasterOemNames(oemNames);
       if (leadId) {
         // May auto-convert when BOQ/SOW are done — then open opportunity Transitions.
         const bp = await getLeadBlueprint(leadId).catch(() => null);
@@ -1154,7 +1167,7 @@ export function LeadFormPage({
         icon={Package}
         nameLabel="OEM Name"
         rows={oemRows}
-        nameOptions={oemNameOptions ?? LEAD_OEM_OPTIONS}
+        nameOptions={oemNameOptions}
         onChange={onOemRowsChange}
         nameRequired
       />

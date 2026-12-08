@@ -12,6 +12,7 @@ import {
   Handshake,
   LayoutDashboard,
   ListTodo,
+  Package,
   Target,
   UserCog,
   UserPlus,
@@ -46,6 +47,7 @@ export const CRM_ADMIN_ONLY_HREFS = new Set([
   "/crm/sales-targets",
   "/crm/owner-dashboard",
   "/crm/inventory-aging",
+  "/crm/oem-settings",
 ]);
 
 /**
@@ -135,6 +137,7 @@ export function CrmSidebar() {
     });
     if (isCrmAdmin) {
       items.push(
+        { title: "OEM Settings", href: "/crm/oem-settings", icon: Package },
         { title: "Sales Targets", href: "/crm/sales-targets", icon: Gauge },
         { title: "Owner Dashboard", href: "/crm/owner-dashboard", icon: UsersRound },
       );
