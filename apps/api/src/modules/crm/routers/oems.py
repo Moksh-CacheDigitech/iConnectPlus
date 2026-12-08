@@ -8,11 +8,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from modules.crm.dependencies import (
-    PaginationParams,
     extract_update_fields,
     get_db,
-    get_pagination,
-    paginate,
 )
 from modules.crm.schemas import OemCreate, OemResponse, OemUpdate
 from modules.crm.service.oem_service import OemService
@@ -37,12 +34,12 @@ class OemSeedResult(BaseModel):
 def list_oems(
     ctx: Annotated[TenantContext, Depends(require_permission("crm.lead:read"))],
     db: Annotated[Session, Depends(get_db)],
-    pagination: Annotated[PaginationParams, Depends(get_pagination)],
     company_id: UUID | None = None,
     active_only: bool = False,
 ):
+    # Full master catalog — pagination was truncating past 200 and hiding new OEMs.
     rows = OemService(db).list(ctx, company_id, active_only=active_only)
-    return APIResponse(message="OK", data=paginate(rows, pagination))
+    return APIResponse(message="OK", data=rows)
 
 
 @oems_router.get("/names", response_model=APIResponse[list[str]])

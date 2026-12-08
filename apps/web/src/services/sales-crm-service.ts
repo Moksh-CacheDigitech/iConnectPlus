@@ -662,7 +662,6 @@ export async function listOems(options?: {
   activeOnly?: boolean;
 }): Promise<Oem[]> {
   const res = await resourceService.list<Oem>(CRM_OEMS_API, {
-    page_size: 200,
     ...(options?.companyId ? { company_id: options.companyId } : {}),
     ...(options?.activeOnly ? { active_only: true } : {}),
   });

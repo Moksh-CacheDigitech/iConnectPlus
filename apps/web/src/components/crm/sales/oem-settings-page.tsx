@@ -74,9 +74,16 @@ export function OemSettingsPage() {
     setError(null);
     setMessage(null);
     try {
-      await createOem({ oem_name: name, status: "active" });
+      const created = await createOem({ oem_name: name, status: "active" });
       setNewName("");
-      setMessage(`Added "${name}".`);
+      setQuery("");
+      setRows((prev) => {
+        if (prev.some((row) => row.id === created.id)) return prev;
+        return [...prev, created].sort((a, b) =>
+          a.oem_name.localeCompare(b.oem_name, undefined, { sensitivity: "base" }),
+        );
+      });
+      setMessage(`Added "${created.oem_name}".`);
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : "Failed to add OEM");
