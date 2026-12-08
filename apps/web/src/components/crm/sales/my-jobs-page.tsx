@@ -13,7 +13,7 @@ import { CrmSortableTh, sortRows, useTableSort } from "@/components/crm/sales/cr
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { useAuthUser } from "@/hooks/use-auth-user";
-import { canViewAllModuleScreens } from "@/lib/module-access";
+import { canManageModuleUsers } from "@/lib/module-access";
 import { ApiClientError } from "@/services/api-client";
 import { respondMyJob } from "@/services/crm-deal-controls-service";
 import { Input } from "@/components/ui/input";
@@ -191,17 +191,13 @@ export function MyJobsPage({
   companyAccountId?: string;
   embedded?: boolean;
 } = {}) {
-  const { user, adminModuleKeys, moduleRoles, loading: authLoading } = useAuthUser();
-  const isCrmAdmin = canViewAllModuleScreens(
-    "crm",
-    adminModuleKeys,
-    user?.userType,
-    moduleRoles,
-  );
+  const { user, adminModuleKeys, loading: authLoading } = useAuthUser();
+  /** Match backend CrmModuleAdminService — ERP admin or CRM module-admin keys only. */
+  const isCrmAdmin = canManageModuleUsers("crm", adminModuleKeys, user?.userType);
   const [rows, setRows] = useState<ApprovalTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  /** CRM / ERP admins see the full tenant inbox; others only their assignments. */
+  /** CRM / ERP admins see the full tenant inbox; others only assignments + sent-by-me tracking. */
   const [mineOnly, setMineOnly] = useState(true);
   const [mineFilterReady, setMineFilterReady] = useState(false);
   const { sortBy, sortDir, onSort } = useTableSort<SortKey>("created_at", "desc");
@@ -341,7 +337,7 @@ export function MyJobsPage({
     setError(null);
     try {
       const tasks = await listMyJobs({
-        mine: mineOnly || undefined,
+        mine: mineOnly,
         status: "pending",
       });
 
@@ -786,14 +782,17 @@ export function MyJobsPage({
                   const quoteDocKey = `${task.id}-quote`;
                   const poDocKey = `${task.id}-po`;
                   const docKey = `${task.id}-doc`;
+                  const me = (user?.id || "").toLowerCase();
                   const isAssignee =
-                    Boolean(user?.id) && task.assigned_user_id === user?.id;
-                  const canAction = isCrmAdmin || isAssignee;
+                    Boolean(me) && (task.assigned_user_id || "").toLowerCase() === me;
+                  // Full-inbox admins may decide any pending job; mine-filter
+                  // viewers only act when they are the assignee.
+                  const canAction = isAssignee || (isCrmAdmin && !mineOnly);
                   const isRequesterTracking =
                     task.status === "pending" &&
                     !canAction &&
-                    Boolean(user?.id) &&
-                    task.requested_by === user?.id;
+                    Boolean(me) &&
+                    (task.requested_by || "").toLowerCase() === me;
                   return (
                     <tr key={task.id} className="border-b border-border/50 last:border-0 hover:bg-accent/30">
                       <td className="px-3 py-2.5 align-middle">

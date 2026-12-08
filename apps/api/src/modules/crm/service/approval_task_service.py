@@ -82,13 +82,14 @@ class ApprovalTaskService:
         entity_type: str | None = None,
         entity_id: UUID | None = None,
     ):
-        # ERP / CRM admins always see the full tenant inbox (every assignee,
-        # every company). Session company pin must not hide jobs owned by others.
+        # Full tenant inbox only when the client asks for it (mine=false) and
+        # the caller is a real CRM/ERP admin. Never expand a mine=true request
+        # into every open step — that made non-assignees see all jobs as
+        # “Awaiting” when admin detection disagreed with the UI.
         is_admin = self._is_crm_admin(ctx)
-        if is_admin:
-            my_tasks_only = False
+        tenant_wide = bool(is_admin and not my_tasks_only)
 
-        if is_admin:
+        if tenant_wide:
             cid = company_id  # optional narrow; None = all companies in tenant
         else:
             cid = self._scope.resolve_list_company_id(ctx, company_id)
@@ -102,10 +103,10 @@ class ApprovalTaskService:
             assigned_user_id=assigned_user_id,
             entity_type=entity_type,
             entity_id=entity_id,
-            tenant_wide=is_admin,
+            tenant_wide=tenant_wide,
         )
-        # When viewing “Assigned to me”, also surface requests I sent so the
-        # requester can track open approvals - but not every Admin fan-out copy.
+        # Assigned-to-me inbox also surfaces requests I sent (quote internal
+        # approval, BOQ/SOW, etc.) so creators can track step status — not act.
         if my_tasks_only and ctx.user_id is not None:
             sent = self._repo.list_tasks(
                 ctx,
@@ -122,9 +123,11 @@ class ApprovalTaskService:
                 if row.assigned_user_id == ctx.user_id:
                     by_id.setdefault(row.id, row)
                     continue
-                # Skip Admin copies created for other recipients; keep primary tasks.
+                # Skip Admin fan-out copies; keep the primary owner task for tracking.
                 title = (row.title or "").strip()
                 if title.endswith("(Admin)"):
+                    continue
+                if (row.assigned_role or "") == "admin_copy":
                     continue
                 by_id.setdefault(row.id, row)
             rows = sorted(
