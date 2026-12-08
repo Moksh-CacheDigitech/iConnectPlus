@@ -1,5 +1,7 @@
 """CRM OEM partner master service."""
 
+from __future__ import annotations
+
 from uuid import UUID
 
 from sqlalchemy.orm import Session
