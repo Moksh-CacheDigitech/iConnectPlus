@@ -13,7 +13,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from core.exceptions import ConflictException, NotFoundException
+from core.exceptions import ConflictException, ForbiddenException, NotFoundException
 from modules.crm.domain.enums import APPROVAL_TEAM_ROLES, CrmEntityType
 from modules.crm.models import CrmApprovalTask
 from modules.crm.repository.approval_task_repository import ApprovalTaskRepository
@@ -282,9 +282,9 @@ class ApprovalTaskService:
         remarks: str | None = None,
         priority: str = "normal",
         email_attachments: list[dict] | None = None,
-        include_admin_copies: bool = True,
+        include_admin_copies: bool = False,
     ) -> CrmApprovalTask:
-        """Create My Jobs tasks for selected approvers (optionally CRM/ERP admin copies)."""
+        """Create My Jobs tasks for step owners only (no admin fan-out by default)."""
         recipient_ids: list[UUID] = []
         seen: set[UUID] = set()
         for uid in assigned_user_ids or []:
@@ -431,6 +431,7 @@ class ApprovalTaskService:
         task = self.get(ctx, task_id)
         if task.status != "pending":
             raise ConflictException(f"Task {task.task_code} has already been decided")
+        self._ensure_assignee_or_admin(ctx, task)
 
         if decision == "approved" and task.action == "provide_freight":
             if freight is None:
@@ -808,7 +809,18 @@ class ApprovalTaskService:
         from modules.crm.service.boq_sow_sla_service import BoqSowSlaService
 
         task = self.get(ctx, task_id)
+        self._ensure_assignee_or_admin(ctx, task)
         return BoqSowSlaService(self._db).respond(ctx, task, can_submit=can_submit, reason=reason)
+
+    def _ensure_assignee_or_admin(self, ctx: TenantContext, task: CrmApprovalTask) -> None:
+        """Only the step assignee (or CRM admin) may act on a My Jobs task."""
+        if self._is_crm_admin(ctx):
+            return
+        if ctx.user_id is not None and task.assigned_user_id == ctx.user_id:
+            return
+        raise ForbiddenException(
+            "Only the Default task owner assigned to this step can action this job"
+        )
 
     def list_inbox_for_user(self, ctx: TenantContext, *, limit: int = 30) -> list[dict]:
         from modules.foundation.repository.notification_repository import NotificationRepository

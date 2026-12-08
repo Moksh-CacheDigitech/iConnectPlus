@@ -131,6 +131,15 @@ function approveLabel(task: ApprovalTask): string {
   return "Approve";
 }
 
+function stepTrackingLabel(task: ApprovalTask): string {
+  const role = (task.team_role || "").trim();
+  const action = (task.action || "").replaceAll("_", " ").trim();
+  if (role && action) return `Sent to ${role} · ${action}`;
+  if (role) return `Sent to ${role} step owners`;
+  if (action) return `Sent for ${action}`;
+  return "Sent to step owners — awaiting action";
+}
+
 type PricingDraft = {
   line_id: string;
   product_name: string;
@@ -777,6 +786,14 @@ export function MyJobsPage({
                   const quoteDocKey = `${task.id}-quote`;
                   const poDocKey = `${task.id}-po`;
                   const docKey = `${task.id}-doc`;
+                  const isAssignee =
+                    Boolean(user?.id) && task.assigned_user_id === user?.id;
+                  const canAction = isCrmAdmin || isAssignee;
+                  const isRequesterTracking =
+                    task.status === "pending" &&
+                    !canAction &&
+                    Boolean(user?.id) &&
+                    task.requested_by === user?.id;
                   return (
                     <tr key={task.id} className="border-b border-border/50 last:border-0 hover:bg-accent/30">
                       <td className="px-3 py-2.5 align-middle">
@@ -786,13 +803,23 @@ export function MyJobsPage({
                         >
                           {task.title}
                         </Link>
-                        <SlaLine task={task} now={loadedAt} />
+                        {isRequesterTracking ? (
+                          <p className="mt-0.5 text-[11px] text-muted-foreground">
+                            {stepTrackingLabel(task)}
+                          </p>
+                        ) : (
+                          <SlaLine task={task} now={loadedAt} />
+                        )}
                       </td>
                       <td className="px-3 py-2.5 align-middle whitespace-nowrap text-muted-foreground">
                         {task.created_at ? shortTime(task.created_at) : "-"}
                       </td>
                       <td className="px-3 py-2.5 align-middle">
-                        {task.status === "pending" ? (
+                        {task.status === "pending" && isRequesterTracking ? (
+                          <span className="inline-flex rounded-md border border-border/70 bg-muted/40 px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                            Awaiting step owners
+                          </span>
+                        ) : task.status === "pending" && canAction ? (
                           <div className="flex flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">
                             {task.entity_type === "quote" ? (
                               <Button
@@ -941,6 +968,10 @@ export function MyJobsPage({
                               <X className="size-3.5" /> Reject
                             </Button>
                           </div>
+                        ) : task.status === "pending" ? (
+                          <span className="inline-flex rounded-md border border-border/70 bg-muted/40 px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                            Awaiting step owners
+                          </span>
                         ) : task.entity_type === "quote" ? (
                           <div className="flex justify-end">
                             <Button

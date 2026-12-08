@@ -853,52 +853,20 @@ class LeadService:
                     cancel_pending(action)
                 return
 
-            from modules.crm.domain.product_types import product_type_includes_services
-            from modules.crm.service.crm_notification_service import resolve_employee_user_id
             from modules.crm.service.crm_settings_service import CrmSettingsService
 
-            settings = CrmSettingsService(self._db).get_effective(ctx, require_erp_admin=False)
-            route_sow_to_owner = CrmSettingsService.policy_flag(
-                settings, "sow_route_to_owner_when_services", True
+            # Attachment My Jobs go only to Default task owners for this step.
+            # Requester (lead creator) still sees tracking in My Jobs, without action rights.
+            user_ids = owners.list_user_ids(ctx, step_key)
+            if not user_ids:
+                raise ConflictException(
+                    f"No default owners configured for {step_key.replace('_', ' ')}. "
+                    "Assign owners under CRM → Users → Default task owners before requiring this document."
+                )
+            remarks = (
+                "Required — routed to Default task owners; "
+                "lead converts when documents are attached"
             )
-            # Prefer PreSales contact users selected on the lead (assigned only).
-            presales_ids = _presales_contact_user_ids(lead, action=action)
-            include_admin_copies = True
-            if presales_ids:
-                user_ids = presales_ids
-                include_admin_copies = False
-                remarks = (
-                    "Required — PreSales contact assignment; lead converts when documents are attached"
-                )
-            elif (
-                action == "provide_sow_attachment"
-                and product_type_includes_services(lead.product_type)
-                and route_sow_to_owner
-            ):
-                # Legacy Services path when no PreSales user was stored yet.
-                owner_uid = resolve_employee_user_id(
-                    self._db, ctx.tenant_id, lead.owner_employee_id
-                )
-                if owner_uid is None:
-                    raise ConflictException(
-                        "Lead owner must have a user login to receive SOW attachment "
-                        "when Services is selected."
-                    )
-                user_ids = [owner_uid]
-                include_admin_copies = False
-                remarks = (
-                    "Required — Services lead: SOW attachment assigned to lead owner only"
-                )
-            else:
-                user_ids = owners.list_user_ids(ctx, step_key) or tasks._admin_recipient_ids(ctx)
-                if not user_ids:
-                    raise ConflictException(
-                        f"No default owners configured for {step_key.replace('_', ' ')}. "
-                        "Assign owners under CRM → Users → Default task owners before requiring this document."
-                    )
-                remarks = (
-                    "Required — lead converts to an opportunity when documents are attached"
-                )
 
             desired = set(user_ids)
             existing_for_action = [
@@ -910,9 +878,10 @@ class LeadService:
                 if task.assigned_user_id is not None
                 and (task.assigned_role or "") != "admin_copy"
             }
-            if existing_for_action and existing_assignees == desired and (
-                include_admin_copies
-                or all((task.assigned_role or "") != "admin_copy" for task in existing_for_action)
+            if (
+                existing_for_action
+                and existing_assignees == desired
+                and all((task.assigned_role or "") != "admin_copy" for task in existing_for_action)
             ):
                 return
             if action in pending_actions:
@@ -931,7 +900,7 @@ class LeadService:
                 company_id=lead.company_id,
                 branch_id=lead.branch_id,
                 remarks=remarks,
-                include_admin_copies=include_admin_copies,
+                include_admin_copies=False,
             )
 
         call_ready = self._presales_call_ready(lead)
