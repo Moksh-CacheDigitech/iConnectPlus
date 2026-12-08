@@ -309,15 +309,16 @@ export function ReportBuilderPage({
           version,
         });
         router.push(`/crm/reports/${updated.id}`);
-      } else {
-        const created = await createSavedCrmReport({
-          report_name: name,
-          primary_module: primaryModule,
-          columns: selectedKeys,
-          filters: activeFilters,
-        });
-        router.push(`/crm/reports/${created.id}`);
+        return;
       }
+      await createSavedCrmReport({
+        report_name: name,
+        primary_module: primaryModule,
+        columns: selectedKeys,
+        filters: activeFilters,
+      });
+      // Land on the personal reports list so the newly saved row is visible.
+      router.push("/crm/reports");
     } catch (err) {
       setError(formatApiError(err, "Failed to save report"));
     } finally {

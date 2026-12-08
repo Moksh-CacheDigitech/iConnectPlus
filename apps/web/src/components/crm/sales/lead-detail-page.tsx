@@ -185,6 +185,12 @@ export function LeadDetailPage({ leadId }: { leadId: string }) {
               entityLabel="Lead"
               entityName={`${fullName(lead)} · ${formatCrmCode(lead.lead_code)}`}
               shareTitle={`${fullName(lead)} · ${formatCrmCode(lead.lead_code)}`}
+              editHref={
+                lead.company_account_id
+                  ? `/crm/companies/${lead.company_account_id}/edit-lead/${lead.id}`
+                  : null
+              }
+              editLabel="Edit lead"
               cloneDisabled={!lead.company_account_id}
               onClone={() => cloneLeadRecord(lead, router)}
               onPrintPreview={async () => printLeadPreview(lead, company?.customer_name)}

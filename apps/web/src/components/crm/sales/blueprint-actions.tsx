@@ -84,6 +84,9 @@ const APPROVAL_DIALOG_FIELDS: FieldConfig[] = [
 const APPROVAL_ADMIN_NOTE =
   "A copy is also sent to tenant admins. Any selected approver or an admin can decide in My Jobs.";
 
+const FIXED_APPROVAL_MANAGERS_NOTE =
+  "Approval managers are set by CRM admin under Users → Default task owners. Sales and ISR cannot add or remove them.";
+
 // The customer PO is validated in sequence: Finance checks tax/GST and the
 // commercials, Legal checks terms & conditions, then Management approves.
 // Each stage's My Jobs task is raised only once the previous one is approved.
@@ -215,7 +218,7 @@ const ACTION_CONFIG: Record<string, ActionConfig> = {
   send_for_approval: {
     label: "Send for Approval",
     fields: APPROVAL_DIALOG_FIELDS,
-    description: `Routes this record for approval via My Jobs. ${APPROVAL_ADMIN_NOTE}`,
+    description: `Routes this record for approval via My Jobs. ${FIXED_APPROVAL_MANAGERS_NOTE}`,
   },
   approve_internally: {
     label: "Approve Internally",
@@ -348,6 +351,14 @@ function mergeApproverSelection(
   const merged = new Set(next);
   for (const id of pinnedIds) merged.add(id);
   return [...merged];
+}
+
+/** Quote / OVF send-for-approval: managers are admin-configured only (no picker). */
+function usesFixedApprovalManagers(
+  action: string,
+  entityType?: "quote" | "ovf" | "opportunity",
+): boolean {
+  return action === "send_for_approval" && (entityType === "quote" || entityType === "ovf");
 }
 
 type Props = {
@@ -550,12 +561,15 @@ export function BlueprintActions({
       const sowLockedToOwner =
         Boolean((servicesSowOwnerUserId || "").trim()) &&
         (action === "send_sow_for_attachment" || action === "send_sow_approval");
+      const fixedManagers = usesFixedApprovalManagers(action, entityType);
       return {
         ...base,
         fields: APPROVAL_DIALOG_FIELDS,
         description: sowLockedToOwner
           ? "Services was selected on the lead — SOW is assigned only to the opportunity owner."
-          : (base.description ?? APPROVAL_ADMIN_NOTE),
+          : fixedManagers
+            ? FIXED_APPROVAL_MANAGERS_NOTE
+            : (base.description ?? APPROVAL_ADMIN_NOTE),
       };
     }
     return base;
@@ -593,7 +607,12 @@ export function BlueprintActions({
         }),
       ),
     );
-    setApproverIds(mergeApproverSelection(defaultIds, pinnedIds));
+    // Quote/OVF: only admin-configured managers — never a self-chosen extra list.
+    setApproverIds(
+      usesFixedApprovalManagers(action, entityType)
+        ? (pinnedIds.length > 0 ? pinnedIds : defaultIds)
+        : mergeApproverSelection(defaultIds, pinnedIds),
+    );
     setPoStageApprovers(EMPTY_PO_STAGE_APPROVERS);
     setFile(null);
     setFiles([]);
@@ -640,9 +659,17 @@ export function BlueprintActions({
       dispatchAction === "attach_po" ||
       dispatchAction === "attach_contract";
     const missing: string[] = [];
+    const fixedManagers =
+      activeAction != null && usesFixedApprovalManagers(activeAction, entityType);
     for (const field of config.fields) {
       if (field.required && field.type === "approver") {
-        if (approverIds.length === 0) missing.push(field.label);
+        if (approverIds.length === 0) {
+          missing.push(
+            fixedManagers
+              ? "Approval managers (ask CRM admin to set Default task owners)"
+              : field.label,
+          );
+        }
         continue;
       }
       if (field.required && field.type === "checkbox") {
@@ -887,12 +914,49 @@ export function BlueprintActions({
                     placeholder={`Add ${field.label.toLowerCase()}…`}
                   />
                 ) : field.type === "approver" ? (
-                  <ApproverMultiSelect
-                    options={approvalUsers}
-                    value={approverIds}
-                    lockedIds={activePinnedApproverIds}
-                    onChange={(ids) => setApproverIds(mergeApproverSelection(ids, activePinnedApproverIds))}
-                  />
+                  usesFixedApprovalManagers(activeAction ?? "", entityType) ? (
+                    <div className="space-y-2">
+                      {approverIds.length === 0 ? (
+                        <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                          No approval managers configured. Ask a CRM admin to set them under
+                          Users → Default task owners
+                          {entityType === "ovf"
+                            ? " (OVF — Send for approval)."
+                            : " (Quote — Send for approval)."}
+                        </p>
+                      ) : (
+                        <ul className="flex flex-wrap gap-1.5">
+                          {approverIds.map((id) => {
+                            const user =
+                              approvalUsers.find(
+                                (row) => row.id.toLowerCase() === id.toLowerCase(),
+                              ) ?? null;
+                            const label = user?.label || user?.name || "Approval manager";
+                            return (
+                              <li
+                                key={id}
+                                className="inline-flex max-w-full items-center rounded-full border border-border/80 bg-muted/50 px-2.5 py-1 text-[11px] font-medium text-foreground"
+                              >
+                                <span className="truncate">{label}</span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                      <p className="text-[11px] text-muted-foreground">
+                        These managers are fixed by admin. Sales and ISR cannot change this list.
+                      </p>
+                    </div>
+                  ) : (
+                    <ApproverMultiSelect
+                      options={approvalUsers}
+                      value={approverIds}
+                      lockedIds={activePinnedApproverIds}
+                      onChange={(ids) =>
+                        setApproverIds(mergeApproverSelection(ids, activePinnedApproverIds))
+                      }
+                    />
+                  )
                 ) : field.type === "approver_stage" && field.stage ? (
                   <ApproverMultiSelect
                     options={approvalUsers}

@@ -12,12 +12,11 @@ from sqlalchemy.orm import Session
 
 from core.exceptions import ConflictException, ForbiddenException, NotFoundException, ValidationException
 from modules.crm.models.saved_report import CrmSavedReport
-from modules.crm.repository.base import utcnow
+from modules.crm.repository.base import CrmScopedRepository, utcnow
 from modules.crm.repository.lead_repository import LeadRepository
 from modules.crm.service.activity_service import FollowupService, MeetingService
 from modules.crm.service.attachment_service import AttachmentService
 from modules.crm.service.contact_service import ContactService
-from modules.crm.service.crm_module_admin import CrmModuleAdminService
 from modules.crm.service.crm_scope_validator import CrmScopeValidator
 from modules.crm.service.kyc_record_service import KycRecordService
 from modules.crm.service.lead_service import LeadService
@@ -30,7 +29,21 @@ from modules.crm.service.quote_service import QuoteService
 from modules.crm.service import report_catalog
 from modules.crm.service.selling_entity_service import SellingEntityService
 from modules.foundation.domain.value_objects import TenantContext
+from modules.foundation.repository.user_repository import UserRepository
 from modules.master_data.repository.employee_repository import EmployeeRepository
+
+_EMPLOYEE_NAME_COLUMNS = frozenset(
+    {
+        "owner_employee_id",
+        "presales_owner_id",
+        "assign_to_id",
+        "account_owner_id",
+        "organizer_employee_id",
+        "tagged_employee_id",
+        "owner_id",
+    }
+)
+_USER_NAME_COLUMNS = frozenset({"created_by", "updated_by"})
 
 
 def _row_get(row, key: str, default=None):
@@ -98,7 +111,6 @@ class CRMReportService:
         self._leads = LeadService(db)
         self._opportunities = OpportunityService(db)
         self._scope = CrmScopeValidator(db)
-        self._crm_admin = CrmModuleAdminService(db)
         self._visibility = CrmRecordVisibility(db)
         self._employees = EmployeeRepository(db)
 
@@ -121,14 +133,21 @@ class CRMReportService:
         return report_catalog.list_columns(module_key)
 
     def list_saved(self, ctx: TenantContext, company_id: UUID | None = None) -> list[CrmSavedReport]:
+        """List the current user's saved reports (owner-scoped personal library).
+
+        Company filter is optional: when list scope is tenant/multi-company
+        (``cid is None``), do not compare ``company_id == None`` — that hid every
+        saved report after create for CRM admins and multi-entity users.
+        """
+        if ctx.user_id is None:
+            return []
         cid = self._scope.resolve_list_company_id(ctx, company_id)
         stmt = select(CrmSavedReport).where(
-            CrmSavedReport.tenant_id == ctx.tenant_id,
-            CrmSavedReport.company_id == cid,
             CrmSavedReport.is_deleted.is_(False),
+            CrmSavedReport.owner_user_id == ctx.user_id,
         )
-        if not self._crm_admin.is_admin(ctx):
-            stmt = stmt.where(CrmSavedReport.owner_user_id == ctx.user_id)
+        stmt = CrmScopedRepository.apply_crm_filter(stmt, CrmSavedReport, ctx)
+        stmt = CrmScopedRepository.apply_optional_company_filter(stmt, CrmSavedReport, cid)
         stmt = stmt.order_by(CrmSavedReport.updated_at.desc())
         return list(self._db.scalars(stmt).all())
 
@@ -141,8 +160,8 @@ class CRMReportService:
         )
         if row is None or row.tenant_id != ctx.tenant_id:
             raise NotFoundException("Saved report not found")
-        self._scope.resolve_list_company_id(ctx, row.company_id)
-        if not self._crm_admin.is_admin(ctx) and row.owner_user_id != ctx.user_id:
+        self._scope.validate_company_access(ctx, row.company_id)
+        if ctx.user_id is None or row.owner_user_id != ctx.user_id:
             raise ForbiddenException("You can only access your own saved reports")
         return row
 
@@ -190,8 +209,6 @@ class CRMReportService:
 
     def update_saved(self, ctx: TenantContext, report_id: UUID, **fields) -> CrmSavedReport:
         row = self.get_saved(ctx, report_id)
-        if not self._crm_admin.is_admin(ctx) and row.owner_user_id != ctx.user_id:
-            raise ForbiddenException("You can only update your own saved reports")
 
         version = fields.pop("version", None)
         if version is not None and int(row.version or 1) != int(version):
@@ -227,8 +244,6 @@ class CRMReportService:
 
     def delete_saved(self, ctx: TenantContext, report_id: UUID) -> None:
         row = self.get_saved(ctx, report_id)
-        if not self._crm_admin.is_admin(ctx) and row.owner_user_id != ctx.user_id:
-            raise ForbiddenException("You can only delete your own saved reports")
         row.is_deleted = True
         row.deleted_at = utcnow()
         row.deleted_by = ctx.user_id
@@ -283,6 +298,7 @@ class CRMReportService:
         rows = self._apply_non_admin_scope(ctx, primary_module, rows)
         rows = self._apply_filters(primary_module, rows, filters)
         name_map = self._employee_name_map(ctx, rows, valid_cols)
+        name_map.update(self._user_name_map(ctx, rows, valid_cols))
         projected = [self._row_to_dict(row, valid_cols, name_map=name_map) for row in rows]
         record_count = len(projected)
         if preview_limit is not None and preview_limit >= 0:
@@ -394,16 +410,7 @@ class CRMReportService:
         return [row for row in rows if all(matches(row, spec) for spec in normalized)]
 
     def _employee_name_map(self, ctx: TenantContext, rows: list, columns: list[str]) -> dict[str, str]:
-        emp_keys = {
-            "owner_employee_id",
-            "presales_owner_id",
-            "assign_to_id",
-            "account_owner_id",
-            "organizer_employee_id",
-            "tagged_employee_id",
-            "owner_id",
-        }
-        needed = emp_keys.intersection(columns)
+        needed = _EMPLOYEE_NAME_COLUMNS.intersection(columns)
         if not needed:
             return {}
         ids: set[UUID] = set()
@@ -429,6 +436,45 @@ class CRMReportService:
             if not label:
                 label = getattr(emp, "employee_code", None) or str(emp_id)
             out[str(emp_id)] = label
+        return out
+
+    def _user_name_map(self, ctx: TenantContext, rows: list, columns: list[str]) -> dict[str, str]:
+        """Resolve audit user ids (created_by / updated_by) to employee or user names."""
+        needed = _USER_NAME_COLUMNS.intersection(columns)
+        if not needed:
+            return {}
+        ids: set[UUID] = set()
+        for row in rows:
+            for key in needed:
+                raw = _row_get(row, key)
+                if raw is None:
+                    continue
+                try:
+                    ids.add(raw if isinstance(raw, UUID) else UUID(str(raw)))
+                except ValueError:
+                    continue
+        if not ids:
+            return {}
+
+        users = UserRepository(self._db)
+        out: dict[str, str] = {}
+        for user_id in ids:
+            label = ""
+            emp = self._employees.get_by_user_id(ctx, user_id)
+            if emp is not None:
+                label = " ".join(
+                    part for part in [getattr(emp, "first_name", None), getattr(emp, "last_name", None)] if part
+                ).strip()
+                if not label:
+                    label = getattr(emp, "employee_code", None) or ""
+            if not label:
+                user = users.get_by_id(ctx.tenant_id, user_id)
+                if user is not None:
+                    label = (getattr(user, "display_name", None) or "").strip() or (
+                        getattr(user, "email", None) or ""
+                    )
+            if label:
+                out[str(user_id)] = label
         return out
 
     def _next_report_code(self, company_id: UUID) -> str:
@@ -666,19 +712,11 @@ class CRMReportService:
         return value
 
     def _row_to_dict(self, row, columns: list[str], *, name_map: dict[str, str] | None = None) -> dict:
-        emp_keys = {
-            "owner_employee_id",
-            "presales_owner_id",
-            "assign_to_id",
-            "account_owner_id",
-            "organizer_employee_id",
-            "tagged_employee_id",
-            "owner_id",
-        }
+        resolve_keys = _EMPLOYEE_NAME_COLUMNS | _USER_NAME_COLUMNS
         out: dict = {}
         for key in columns:
             value = _row_get(row, key)
-            if key in emp_keys and value is not None and name_map:
+            if key in resolve_keys and value is not None and name_map:
                 label = name_map.get(str(value))
                 out[key] = label if label else self._format_value(value)
             else:

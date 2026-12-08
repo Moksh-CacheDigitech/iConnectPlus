@@ -858,12 +858,21 @@ class QuoteService:
         self._snapshot_revision(ctx, quote, remark=remarks)
         next_state = sales_blueprint_engine.transition("quote", quote.quote_stage, "send_for_approval")
 
+        from modules.crm.service.approval_step_owner_service import ApprovalStepOwnerService
         from modules.crm.service.approval_task_service import ApprovalTaskService
+
+        # Approvers are admin-configured Default task owners only — ignore client picks.
+        _ = (assigned_user_id, assigned_user_ids)
+        owner_ids = ApprovalStepOwnerService(self._db).list_user_ids(ctx, "quote_send_for_approval")
+        if not owner_ids:
+            raise ConflictException(
+                "No Quote approval managers configured. "
+                "Set them under CRM Users → Default task owners (Quote — Send for approval)."
+            )
 
         ApprovalTaskService(self._db).route_approval(
             ctx,
-            assigned_user_id=assigned_user_id,
-            assigned_user_ids=assigned_user_ids,
+            assigned_user_ids=owner_ids,
             title=f"Approve Quote {quote.quote_no} - margin review",
             entity_type="quote",
             entity_id=quote.id,

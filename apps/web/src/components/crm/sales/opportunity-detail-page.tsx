@@ -356,6 +356,12 @@ export function OpportunityDetailPage({ opportunityId }: { opportunityId: string
 
   if (!opp || !blueprint) return null;
 
+  const accountIdForEdit = opp.company_account_id || companyFromQuery || company?.id || null;
+  const opportunityEditHref =
+    accountIdForEdit && opp.lead_id
+      ? `/crm/companies/${accountIdForEdit}/edit-lead/${opp.lead_id}`
+      : null;
+
   const acceptedQuote = quotes.find((q) => q.quote_stage === "accepted");
   const activeQuote = acceptedQuote ?? quotes[0];
   const opportunityOvf = ovfs[0] ?? null;
@@ -498,9 +504,10 @@ export function OpportunityDetailPage({ opportunityId }: { opportunityId: string
             title={`${opp.opportunity_name} · ${formatCrmCode(opp.opportunity_code)}`}
             actions={
               <div className="flex flex-wrap items-center gap-2">
-                {opp.lead_id && opp.company_account_id ? (
+                {opportunityEditHref ? (
                   <CrmDetailEditLink
-                    href={`/crm/companies/${opp.company_account_id}/edit-lead/${opp.lead_id}`}
+                    href={opportunityEditHref}
+                    label="Edit opportunity"
                   />
                 ) : null}
                 <CrmRecordActionsMenu
@@ -509,6 +516,8 @@ export function OpportunityDetailPage({ opportunityId }: { opportunityId: string
                   entityLabel="Opportunity"
                   entityName={`${opp.opportunity_name} · ${formatCrmCode(opp.opportunity_code)}`}
                   shareTitle={`${opp.opportunity_name} · ${formatCrmCode(opp.opportunity_code)}`}
+                  editHref={opportunityEditHref}
+                  editLabel="Edit opportunity"
                   onClone={() => cloneOpportunityRecord(opp, router)}
                   onPrintPreview={async () =>
                     printOpportunityPreview({

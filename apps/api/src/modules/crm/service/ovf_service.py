@@ -1211,7 +1211,17 @@ class OvfService:
             )
         next_state = sales_blueprint_engine.transition("ovf", ovf.blueprint_state, "send_for_approval")
 
+        from modules.crm.service.approval_step_owner_service import ApprovalStepOwnerService
         from modules.crm.service.approval_task_service import ApprovalTaskService
+
+        # Approvers are admin-configured Default task owners only — ignore client picks.
+        _ = (assigned_user_id, assigned_user_ids)
+        owner_ids = ApprovalStepOwnerService(self._db).list_user_ids(ctx, "ovf_send_for_approval")
+        if not owner_ids:
+            raise ConflictException(
+                "No OVF approval managers configured. "
+                "Set them under CRM Users → Default task owners (OVF — Send for approval)."
+            )
 
         ApprovalTaskService(self._db).route_approval(
             ctx,
@@ -1223,8 +1233,7 @@ class OvfService:
             company_id=ovf.company_id,
             branch_id=ovf.branch_id,
             remarks=remarks,
-            assigned_user_id=assigned_user_id,
-            assigned_user_ids=assigned_user_ids,
+            assigned_user_ids=owner_ids,
             email_attachments=self._ovf_email_attachments(
                 ovf,
                 ovf_pdf_base64=ovf_pdf_base64,
