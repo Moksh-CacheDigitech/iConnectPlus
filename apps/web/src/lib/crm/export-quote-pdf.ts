@@ -78,18 +78,41 @@ export function sellerFromQuoteEntity(quote: Quote): QuoteExportSeller {
   };
 }
 
+function normParty(value: string | null | undefined): string {
+  return (value || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
 /** Customer “To” party — account/billing snapshot, never Cache Legal Entity. */
-export function customerPartyFromQuote(quote: Quote): { name: string; address: string } {
-  const name = (quote.account_name || "").trim() || "-";
-  const address =
+export function customerPartyFromQuote(
+  quote: Quote,
+  overrides?: { name?: string | null; address?: string | null },
+): { name: string; address: string } {
+  const entityName = normParty(quote.entity_name);
+  const entityAddress = normParty(quote.entity_address);
+
+  let name = (overrides?.name || quote.account_name || "").trim();
+  // Guard: account_name must not accidentally be the selling entity.
+  if (name && entityName && normParty(name) === entityName) {
+    name = "";
+  }
+
+  let address =
+    (overrides?.address || "").trim() ||
     joinAddressParts([
       quote.billing_street,
       quote.billing_city,
       quote.billing_state,
       quote.billing_zip,
       quote.billing_country,
-    ]) || "-";
-  return { name, address };
+    ]);
+  if (address && entityAddress && normParty(address) === entityAddress) {
+    address = "";
+  }
+
+  return {
+    name: name || "-",
+    address: address || "-",
+  };
 }
 
 const MARGIN_L = 2.49;

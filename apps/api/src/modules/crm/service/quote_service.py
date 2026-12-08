@@ -266,8 +266,19 @@ class QuoteService:
                 opp.project_title,
                 opp.opportunity_name,
             ),
+            # Customer party for PDF "To" — never Cache Legal Entity.
+            # sell_through → end customer; else lead company name / CRM account.
             "account_name": _first(
                 current.get("account_name"),
+                (
+                    lead.end_customer_name
+                    if lead is not None
+                    and str(getattr(lead, "sale_type", "") or "").strip().lower()
+                    == "sell_through"
+                    else None
+                ),
+                lead.company_name if lead is not None else None,
+                lead.end_customer_name if lead is not None else None,
                 account.customer_name if account is not None else None,
             ),
             "service_type": service_type,
