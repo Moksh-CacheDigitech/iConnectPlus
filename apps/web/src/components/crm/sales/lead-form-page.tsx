@@ -330,16 +330,9 @@ export function LeadFormPage({
       setCrmMembers(memberOptions);
       setMasterOemNames(oemNames);
       if (leadId) {
-        // May auto-convert when BOQ/SOW are done — then open opportunity Transitions.
+        // Keep converted leads on this form — "Edit opportunity" opens edit-lead on purpose.
         const bp = await getLeadBlueprint(leadId).catch(() => null);
         const refreshedLead = await getSalesLead(leadId).catch(() => leadRow);
-        if (
-          refreshedLead?.converted_opportunity_id &&
-          (refreshedLead.blueprint_state === "converted" || bp?.state === "converted")
-        ) {
-          router.replace(`/crm/opportunities/${refreshedLead.converted_opportunity_id}`);
-          return;
-        }
         setBlueprint(bp);
         setExistingLead(refreshedLead);
       } else {
@@ -797,7 +790,11 @@ export function LeadFormPage({
           ...ownerPatch,
           version: existingLead.version,
         });
-        router.push(`/crm/leads/${leadId}`);
+        if (existingLead.converted_opportunity_id) {
+          router.push(`/crm/opportunities/${existingLead.converted_opportunity_id}`);
+        } else {
+          router.push(`/crm/leads/${leadId}`);
+        }
         return;
       }
       const lead = await createLeadFromCompany(companyAccountId, payload);
@@ -826,6 +823,7 @@ export function LeadFormPage({
 
   const ownerDisplayLabel =
     crmMembers.find((member) => member.id === form.owner_employee_id)?.label ?? leadOwnerLabel;
+  const isOpportunityEdit = Boolean(existingLead?.converted_opportunity_id);
 
   if (loading) {
     return (
@@ -861,7 +859,7 @@ export function LeadFormPage({
         />
       )}
 
-      <CrmSection title="Lead Information" icon={UserPlus}>
+      <CrmSection title={isOpportunityEdit ? "Opportunity Information" : "Lead Information"} icon={UserPlus}>
         <div className="grid gap-x-10 gap-y-3 md:grid-cols-2">
           <FinanceField label="DR Number">
             <Input
@@ -1336,7 +1334,15 @@ export function LeadFormPage({
           disabled={saving || (isEdit && existingLead?.blueprint_state === "lost")}
           onClick={() => void onSave()}
         >
-          {saving ? (isEdit ? "Saving…" : "Creating…") : isEdit ? "Save changes" : "Create Lead"}
+          {saving
+            ? isEdit
+              ? "Saving…"
+              : "Creating…"
+            : isEdit
+              ? isOpportunityEdit
+                ? "Save opportunity"
+                : "Save changes"
+              : "Create Lead"}
         </Button>
       </div>
 

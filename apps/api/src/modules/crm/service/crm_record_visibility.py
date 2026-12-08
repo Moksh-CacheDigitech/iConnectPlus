@@ -108,25 +108,56 @@ class CrmRecordVisibility:
             return True
         if self.has_company_access_grant(ctx, company.id):
             return True
-        # Visible if the user created a lead (or opportunity) under this account.
-        lead_hit = self._db.scalar(
-            select(CrmLead.id).where(
-                CrmLead.company_account_id == company.id,
-                CrmLead.created_by == ctx.user_id,
-                CrmLead.is_deleted.is_(False),
-                CrmLead.tenant_id == ctx.tenant_id,
-            ).limit(1)
-        )
+        # Visible if the user created or is assigned a lead/opportunity under this account.
+        lead_filters = [
+            CrmLead.company_account_id == company.id,
+            CrmLead.is_deleted.is_(False),
+            CrmLead.tenant_id == ctx.tenant_id,
+        ]
+        if employee_id is not None:
+            lead_hit = self._db.scalar(
+                select(CrmLead.id)
+                .where(
+                    *lead_filters,
+                    (
+                        (CrmLead.created_by == ctx.user_id)
+                        | (CrmLead.owner_employee_id == employee_id)
+                        | (CrmLead.assign_to_id == employee_id)
+                    ),
+                )
+                .limit(1)
+            )
+        else:
+            lead_hit = self._db.scalar(
+                select(CrmLead.id)
+                .where(*lead_filters, CrmLead.created_by == ctx.user_id)
+                .limit(1)
+            )
         if lead_hit is not None:
             return True
-        opp_hit = self._db.scalar(
-            select(CrmOpportunity.id).where(
-                CrmOpportunity.company_account_id == company.id,
-                CrmOpportunity.created_by == ctx.user_id,
-                CrmOpportunity.is_deleted.is_(False),
-                CrmOpportunity.tenant_id == ctx.tenant_id,
-            ).limit(1)
-        )
+        opp_filters = [
+            CrmOpportunity.company_account_id == company.id,
+            CrmOpportunity.is_deleted.is_(False),
+            CrmOpportunity.tenant_id == ctx.tenant_id,
+        ]
+        if employee_id is not None:
+            opp_hit = self._db.scalar(
+                select(CrmOpportunity.id)
+                .where(
+                    *opp_filters,
+                    (
+                        (CrmOpportunity.created_by == ctx.user_id)
+                        | (CrmOpportunity.owner_employee_id == employee_id)
+                    ),
+                )
+                .limit(1)
+            )
+        else:
+            opp_hit = self._db.scalar(
+                select(CrmOpportunity.id)
+                .where(*opp_filters, CrmOpportunity.created_by == ctx.user_id)
+                .limit(1)
+            )
         return opp_hit is not None
 
     def can_access_company_account_id(self, ctx: TenantContext, company_account_id: UUID | None) -> bool:
@@ -149,13 +180,34 @@ class CrmRecordVisibility:
         if not self.can_access_company(ctx, company):
             raise ForbiddenException("You can only access company accounts you created or use")
 
+    def _is_assigned_employee(self, ctx: TenantContext, employee_id: UUID | None) -> bool:
+        if employee_id is None:
+            return False
+        current = self.current_employee_id(ctx)
+        return current is not None and current == employee_id
+
     def ensure_lead_access(self, ctx: TenantContext, lead: CrmLead) -> None:
         if self.is_admin(ctx):
             return
         if ctx.user_id is not None and lead.created_by == ctx.user_id:
             return
+        # Assigned sales / ISR owner (or assign-to) may open and edit their lead.
+        if self._is_assigned_employee(ctx, lead.owner_employee_id):
+            return
+        if self._is_assigned_employee(ctx, lead.assign_to_id):
+            return
         if self.can_access_company_account_id(ctx, lead.company_account_id):
             return
+        if lead.converted_opportunity_id is not None:
+            opp = self._db.scalar(
+                select(CrmOpportunity).where(
+                    CrmOpportunity.id == lead.converted_opportunity_id,
+                    CrmOpportunity.is_deleted.is_(False),
+                    CrmOpportunity.tenant_id == ctx.tenant_id,
+                )
+            )
+            if opp is not None and self._is_assigned_employee(ctx, opp.owner_employee_id):
+                return
         if self.has_pending_approval_on(ctx, entity_type="lead", entity_id=lead.id):
             return
         raise ForbiddenException("You can only access leads on accounts you own or were granted")
@@ -166,6 +218,8 @@ class CrmRecordVisibility:
         if ctx.user_id is None:
             return False
         if opp.created_by == ctx.user_id:
+            return True
+        if self._is_assigned_employee(ctx, opp.owner_employee_id):
             return True
         if self.can_access_company_account_id(ctx, opp.company_account_id):
             return True
@@ -178,6 +232,10 @@ class CrmRecordVisibility:
                 )
             )
             if lead is not None and lead.created_by == ctx.user_id:
+                return True
+            if lead is not None and self._is_assigned_employee(ctx, lead.owner_employee_id):
+                return True
+            if lead is not None and self._is_assigned_employee(ctx, lead.assign_to_id):
                 return True
             if lead is not None and self.can_access_company_account_id(ctx, lead.company_account_id):
                 return True
@@ -279,17 +337,34 @@ class CrmRecordVisibility:
             return None
         if ctx.user_id is None:
             return []
-        # Opportunities the user created.
-        created = list(
+        employee_id = self.current_employee_id(ctx)
+        # Opportunities the user created or owns.
+        owned_or_created = list(
             self._db.scalars(
                 select(CrmOpportunity.id).where(
                     CrmOpportunity.company_id == company_id,
                     CrmOpportunity.is_deleted.is_(False),
-                    CrmOpportunity.created_by == ctx.user_id,
+                    (
+                        (CrmOpportunity.created_by == ctx.user_id)
+                        if employee_id is None
+                        else (
+                            (CrmOpportunity.created_by == ctx.user_id)
+                            | (CrmOpportunity.owner_employee_id == employee_id)
+                        )
+                    ),
                 )
             ).all()
         )
-        # Opportunities from leads the user created.
+        # Opportunities from leads the user created or is assigned.
+        lead_owner_clause = (
+            (CrmLead.created_by == ctx.user_id)
+            if employee_id is None
+            else (
+                (CrmLead.created_by == ctx.user_id)
+                | (CrmLead.owner_employee_id == employee_id)
+                | (CrmLead.assign_to_id == employee_id)
+            )
+        )
         from_leads = list(
             self._db.scalars(
                 select(CrmOpportunity.id)
@@ -298,7 +373,7 @@ class CrmRecordVisibility:
                     CrmOpportunity.company_id == company_id,
                     CrmOpportunity.is_deleted.is_(False),
                     CrmLead.is_deleted.is_(False),
-                    CrmLead.created_by == ctx.user_id,
+                    lead_owner_clause,
                 )
             ).all()
         )
@@ -328,7 +403,7 @@ class CrmRecordVisibility:
                 )
             ).all()
         )
-        return list({*created, *from_leads, *from_accounts, *approval_ids})
+        return list({*owned_or_created, *from_leads, *from_accounts, *approval_ids})
 
     def filter_quote_scope(
         self, ctx: TenantContext, company_id: UUID
@@ -404,26 +479,55 @@ class CrmRecordVisibility:
                     )
                 ).all()
             )
-        from_leads = list(
-            self._db.scalars(
-                select(CrmLead.company_account_id).where(
-                    CrmLead.company_id == company_id,
-                    CrmLead.is_deleted.is_(False),
-                    CrmLead.created_by == ctx.user_id,
-                    CrmLead.company_account_id.is_not(None),
-                )
-            ).all()
-        )
-        from_opps = list(
-            self._db.scalars(
-                select(CrmOpportunity.company_account_id).where(
-                    CrmOpportunity.company_id == company_id,
-                    CrmOpportunity.is_deleted.is_(False),
-                    CrmOpportunity.created_by == ctx.user_id,
-                    CrmOpportunity.company_account_id.is_not(None),
-                )
-            ).all()
-        )
+        if employee_id is not None:
+            from_leads = list(
+                self._db.scalars(
+                    select(CrmLead.company_account_id).where(
+                        CrmLead.company_id == company_id,
+                        CrmLead.is_deleted.is_(False),
+                        CrmLead.company_account_id.is_not(None),
+                        (
+                            (CrmLead.created_by == ctx.user_id)
+                            | (CrmLead.owner_employee_id == employee_id)
+                            | (CrmLead.assign_to_id == employee_id)
+                        ),
+                    )
+                ).all()
+            )
+            from_opps = list(
+                self._db.scalars(
+                    select(CrmOpportunity.company_account_id).where(
+                        CrmOpportunity.company_id == company_id,
+                        CrmOpportunity.is_deleted.is_(False),
+                        CrmOpportunity.company_account_id.is_not(None),
+                        (
+                            (CrmOpportunity.created_by == ctx.user_id)
+                            | (CrmOpportunity.owner_employee_id == employee_id)
+                        ),
+                    )
+                ).all()
+            )
+        else:
+            from_leads = list(
+                self._db.scalars(
+                    select(CrmLead.company_account_id).where(
+                        CrmLead.company_id == company_id,
+                        CrmLead.is_deleted.is_(False),
+                        CrmLead.created_by == ctx.user_id,
+                        CrmLead.company_account_id.is_not(None),
+                    )
+                ).all()
+            )
+            from_opps = list(
+                self._db.scalars(
+                    select(CrmOpportunity.company_account_id).where(
+                        CrmOpportunity.company_id == company_id,
+                        CrmOpportunity.is_deleted.is_(False),
+                        CrmOpportunity.created_by == ctx.user_id,
+                        CrmOpportunity.company_account_id.is_not(None),
+                    )
+                ).all()
+            )
         from_grants = list(
             self._db.scalars(
                 select(CrmCompanyAccess.company_account_id).where(

@@ -536,8 +536,9 @@ class LeadService:
             raise ConflictException("Lost leads cannot be edited")
         if lead.blueprint_state not in ("open", "converted"):
             raise ConflictException("Only open or converted sales leads can be edited")
-        # Edits stay allowed while waiting on PreSales call / lead BOQ/SOW.
-        if not self._should_lock_for_docs(lead):
+        # Converted leads stay editable from "Edit opportunity". Open leads stay
+        # editable while waiting on PreSales call / lead BOQ/SOW; otherwise respect lock.
+        if lead.blueprint_state != "converted" and not self._should_lock_for_docs(lead):
             sales_blueprint_engine.assert_not_locked(lead)
         if version is not None and int(lead.version or 1) != int(version):
             raise ConflictException("Lead was modified by another user; refresh and try again")
