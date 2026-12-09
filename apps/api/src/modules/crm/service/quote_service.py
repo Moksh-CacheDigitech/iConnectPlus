@@ -282,7 +282,13 @@ class QuoteService:
                 account.customer_name if account is not None else None,
             ),
             "service_type": service_type,
+            # Signature line on the quote PDF: company Account Manager Owner,
+            # not the lead/opportunity owner who created the deal.
             "owner_name": _first(
+                self._owner_label(
+                    ctx,
+                    getattr(account, "account_owner_id", None) if account is not None else None,
+                ),
                 current.get("owner_name"),
                 self._owner_label(ctx, getattr(opp, "owner_employee_id", None)),
             ),
@@ -379,7 +385,8 @@ class QuoteService:
         """Fill blank quote header fields from opportunity / company / lead for display.
 
         Missing snapshot columns are written back so older quotes keep showing the
-        values that were available when the quote was created.
+        values that were available when the quote was created. ``owner_name`` is
+        always corrected to the company Account Manager Owner when present.
         """
         snapshot_keys = (
             "subject",
@@ -406,27 +413,35 @@ class QuoteService:
             "shipping_country",
             "description",
         )
-        if not any(_first(getattr(quote, key, None)) is None for key in snapshot_keys):
-            return
+        needs_blank_fill = any(_first(getattr(quote, key, None)) is None for key in snapshot_keys)
 
         opp = self._opportunities.get(ctx, quote.opportunity_id)
         if opp is None:
             return
         lead = self._leads.get(ctx, opp.lead_id) if opp.lead_id else None
         account = self._companies.get(ctx, opp.company_account_id) if opp.company_account_id else None
-        resolved = self._snapshot_fields_from_related(
-            ctx,
-            opp=opp,
-            lead=lead,
-            account=account,
-            current={key: getattr(quote, key, None) for key in snapshot_keys},
-        )
 
         patched = False
-        for key, value in resolved.items():
-            if _first(getattr(quote, key, None)) is None and value is not None:
-                setattr(quote, key, value)
+        if needs_blank_fill:
+            resolved = self._snapshot_fields_from_related(
+                ctx,
+                opp=opp,
+                lead=lead,
+                account=account,
+                current={key: getattr(quote, key, None) for key in snapshot_keys},
+            )
+            for key, value in resolved.items():
+                if _first(getattr(quote, key, None)) is None and value is not None:
+                    setattr(quote, key, value)
+                    patched = True
+
+        # Auto-correct signature owner on existing quotes (lead/opp owner → account owner).
+        if account is not None and getattr(account, "account_owner_id", None):
+            account_owner_label = self._owner_label(ctx, account.account_owner_id)
+            if account_owner_label and (quote.owner_name or "").strip() != account_owner_label:
+                quote.owner_name = account_owner_label
                 patched = True
+
         if patched:
             # VersionMixin uses version_id_generator=False — must bump before flush.
             quote.version = int(quote.version or 1) + 1
@@ -1266,6 +1281,9 @@ class QuoteService:
             if payload and isinstance(payload.get("quote"), dict) and isinstance(payload.get("lines"), list):
                 header = dict(payload["quote"])
                 header["quote_revision"] = rev
+                # Signature uses company account owner (refreshed on get), not frozen lead owner.
+                if quote.owner_name:
+                    header["owner_name"] = quote.owner_name
                 return {
                     "revision_no": rev,
                     "is_current": is_current,
