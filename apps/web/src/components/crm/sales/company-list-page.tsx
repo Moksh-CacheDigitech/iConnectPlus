@@ -125,6 +125,8 @@ function CompanyAccountsTable({
   showRequestAccess,
   requestingId,
   onRequestAccess,
+  /** Discover directory: company name + Request Access only (no phone/email/owner/dates/source). */
+  nameAndAccessOnly = false,
 }: {
   title: string;
   rows: Company[];
@@ -139,18 +141,23 @@ function CompanyAccountsTable({
   showRequestAccess?: boolean;
   requestingId?: string | null;
   onRequestAccess?: (row: Company) => void;
+  nameAndAccessOnly?: boolean;
 }) {
   const {
     settings,
     visibleColumns,
     setVisibleColumns,
     columnKeys,
-    columnOrder,
+    columnOrder: fullColumnOrder,
     sortBy,
     sortDir,
     onSort,
     sorted,
   } = useCompanyTable(rows, ownerLabelById);
+
+  const columnOrder = nameAndAccessOnly
+    ? (["customer_name"] as CompanyListColumnId[])
+    : fullColumnOrder;
 
   function renderCell(row: Company, col: CompanyListColumnId) {
     if (col.startsWith("cf_")) {
@@ -197,12 +204,14 @@ function CompanyAccountsTable({
         icon={Building2}
         count={sorted.length}
         actions={
-          <CompanyListColumnPicker
-            visible={visibleColumns}
-            onChange={setVisibleColumns}
-            columnKeys={columnKeys}
-            settings={settings}
-          />
+          nameAndAccessOnly ? undefined : (
+            <CompanyListColumnPicker
+              visible={visibleColumns}
+              onChange={setVisibleColumns}
+              columnKeys={columnKeys}
+              settings={settings}
+            />
+          )
         }
         search={{
           value: query,
@@ -212,7 +221,9 @@ function CompanyAccountsTable({
       />
 
       <div className="erp-scroll overflow-x-auto">
-        <table className="w-full min-w-[720px] text-left text-sm">
+        <table
+          className={`w-full text-left text-sm ${nameAndAccessOnly ? "min-w-[360px]" : "min-w-[720px]"}`}
+        >
           <thead>
             <tr className={CRM_TABLE_HEAD_ROW}>
               <CrmSerialTh />
@@ -463,6 +474,7 @@ export function CompanyListPage() {
             loadingMore={loadingMoreAll}
             onLoadMore={() => void loadMoreAll()}
             showRequestAccess
+            nameAndAccessOnly
             requestingId={requestingId}
             onRequestAccess={(row) => void handleRequestAccess(row)}
           />

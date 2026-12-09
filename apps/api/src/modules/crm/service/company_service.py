@@ -493,5 +493,15 @@ class CompanyService:
             item = CompanyResponse.model_validate(row).model_dump()
             item["has_access"] = has_access
             item["access_request_status"] = pending_by_account.get(row.id)
+            # Discover directory (no access yet): only company name is public.
+            # Hide phone / email / owner / source / timestamps from ISR/Sales.
+            if not has_access:
+                item["phone"] = None
+                item["customer_email"] = None
+                item["account_owner_id"] = None
+                item["source"] = None
+                item["created_at"] = None
+                item["updated_at"] = None
+                item["custom_fields"] = None
             payload.append(item)
         return payload
