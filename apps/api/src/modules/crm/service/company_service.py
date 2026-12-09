@@ -495,13 +495,14 @@ class CompanyService:
             item["access_request_status"] = pending_by_account.get(row.id)
             # Non-admins without company access: only company name is public.
             # Phone / email / owner / source / timestamps stay admin-only.
+            # Keep schema-required types valid (source is str; custom_fields is dict).
             if not is_admin and not has_access:
                 item["phone"] = None
                 item["customer_email"] = None
                 item["account_owner_id"] = None
-                item["source"] = None
+                item["source"] = ""
                 item["created_at"] = None
                 item["updated_at"] = None
-                item["custom_fields"] = None
+                item["custom_fields"] = {}
             payload.append(item)
         return payload
