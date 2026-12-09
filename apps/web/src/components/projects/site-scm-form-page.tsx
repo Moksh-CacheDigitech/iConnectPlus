@@ -11,6 +11,7 @@ import {
   serializeCloudPoDeliveryDrafts,
 } from "@/components/projects/cloud-po-delivery-lines";
 import {
+  emptyTypeQtyLine,
   linesFromMaterial,
   serializeTypeQtyLines,
   parseTypeQtyLines,
@@ -52,7 +53,7 @@ import { useSiteStageFormReadOnlyMeta } from "@/components/projects/site-stage-f
 import { SiteStageExportButton } from "@/components/projects/site-stage-export-button";
 
 const EMPTY_LINES = serializeTypeQtyLines([
-  { type: "", otherLabel: "", quantity: "", delivered: "", date: "" },
+  emptyTypeQtyLine(),
 ]);
 
 const EMPTY: FormValues = {

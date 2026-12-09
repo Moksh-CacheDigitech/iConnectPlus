@@ -509,6 +509,12 @@ export type MaterialLine = {
   type: string;
   quantity: number;
   date?: string | null;
+  site_name?: string | null;
+  iut_done?: boolean | null;
+  iut_yes_at?: string | null;
+  iut_new_site_name?: string | null;
+  iut_original_site_name?: string | null;
+  iut_quantity?: number | null;
 };
 
 /** One SCM arrival under a PO line — later partials become new waves. */
@@ -517,8 +523,11 @@ export type CloudPoDeliveryWave = {
   scm_quantity: number;
   delivery_date?: string | null;
   onsite_quantity: number;
+  /** Qty received at the IUT new site (original site uses onsite_quantity). */
+  onsite_iut_quantity?: number;
   onsite_delivery_date?: string | null;
   installed_quantity: number;
+  installed_iut_quantity?: number;
   installed_date?: string | null;
   /** Per-wave MO request (Onsite Delivery). */
   mo_request?: boolean | null;

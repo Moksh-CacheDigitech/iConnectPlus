@@ -921,16 +921,52 @@ def _iut_done_is_no(raw: Any) -> bool:
     return raw is False or str(raw).strip().lower() in {"0", "false", "no"}
 
 
-def _line_total_qty(line: dict[str, Any]) -> int:
-    for key in ("quantity", "delivered_quantity"):
-        raw = line.get(key)
-        try:
-            n = int(raw)
-        except (TypeError, ValueError):
-            continue
+def _line_scm_delivered_qty(line: dict[str, Any]) -> int:
+    """SCM-delivered qty — IUT transfer cannot exceed this."""
+    raw = line.get("delivered_quantity")
+    try:
+        n = int(raw)
         if n > 0:
             return n
-    return 0
+    except (TypeError, ValueError):
+        pass
+    waves = line.get("delivery_waves")
+    if not isinstance(waves, list):
+        return 0
+    total = 0
+    for wave in waves:
+        if not isinstance(wave, dict):
+            continue
+        raw_scm = wave.get("scm_quantity")
+        try:
+            scm = int(raw_scm)
+        except (TypeError, ValueError):
+            try:
+                scm = int(float(str(raw_scm).strip()))
+            except (TypeError, ValueError):
+                continue
+        if scm > 0:
+            total += scm
+    return total
+
+
+def _line_iut_cap_qty(line: dict[str, Any]) -> int:
+    return _line_scm_delivered_qty(line)
+
+
+def _material_iut_cap_qty(line: dict[str, Any]) -> int:
+    """Material IUT is capped at SCM-delivered qty (type/qty with a delivery date)."""
+    date_raw = line.get("date")
+    if date_raw is None or (isinstance(date_raw, str) and not date_raw.strip()):
+        return 0
+    try:
+        n = int(line.get("quantity"))
+    except (TypeError, ValueError):
+        try:
+            n = int(float(str(line.get("quantity") or "").strip()))
+        except (TypeError, ValueError):
+            return 0
+    return n if n > 0 else 0
 
 
 def _parse_iut_quantity(raw: Any) -> int | None:
@@ -950,6 +986,7 @@ def apply_iut_site_overwrites(
     lines: list[Any] | None,
     *,
     stamped_at: str | None = None,
+    material: bool = False,
 ) -> list[Any]:
     """Normalize IUT Yes lines: keep original site_name, stamp qty moved to new site.
 
@@ -977,12 +1014,14 @@ def apply_iut_site_overwrites(
                 next_line["site_name"] = original
             if new_site:
                 next_line["iut_new_site_name"] = new_site
-            total = _line_total_qty(next_line)
+            cap = (
+                _material_iut_cap_qty(next_line)
+                if material
+                else _line_iut_cap_qty(next_line)
+            )
             iut_qty = _parse_iut_quantity(next_line.get("iut_quantity"))
-            if iut_qty is not None and total > 0:
-                next_line["iut_quantity"] = min(iut_qty, total)
-            elif iut_qty is not None:
-                next_line["iut_quantity"] = iut_qty
+            if iut_qty is not None:
+                next_line["iut_quantity"] = min(iut_qty, cap) if cap > 0 else iut_qty
             next_line["iut_done"] = True
             if not str(next_line.get("iut_yes_at") or "").strip():
                 next_line["iut_yes_at"] = stamp
@@ -996,37 +1035,90 @@ def apply_iut_site_overwrites(
     return result
 
 
+def _assert_material_iut_gates(record: Any) -> None:
+    """Cable / socket / lug lines (when present) must answer IUT like PO lines."""
+    for attr, label in (
+        ("cable_lines", "Cable"),
+        ("industrial_socket_lines", "Industrial Socket"),
+        ("lug_lines", "Lugs"),
+    ):
+        lines = getattr(record, attr, None) or []
+        if not isinstance(lines, list) or not lines:
+            continue
+        unanswered = 0
+        missing_site = 0
+        bad_qty = 0
+        for line in lines:
+            if not isinstance(line, dict):
+                unanswered += 1
+                continue
+            typ = str(line.get("type") or "").strip()
+            try:
+                qty = int(line.get("quantity") or 0)
+            except (TypeError, ValueError):
+                qty = 0
+            if not typ or qty < 1:
+                continue
+            raw = line.get("iut_done")
+            if _iut_done_is_yes(raw):
+                new_site = str(line.get("iut_new_site_name") or "").strip()
+                if not new_site:
+                    missing_site += 1
+                cap = _material_iut_cap_qty(line)
+                iut_qty = _parse_iut_quantity(line.get("iut_quantity"))
+                if iut_qty is None or iut_qty < 1:
+                    bad_qty += 1
+                elif cap <= 0 or iut_qty > cap:
+                    bad_qty += 1
+                continue
+            if _iut_done_is_no(raw):
+                continue
+            unanswered += 1
+        if unanswered:
+            raise InvalidSiteInstallationState(
+                f"Answer IUT Yes/No for every {label} line before completing IUT"
+            )
+        if missing_site:
+            raise InvalidSiteInstallationState(
+                f"New site name is required for every {label} line marked IUT Yes"
+            )
+        if bad_qty:
+            raise InvalidSiteInstallationState(
+                f"{label} IUT Yes requires a transfer quantity of at least 1 "
+                "and at most the SCM delivered quantity"
+            )
+
+
 def _assert_iut_gates(record: Any) -> None:
     """Every PO line must answer IUT Yes/No; Yes needs new site + transfer qty.
 
     All-No is a valid skip — stage still completes and advances to Onsite Delivery.
+    IUT qty cannot exceed SCM delivered quantity for the line.
     """
     lines = getattr(record, "cloud_po_lines", None) or []
-    if not isinstance(lines, list) or not lines:
-        # No material lines — treat as skip (all No).
-        return
     unanswered = 0
     missing_site = 0
     bad_qty = 0
-    for index, line in enumerate(lines, start=1):
-        if not isinstance(line, dict):
+    if isinstance(lines, list):
+        for index, line in enumerate(lines, start=1):
+            if not isinstance(line, dict):
+                unanswered += 1
+                continue
+            raw = line.get("iut_done")
+            if _iut_done_is_yes(raw):
+                new_site = str(line.get("iut_new_site_name") or "").strip()
+                if not new_site:
+                    missing_site += 1
+                cap = _line_iut_cap_qty(line)
+                iut_qty = _parse_iut_quantity(line.get("iut_quantity"))
+                if iut_qty is None or iut_qty < 1:
+                    bad_qty += 1
+                elif cap <= 0 or iut_qty > cap:
+                    bad_qty += 1
+                continue
+            if _iut_done_is_no(raw):
+                continue
             unanswered += 1
-            continue
-        raw = line.get("iut_done")
-        if _iut_done_is_yes(raw):
-            new_site = str(line.get("iut_new_site_name") or "").strip()
-            if not new_site:
-                missing_site += 1
-            total = _line_total_qty(line)
-            iut_qty = _parse_iut_quantity(line.get("iut_quantity"))
-            if iut_qty is None or iut_qty < 1:
-                bad_qty += 1
-            elif total > 0 and iut_qty > total:
-                bad_qty += 1
-            continue
-        if _iut_done_is_no(raw):
-            continue
-        unanswered += 1
     if unanswered:
         raise InvalidSiteInstallationState(
             "Answer IUT Yes/No for every PO line before completing IUT"
@@ -1037,8 +1129,9 @@ def _assert_iut_gates(record: Any) -> None:
         )
     if bad_qty:
         raise InvalidSiteInstallationState(
-            "IUT Yes requires a transfer quantity of at least 1 and at most the line quantity"
+            "IUT Yes requires a transfer quantity of at least 1 and at most the SCM delivered quantity"
         )
+    _assert_material_iut_gates(record)
 
 
 def _require_stage_attachment(record: Any, field: str, label: str) -> None:

@@ -11,6 +11,19 @@ import {
   serializeCloudPoDeliveryDrafts,
 } from "@/components/projects/cloud-po-delivery-lines";
 import {
+  emptyTypeQtyLine,
+  linesFromMaterial,
+  materialLinesIutFullyAnswered,
+  parseTypeQtyLines,
+  serializeTypeQtyLines,
+  typeQtyLinesToMaterial,
+} from "@/components/projects/material-type-qty-lines";
+import {
+  CABLE_TYPES,
+  INDUSTRIAL_SOCKET_TYPES,
+  LUG_TYPES,
+} from "@/components/projects/projects-domain";
+import {
   orNull,
   ProjectsRecordForm,
   type FormSection,
@@ -39,11 +52,16 @@ import {
 import { useSiteStageFormReadOnlyMeta } from "@/components/projects/site-stage-form-read-only-context";
 import { SiteStageExportButton } from "@/components/projects/site-stage-export-button";
 
+const EMPTY_LINES = serializeTypeQtyLines([emptyTypeQtyLine()]);
+
 const EMPTY: FormValues = {
   ...INTAKE_SUMMARY_EMPTY,
   delivery_type: "",
   stage_assignee_label: "",
   cloud_po_lines: "[]",
+  cable_lines: EMPTY_LINES,
+  socket_lines: EMPTY_LINES,
+  lug_lines: EMPTY_LINES,
   iut_progress_status: "",
   iut_attachment_name: "",
   iut_remarks: "",
@@ -59,6 +77,14 @@ export function SiteIutFormPage({ projectId }: { projectId: string }) {
       loadIntakeSummaryLookups(),
     ]);
     const owner = resolveStageOwnerDisplay(site, "iut", lookups.employees);
+    const defaultSite = site.site_name?.trim() || "";
+
+    const withSite = <T extends { site_name: string }>(lines: T[]): T[] =>
+      lines.map((line) =>
+        line.site_name.trim()
+          ? line
+          : { ...line, site_name: defaultSite },
+      );
 
     return {
       values: {
@@ -72,6 +98,17 @@ export function SiteIutFormPage({ projectId }: { projectId: string }) {
         delivery_type: site.delivery_type ?? "",
         stage_assignee_label: owner.stage_assignee_label,
         cloud_po_lines: serializeCloudPoDeliveryDrafts(draftsFromCloudPoLines(site)),
+        cable_lines: serializeTypeQtyLines(
+          withSite(linesFromMaterial(site.cable_lines, CABLE_TYPES)),
+        ),
+        socket_lines: serializeTypeQtyLines(
+          withSite(
+            linesFromMaterial(site.industrial_socket_lines, INDUSTRIAL_SOCKET_TYPES),
+          ),
+        ),
+        lug_lines: serializeTypeQtyLines(
+          withSite(linesFromMaterial(site.lug_lines, LUG_TYPES)),
+        ),
         iut_progress_status: site.iut_progress_status ?? "",
         iut_attachment_name: site.iut_attachment_name ?? "",
         iut_remarks: site.iut_remarks ?? "",
@@ -82,16 +119,26 @@ export function SiteIutFormPage({ projectId }: { projectId: string }) {
   const onSave = useCallback(
     async (v: FormValues) => {
       const drafts = parseCloudPoDeliveryDrafts(v.cloud_po_lines);
-      const answered = cloudPoLinesIutFullyAnswered(drafts);
+      const materialsAnswered =
+        materialLinesIutFullyAnswered(v.cable_lines) &&
+        materialLinesIutFullyAnswered(v.socket_lines) &&
+        materialLinesIutFullyAnswered(v.lug_lines);
+      const answered =
+        cloudPoLinesIutFullyAnswered(drafts) && materialsAnswered;
 
       if (isProgressCompleteForAdvance(v.iut_progress_status) && !answered) {
         throw new Error(
-          "Answer IUT Yes/No for every PO line before marking Completed. Yes lines need a transfer quantity and new site name. Use Mark all No to skip.",
+          "Answer IUT Yes/No for every PO and material line before marking Completed. Yes lines need a transfer quantity (at most SCM qty) and new site name. Use Mark all No to skip.",
         );
       }
 
       await updateSiteInstallationByProject(projectId, {
         cloud_po_lines: draftsToCloudPoLines(drafts),
+        cable_lines: typeQtyLinesToMaterial(parseTypeQtyLines(v.cable_lines)),
+        industrial_socket_lines: typeQtyLinesToMaterial(
+          parseTypeQtyLines(v.socket_lines),
+        ),
+        lug_lines: typeQtyLinesToMaterial(parseTypeQtyLines(v.lug_lines)),
         iut_progress_status: orNull(v.iut_progress_status),
         iut_attachment_name: orNull(v.iut_attachment_name),
         iut_remarks: orNull(v.iut_remarks),
@@ -113,14 +160,20 @@ export function SiteIutFormPage({ projectId }: { projectId: string }) {
       {
         title: "Inter-Unit Transfer",
         subtitle:
-          "For each PO line, choose IUT Yes or No. Yes requires a transfer qty and new site — remaining qty stays on the original site for Onsite Delivery. All No skips transfer.",
+          "For each PO / Cable / Socket / Lugs line, choose IUT Yes or No. Yes requires a transfer qty (capped at SCM delivered) and new site — remaining SCM qty stays on the original site for Onsite Delivery. All No skips transfer.",
         icon: ArrowLeftRight,
         fields: [
           {
             name: "cloud_po_lines",
-            label: "PO lines — IUT",
+            label: "PO & material lines — IUT",
             type: "cloud_po_lines",
             deliveryMode: "iut",
+            iutMaterialFields: {
+              cable: "cable_lines",
+              socket: "socket_lines",
+              lug: "lug_lines",
+              defaultSiteField: "intake_site_name",
+            },
             full: true,
           },
         ],
@@ -138,7 +191,7 @@ export function SiteIutFormPage({ projectId }: { projectId: string }) {
   return (
     <ProjectsRecordForm
       title="IUT"
-      description="Step 4 - Inter-Unit Transfer per PO line. Next: Onsite Delivery."
+      description="Step 4 - Inter-Unit Transfer per PO / material line. Next: Onsite Delivery."
       backHref={
         stageFormMeta.readOnly
           ? (stageFormMeta.backHref ?? `/projects/projects/${projectId}`)

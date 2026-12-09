@@ -18,10 +18,35 @@ export type TypeQtyLineDraft = {
   /** SCM delivery - "true" | "false" | "" (Yes shows date). */
   delivered: string;
   date: string;
+  site_name: string;
+  /** "" | "true" | "false" — Inter-Unit Transfer answer. */
+  iut_done: string;
+  iut_yes_at: string;
+  iut_new_site_name: string;
+  iut_original_site_name: string;
+  iut_quantity: string;
 };
 
 export function emptyTypeQtyLine(): TypeQtyLineDraft {
-  return { type: "", otherLabel: "", quantity: "", delivered: "", date: "" };
+  return {
+    type: "",
+    otherLabel: "",
+    quantity: "",
+    delivered: "",
+    date: "",
+    site_name: "",
+    iut_done: "",
+    iut_yes_at: "",
+    iut_new_site_name: "",
+    iut_original_site_name: "",
+    iut_quantity: "",
+  };
+}
+
+function iutFromStored(value: boolean | null | undefined): string {
+  if (value === true) return "true";
+  if (value === false) return "false";
+  return "";
 }
 
 export function isOthersMaterialType(type: string | null | undefined): boolean {
@@ -65,6 +90,15 @@ export function linesFromMaterial(
       quantity: line.quantity != null ? String(line.quantity) : "",
       delivered: deliveryAnswerFromDate(date),
       date,
+      site_name: (line.site_name ?? "").trim(),
+      iut_done: iutFromStored(line.iut_done),
+      iut_yes_at: (line.iut_yes_at ?? "").trim(),
+      iut_new_site_name: (line.iut_new_site_name ?? "").trim(),
+      iut_original_site_name: (line.iut_original_site_name ?? "").trim(),
+      iut_quantity:
+        line.iut_quantity != null && line.iut_quantity !== undefined
+          ? String(line.iut_quantity)
+          : "",
     };
   });
 }
@@ -90,6 +124,19 @@ export function parseTypeQtyLines(raw: string | undefined): TypeQtyLineDraft[] {
             : String(row.quantity),
         delivered: typeof row.delivered === "string" ? row.delivered : "",
         date: typeof row.date === "string" ? row.date : "",
+        site_name: typeof row.site_name === "string" ? row.site_name : "",
+        iut_done: typeof row.iut_done === "string" ? row.iut_done : "",
+        iut_yes_at: typeof row.iut_yes_at === "string" ? row.iut_yes_at : "",
+        iut_new_site_name:
+          typeof row.iut_new_site_name === "string" ? row.iut_new_site_name : "",
+        iut_original_site_name:
+          typeof row.iut_original_site_name === "string"
+            ? row.iut_original_site_name
+            : "",
+        iut_quantity:
+          row.iut_quantity == null || row.iut_quantity === ""
+            ? ""
+            : String(row.iut_quantity),
       };
     });
   } catch {
@@ -104,15 +151,51 @@ export function typeQtyLinesToMaterial(lines: TypeQtyLineDraft[]): MaterialLine[
     if (!type || type === MATERIAL_TYPE_OTHERS) continue;
     const n = Number(line.quantity);
     const answered = line.delivered === "true" || line.delivered === "false";
-    const date = answered ? line.date.trim() : "";
+    const date = answered || line.date.trim() ? line.date.trim() : "";
     if (!Number.isFinite(n) || n < 1) continue;
+    const iutYes = line.iut_done === "true";
+    const iutNo = line.iut_done === "false";
+    const iutQtyRaw = Number(line.iut_quantity);
+    const iutQty =
+      iutYes && Number.isFinite(iutQtyRaw) && iutQtyRaw >= 0
+        ? Math.trunc(iutQtyRaw)
+        : null;
     out.push({
       type,
       quantity: Math.trunc(n),
       date: date || null,
+      site_name: line.site_name.trim() || null,
+      iut_done: iutYes ? true : iutNo ? false : null,
+      iut_yes_at: iutYes ? line.iut_yes_at.trim() || null : null,
+      iut_new_site_name: iutYes ? line.iut_new_site_name.trim() || null : null,
+      iut_original_site_name: iutYes
+        ? line.iut_original_site_name.trim() || line.site_name.trim() || null
+        : null,
+      iut_quantity: iutYes ? iutQty : null,
     });
   }
   return out;
+}
+
+/** Material IUT answered for every typed qty row (Yes needs site + qty ≤ SCM). */
+export function materialLinesIutFullyAnswered(raw: string | undefined): boolean {
+  const lines = parseTypeQtyLines(raw).filter((line) => {
+    const type = resolvedMaterialType(line);
+    const n = Number(line.quantity);
+    return Boolean(type) && type !== MATERIAL_TYPE_OTHERS && Number.isFinite(n) && n >= 1;
+  });
+  if (lines.length === 0) return true;
+  return lines.every((line) => {
+    if (line.iut_done === "true") {
+      if (!line.iut_new_site_name.trim()) return false;
+      const cap = line.date.trim() ? Math.max(0, Math.trunc(Number(line.quantity) || 0)) : 0;
+      const iutQty = Math.max(0, Math.trunc(Number(line.iut_quantity) || 0));
+      if (iutQty < 1) return false;
+      if (cap <= 0 || iutQty > cap) return false;
+      return true;
+    }
+    return line.iut_done === "false";
+  });
 }
 
 /** True when at least one row has type and quantity ≥ 1 (date optional). */

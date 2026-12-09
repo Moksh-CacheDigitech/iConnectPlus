@@ -18,8 +18,11 @@ class CloudPoDeliveryWave(BaseModel):
     scm_quantity: int = Field(default=0, ge=0)
     delivery_date: date | None = None
     onsite_quantity: int = Field(default=0, ge=0)
+    # Qty received at the IUT new site for this wave (original site uses onsite_quantity).
+    onsite_iut_quantity: int = Field(default=0, ge=0)
     onsite_delivery_date: date | None = None
     installed_quantity: int = Field(default=0, ge=0)
+    installed_iut_quantity: int = Field(default=0, ge=0)
     installed_date: date | None = None
     # Per-wave MO (Onsite Delivery); same wave_no is kept in sync across PO lines.
     mo_request: bool | None = None
@@ -1025,6 +1028,13 @@ class MaterialLine(BaseModel):
     type: str = Field(min_length=1, max_length=100)
     quantity: int = Field(ge=1)
     date: _Date | None = None
+    # IUT (same Yes/No + qty + new site model as cloud PO lines).
+    site_name: str | None = Field(default=None, max_length=255)
+    iut_done: bool | None = None
+    iut_yes_at: str | None = None
+    iut_new_site_name: str | None = None
+    iut_original_site_name: str | None = None
+    iut_quantity: int | None = Field(default=None, ge=0)
 
 
 class SiteInstallationCreate(BaseModel):

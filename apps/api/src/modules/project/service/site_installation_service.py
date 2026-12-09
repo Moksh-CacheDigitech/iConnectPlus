@@ -551,7 +551,42 @@ class SiteInstallationService:
                     line_date = line_date.isoformat()
                 elif line_date is not None:
                     line_date = str(line_date).strip() or None
-                out.append({"type": typ, "quantity": qty, "date": line_date})
+                line: dict = {"type": typ, "quantity": qty, "date": line_date}
+                site_name = str(item.get("site_name") or "").strip() or None
+                if site_name:
+                    line["site_name"] = site_name
+                iut_done = item.get("iut_done")
+                if iut_done is True or str(iut_done).strip().lower() in {
+                    "1",
+                    "true",
+                    "yes",
+                }:
+                    line["iut_done"] = True
+                elif iut_done is False or str(iut_done).strip().lower() in {
+                    "0",
+                    "false",
+                    "no",
+                }:
+                    line["iut_done"] = False
+                else:
+                    line["iut_done"] = None
+                for key in (
+                    "iut_yes_at",
+                    "iut_new_site_name",
+                    "iut_original_site_name",
+                ):
+                    raw_val = item.get(key)
+                    if raw_val is None:
+                        line[key] = None
+                    else:
+                        text = str(raw_val).strip()
+                        line[key] = text or None
+                try:
+                    iut_qty = int(item.get("iut_quantity"))
+                    line["iut_quantity"] = iut_qty if iut_qty >= 0 else None
+                except (TypeError, ValueError):
+                    line["iut_quantity"] = None
+                out.append(line)
         return out
 
     @staticmethod
@@ -581,13 +616,27 @@ class SiteInstallationService:
                 if not isinstance(item, dict):
                     continue
                 scm_qty = cls._line_qty_int(item.get("scm_quantity"))
+                onsite_iut_qty = min(
+                    cls._line_qty_int(item.get("onsite_iut_quantity")), scm_qty
+                )
                 onsite_qty = min(
-                    cls._line_qty_int(item.get("onsite_quantity")), scm_qty
+                    cls._line_qty_int(item.get("onsite_quantity")),
+                    max(0, scm_qty - onsite_iut_qty),
+                )
+                installed_iut_qty = min(
+                    cls._line_qty_int(item.get("installed_iut_quantity")),
+                    onsite_iut_qty,
                 )
                 installed_qty = min(
                     cls._line_qty_int(item.get("installed_quantity")), onsite_qty
                 )
-                if scm_qty <= 0 and onsite_qty <= 0 and installed_qty <= 0:
+                if (
+                    scm_qty <= 0
+                    and onsite_qty <= 0
+                    and onsite_iut_qty <= 0
+                    and installed_qty <= 0
+                    and installed_iut_qty <= 0
+                ):
                     continue
                 mo_raw = item.get("mo_request")
                 mo_request = (
@@ -606,10 +655,12 @@ class SiteInstallationService:
                             item.get("delivery_date")
                         ),
                         "onsite_quantity": onsite_qty,
+                        "onsite_iut_quantity": onsite_iut_qty,
                         "onsite_delivery_date": cls._json_safe_value(
                             item.get("onsite_delivery_date")
                         ),
                         "installed_quantity": installed_qty,
+                        "installed_iut_quantity": installed_iut_qty,
                         "installed_date": cls._json_safe_value(
                             item.get("installed_date")
                         ),
@@ -629,8 +680,10 @@ class SiteInstallationService:
                     "scm_quantity": scm_qty,
                     "delivery_date": None,
                     "onsite_quantity": onsite_qty,
+                    "onsite_iut_quantity": 0,
                     "onsite_delivery_date": None,
                     "installed_quantity": installed_qty,
+                    "installed_iut_quantity": 0,
                     "installed_date": None,
                     "mo_request": None,
                     "mo_request_date": None,
@@ -667,8 +720,15 @@ class SiteInstallationService:
             )
             if waves:
                 delivered = sum(int(w["scm_quantity"]) for w in waves)
-                onsite = sum(int(w["onsite_quantity"]) for w in waves)
-                installed = sum(int(w["installed_quantity"]) for w in waves)
+                onsite = sum(
+                    int(w["onsite_quantity"]) + int(w.get("onsite_iut_quantity") or 0)
+                    for w in waves
+                )
+                installed = sum(
+                    int(w["installed_quantity"])
+                    + int(w.get("installed_iut_quantity") or 0)
+                    for w in waves
+                )
                 if quantity > 0:
                     delivered = min(delivered, quantity)
                 onsite = min(onsite, delivered)
@@ -1753,6 +1813,16 @@ class SiteInstallationService:
             lines = getattr(row, "cloud_po_lines", None) or []
             if isinstance(lines, list) and lines:
                 updates["cloud_po_lines"] = engine.apply_iut_site_overwrites(lines)
+            for material_attr in (
+                "cable_lines",
+                "industrial_socket_lines",
+                "lug_lines",
+            ):
+                material_lines = getattr(row, material_attr, None) or []
+                if isinstance(material_lines, list) and material_lines:
+                    updates[material_attr] = engine.apply_iut_site_overwrites(
+                        material_lines, material=True
+                    )
             if project.project_manager_employee_id:
                 if not getattr(row, "onsite_delivery_assignee_employee_id", None):
                     updates["onsite_delivery_assignee_employee_id"] = (

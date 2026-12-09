@@ -289,6 +289,16 @@ export type FieldSpec = {
   datesOnly?: boolean;
   /** For cloud_po_lines - SCM / IUT / onsite receipt / installation qty tracking. */
   deliveryMode?: "scm" | "iut" | "onsite" | "install";
+  /**
+   * IUT mode: sibling type_qty_lines field names rendered inside the PO IUT table
+   * (Cable / Industrial Socket / Lugs).
+   */
+  iutMaterialFields?: {
+    cable?: string;
+    socket?: string;
+    lug?: string;
+    defaultSiteField?: string;
+  };
   /** Force this control disabled even when the form is editable (reference sections). */
   readOnly?: boolean;
   /** Hide field unless predicate returns true. */
@@ -546,6 +556,18 @@ export function ProjectsRecordForm({
   function renderFieldControl(field: FieldSpec) {
     const controlDisabled = formReadOnly || Boolean(field.readOnly);
     if (field.type === "cloud_po_lines") {
+      const materialFields = field.iutMaterialFields;
+      const materials =
+        field.deliveryMode === "iut" && materialFields
+          ? {
+            cable: values[materialFields.cable ?? "cable_lines"] ?? "",
+            socket: values[materialFields.socket ?? "socket_lines"] ?? "",
+            lug: values[materialFields.lug ?? "lug_lines"] ?? "",
+            defaultSite: (
+              values[materialFields.defaultSiteField ?? "intake_site_name"] ?? ""
+            ).trim(),
+          }
+          : undefined;
       return (
         <CloudPoDeliveryLinesEditor
           value={values[field.name] ?? ""}
@@ -558,6 +580,16 @@ export function ProjectsRecordForm({
                 : field.deliveryMode === "iut"
                   ? "iut"
                   : "scm"
+          }
+          materials={materials}
+          onMaterialsChange={
+            materials && materialFields
+              ? (next) => {
+                if (materialFields.cable) set(materialFields.cable, next.cable);
+                if (materialFields.socket) set(materialFields.socket, next.socket);
+                if (materialFields.lug) set(materialFields.lug, next.lug);
+              }
+              : undefined
           }
           onChange={(next) => set(field.name, next)}
         />
