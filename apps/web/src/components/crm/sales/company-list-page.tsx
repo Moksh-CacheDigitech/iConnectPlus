@@ -30,7 +30,7 @@ import {
 } from "@/components/crm/sales/crm-table-sort";
 import { Button } from "@/components/ui/button";
 import { useAuthUser } from "@/hooks/use-auth-user";
-import { canManageModuleUsers } from "@/lib/module-access";
+import { canManageModuleUsers, isErpAdmin } from "@/lib/module-access";
 import { ApiClientError } from "@/services/api-client";
 import { safeEntityHref } from "@/lib/html";
 import {
@@ -125,7 +125,7 @@ function CompanyAccountsTable({
   showRequestAccess,
   requestingId,
   onRequestAccess,
-  /** Discover directory: company name + Request Access only (no phone/email/owner/dates/source). */
+  /** Non-admin discover directory: company name + Request Access only. */
   nameAndAccessOnly = false,
 }: {
   title: string;
@@ -316,7 +316,10 @@ function CompanyAccountsTable({
 
 export function CompanyListPage() {
   const { user, adminModuleKeys, loading: authLoading } = useAuthUser();
-  const isCrmAdmin = canManageModuleUsers("crm", adminModuleKeys, user?.userType);
+  /** Full directory PII only for CRM module admin or ERP super/tenant admin. */
+  const canSeeDirectoryDetails =
+    isErpAdmin(user?.userType) ||
+    canManageModuleUsers("crm", adminModuleKeys, user?.userType);
 
   const [myRows, setMyRows] = useState<Company[]>([]);
   const [allRows, setAllRows] = useState<Company[]>([]);
@@ -461,23 +464,38 @@ export function CompanyListPage() {
           onLoadMore={() => void loadMoreMine()}
         />
 
-        {!authLoading && !isCrmAdmin ? (
-          <CompanyAccountsTable
-            title="All CRM accounts"
-            rows={discoverableRows}
-            ownerLabelById={ownerLabelById}
-            loading={loading}
-            emptyMessage="No other company accounts to request."
-            query={query}
-            onQueryChange={setQuery}
-            hasMore={allHasMore}
-            loadingMore={loadingMoreAll}
-            onLoadMore={() => void loadMoreAll()}
-            showRequestAccess
-            nameAndAccessOnly
-            requestingId={requestingId}
-            onRequestAccess={(row) => void handleRequestAccess(row)}
-          />
+        {!authLoading ? (
+          canSeeDirectoryDetails ? (
+            <CompanyAccountsTable
+              title="All CRM accounts"
+              rows={allRows}
+              ownerLabelById={ownerLabelById}
+              loading={loading}
+              emptyMessage="No company accounts found."
+              query={query}
+              onQueryChange={setQuery}
+              hasMore={allHasMore}
+              loadingMore={loadingMoreAll}
+              onLoadMore={() => void loadMoreAll()}
+            />
+          ) : (
+            <CompanyAccountsTable
+              title="All CRM accounts"
+              rows={discoverableRows}
+              ownerLabelById={ownerLabelById}
+              loading={loading}
+              emptyMessage="No other company accounts to request."
+              query={query}
+              onQueryChange={setQuery}
+              hasMore={allHasMore}
+              loadingMore={loadingMoreAll}
+              onLoadMore={() => void loadMoreAll()}
+              showRequestAccess
+              nameAndAccessOnly
+              requestingId={requestingId}
+              onRequestAccess={(row) => void handleRequestAccess(row)}
+            />
+          )
         ) : null}
       </div>
     </CrmPage>
